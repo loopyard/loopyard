@@ -2179,12 +2179,15 @@ fetches for Codex where a machine has none of its own.
   Codex).
 - *Starting.* An agent starts on the named version. A machine that could
   not fetch it runs its own newest meanwhile, and the page says it lags.
-- *Moving.* An agent already running another version (or started before a
-  version was named) is started again on the named one between turns,
-  resuming its session, once per named version (`Agents.Server`
-  `move_to_fleet/1`, on turn close and each minute). Never mid-turn, never
-  while a question, approval, task or background command is waiting, and
-  only once the machine has that version.
+- *Moving.* An agent whose CLI says it runs an older version than the
+  named one is started again on it between turns, resuming its session,
+  once per named version (`Agents.Server` `move_to_fleet/1`, on turn close
+  and each minute). Only forwards; never on a version the agent has not
+  said (read from its log after a server restart); never mid-turn or while
+  a question, approval, task or background command waits; and only once
+  the machine has the version, so the start names it by path (Claude Code)
+  or `--agent-version` (Codex) rather than whatever the machine has on its
+  PATH. Once started it says what it came up on.
 - *The server's own machine.* The kernel offers bundles to every machine
   but the server's, so `LocalRunner` follows the server's build itself. A
   runner that says "restarts" is told `{:restart, build, :idle}` (again each

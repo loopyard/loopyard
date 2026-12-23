@@ -179,44 +179,116 @@ defmodule Loopyard.AgentVersionsTest do
     calm!(agent.id)
   end
 
-  test "between turns, an agent on another version moves to the one every machine runs, once",
-       ctx do
-    newer = Path.join(System.tmp_dir!(), "ly-fleet-claude-#{System.unique_integer([:positive])}")
-    File.cp!(support("fake_claude"), newer)
-    File.chmod!(newer, 0o755)
-    on_exit(fn -> File.rm(newer) end)
+  # A stand-in Claude Code that says it is `version`.
+  defp claude_saying(version) do
+    path = Path.join(System.tmp_dir!(), "ly-fleet-claude-#{System.unique_integer([:positive])}")
 
+    File.write!(
+      path,
+      "#!/bin/sh\nFAKE_CLAUDE_VERSION=#{version} exec '#{support("fake_claude")}' \"$@\"\n"
+    )
+
+    File.chmod!(path, 0o755)
+    on_exit(fn -> File.rm(path) end)
+    path
+  end
+
+  defp versions_here(ctx, versions) do
     Machines.learned(ctx.machine.id, fn facts ->
-      Map.put(facts, "acp", %{
-        "versions" => %{"claude" => %{"2.1.346" => support("fake_claude"), "2.1.355" => newer}}
-      })
+      Map.put(facts, "acp", %{"versions" => %{"claude" => versions}})
     end)
 
-    eventually(fn -> get_in(Machines.facts(ctx.machine.id), ["acp", "versions"]) end)
+    eventually(fn ->
+      get_in(Machines.facts(ctx.machine.id), ["acp", "versions", "claude"]) == versions
+    end)
+  end
+
+  test "between turns, an agent on an older version moves to the one every machine runs, once",
+       ctx do
+    versions_here(ctx, %{"2.1.346" => claude_saying("2.1.346")})
     AgentVersions.released("claude", {:ok, "2.1.346"})
     agent = agent(ctx)
     :ok = Agents.send_message(agent.id, "hello")
     eventually(fn -> said(agent.id) != [] end, "an answer on 2.1.346", 800)
     before = Agents.get(agent.id).incarnation
 
-    # A newer version for every machine: not mid-turn, but after the next.
+    # Named, but not on the machine yet: nothing moves to a version a start
+    # would not run.
     AgentVersions.released("claude", {:ok, "2.1.355"})
     :ok = Agents.send_message(agent.id, "again")
+    eventually(fn -> length(said(agent.id)) >= 2 end, "the second answer", 800)
+    [{pid, _}] = Registry.lookup(Loopyard.Agents.Registry, agent.id)
+    send(pid, :minute)
+    Process.sleep(300)
+    assert Agents.get(agent.id).incarnation == before
+
+    # Fetched: it moves after the next turn, and says what it came up on.
+    versions_here(ctx, %{
+      "2.1.346" => claude_saying("2.1.346"),
+      "2.1.355" => claude_saying("2.1.355")
+    })
+
+    :ok = Agents.send_message(agent.id, "and again")
 
     eventually(
-      fn -> noted?(agent.id, "Moving to Claude Code 2.1.355, the version every machine runs") end,
+      fn -> noted?(agent.id, "Moving from Claude Code 2.1.346 to 2.1.355") end,
       "the move said",
       800
     )
 
     eventually(fn -> Agents.get(agent.id).incarnation == before + 1 end, "started again", 800)
+    :ok = Agents.send_message(agent.id, "once more")
+
+    eventually(
+      fn -> noted?(agent.id, "Now on Claude Code 2.1.355.") end,
+      "what it came up on",
+      800
+    )
+
     eventually(fn -> phase(agent.id) == :ready end)
-    # The stand-in still says 2.1.346: moved once, never in a loop.
-    :ok = Agents.send_message(agent.id, "and again")
-    eventually(fn -> length(said(agent.id)) >= 3 end, "the third answer", 800)
-    Process.sleep(500)
+    Process.sleep(300)
     assert Agents.get(agent.id).incarnation == before + 1
-    assert Enum.count(notes(agent.id), fn {_, t} -> t =~ "Moving to" end) == 1
+    assert Enum.count(notes(agent.id), fn {_, t} -> t =~ "Moving from" end) == 1
+    calm!(agent.id)
+  end
+
+  test "an agent never moves backwards, nor on a version it has not said", ctx do
+    versions_here(ctx, %{
+      "2.1.355" => claude_saying("2.1.355"),
+      "2.1.356" => claude_saying("2.1.356")
+    })
+
+    # Running 2.1.356 while the maker names 2.1.355: it stays.
+    AgentVersions.released("claude", {:ok, "2.1.356"})
+    agent = agent(ctx)
+    :ok = Agents.send_message(agent.id, "hello")
+    eventually(fn -> said(agent.id) != [] end, "an answer", 800)
+    before = Agents.get(agent.id).incarnation
+    AgentVersions.released("claude", {:ok, "2.1.355"})
+    :ok = Agents.send_message(agent.id, "again")
+    eventually(fn -> length(said(agent.id)) >= 2 end, "the second answer", 800)
+    Process.sleep(300)
+    assert Agents.get(agent.id).incarnation == before
+    refute noted?(agent.id, "Moving from")
+    calm!(agent.id)
+  end
+
+  test "an agent whose CLI never says its version is left as it is", ctx do
+    versions_here(ctx, %{
+      "2.1.346" => support("fake_claude"),
+      "2.1.355" => claude_saying("2.1.355")
+    })
+
+    AgentVersions.released("claude", {:ok, "2.1.346"})
+    agent = agent(ctx)
+    :ok = Agents.send_message(agent.id, "hello")
+    eventually(fn -> said(agent.id) != [] end, "an answer", 800)
+    before = Agents.get(agent.id).incarnation
+    AgentVersions.released("claude", {:ok, "2.1.355"})
+    :ok = Agents.send_message(agent.id, "again")
+    eventually(fn -> length(said(agent.id)) >= 2 end, "the second answer", 800)
+    Process.sleep(300)
+    assert Agents.get(agent.id).incarnation == before
     calm!(agent.id)
   end
 

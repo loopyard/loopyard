@@ -97,10 +97,9 @@ defmodule Loopyard.Inference.Reader do
             session: nil,
             usage_model: nil,
             legacy_usage: false,
-            # The version of its CLI the last start asked for (its "starting"
-            # note), or nil when it asked for none: what it runs, as far as
-            # Loopyard knows, across a restart of the server.
-            started_version: nil,
+            # The version its running CLI said it is, read again from the
+            # log after a restart of the server; nil until it says.
+            said_version: nil,
             cost: 0,
             # Every running total Claude has reported since Loopyard last
             # started it afresh.
@@ -373,8 +372,9 @@ defmodule Loopyard.Inference.Reader do
 
     version = StreamJSON.version(m)
 
-    caps = if is_binary(version), do: Map.put(caps, "version", version), else: caps
-    %{r | capabilities: caps}
+    if is_binary(version),
+      do: %{r | capabilities: Map.put(caps, "version", version), said_version: version},
+      else: %{r | capabilities: caps}
   end
 
   defp out(r, %{"type" => "system", "subtype" => kind} = m)
@@ -758,7 +758,7 @@ defmodule Loopyard.Inference.Reader do
        | incarnation: entry["i"],
          provider: Providers.recorded(entry),
          usage_model: nil,
-         started_version: entry["version"],
+         said_version: nil,
          legacy_usage: is_nil(entry["provider"]) and is_nil(entry["harness"]),
          harness: entry["harness"],
          proc: :starting

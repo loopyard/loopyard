@@ -172,7 +172,9 @@ defmodule Loopyard.Agents.Server do
       fell_back: nil,
       # The version every machine runs that this agent was last restarted
       # onto between turns, so it is moved once per version, never in a loop.
-      moved_to: nil
+      moved_to: nil,
+      # Started again for `moved_to`: says what it came up on once it does.
+      moving: false
     }
 
     schedule_minute()
@@ -1554,7 +1556,7 @@ defmodule Loopyard.Agents.Server do
 
   # It came up on this version: one that works once it has shown it does.
   defp apply_op({:version, version}, state),
-    do: prove(%{state | version_now: version}, state.proven)
+    do: prove(%{state | version_now: version}, state.proven) |> said_after_move(version)
 
   defp apply_op({:meter, fields}, state), do: %{state | meter: Map.merge(state.meter, fields)}
 
@@ -2050,36 +2052,63 @@ defmodule Loopyard.Agents.Server do
 
   # --- the process ---
 
-  # Between turns, an agent whose process runs another version of its CLI
-  # than the one every machine runs (`AgentVersions.fleet/1`), or one
-  # started without a version named, is started again on it, resuming its
-  # session: only when nothing would be cut (no
-  # turn, question, approval, queued message, sub-agent or background
-  # command), the version is on its machine already, and once per version.
+  # Between turns, an agent whose CLI says it runs an older version than
+  # the one every machine runs (`AgentVersions.fleet/1`) is started again
+  # on it, resuming its session: only when nothing would be cut (no turn,
+  # question, approval, queued message, sub-agent or background command),
+  # once per version, and only when the start would run that version: it is
+  # on the machine, so the start names it by path or `--agent-version`, not
+  # whatever `claude` the machine has. Never backwards, and never on a
+  # guess: an agent that has not said its version stays as it is.
   defp move_to_fleet(state) do
     kind = kind(state)
-    fleet = kind in AgentVersions.kinds() && AgentVersions.fleet(kind)
-    # What it said it is, else what its start asked for. Neither (started
-    # before a version was named, the machine choosing): not the named one.
-    running = state.version_now || state.trying || state.reader.started_version
+    running = state.version_now || state.reader.said_version
+    to = kind in AgentVersions.kinds() && start_runs(state, kind)
 
-    if is_binary(fleet) and fleet != running and
-         state.moved_to != fleet and between_turns?(state) and
-         is_binary(state.agent.session_id) and
-         fleet in Loopyard.Installs.versions(Machines.facts(state.agent.machine_id), kind) do
+    if is_binary(to) and is_binary(running) and newer?(to, running) and
+         state.moved_to != to and between_turns?(state) and
+         is_binary(state.agent.session_id) do
       name = Session.integrations(kind).cli
 
       text =
-        "Moving to #{name} #{fleet}, the version every machine runs, between turns. " <>
+        "Moving from #{name} #{running} to #{to}, the version every machine runs, between turns. " <>
           "The conversation carries on."
 
-      %{state | moved_to: fleet}
-      |> record(note("harness", %{"text" => text, "to" => fleet}))
+      %{state | moved_to: to, moving: true}
+      |> record(note("harness", %{"text" => text, "from" => running, "to" => to}))
       |> stop_process(:fleet)
     else
       state
     end
   end
+
+  # The version a start now would run, when Loopyard names it there: the
+  # fleet version, once its machine has it and has not failed to fetch it.
+  defp start_runs(state, kind) do
+    with v when is_binary(v) <- AgentVersions.fleet(kind),
+         false <- fetch_failed?(state, v),
+         true <- v in Loopyard.Installs.versions(Machines.facts(state.agent.machine_id), kind) do
+      v
+    else
+      _ -> nil
+    end
+  end
+
+  defp newer?(a, b), do: LoopyardRunner.Tools.compare(a, b) == :gt
+
+  # After a move, what the CLI says it came up on, said once.
+  defp said_after_move(%{moving: true} = state, version) do
+    name = Session.integrations(kind(state)).cli
+
+    text =
+      if version == state.moved_to,
+        do: "Now on #{name} #{version}.",
+        else: "It came up on #{name} #{version}, not #{state.moved_to}. It stays on it."
+
+    %{state | moving: false} |> record(note("harness", %{"text" => text, "version" => version}))
+  end
+
+  defp said_after_move(state, _version), do: state
 
   defp between_turns?(state) do
     alive?(state) and state.phase == :ready and is_nil(state.move) and
