@@ -85,6 +85,21 @@ defmodule LoopyardRunner.Tools.Codex do
   end
 
   @doc """
+  Whether the codex-acp at `path` runs here: it says its version, and so
+  does the Codex it carries (`codex` beside it), both with the Node agents
+  use (`run_env/0`). That proves the package, Node and Codex's own program
+  for this machine are there and start, which being on disk does not.
+  """
+  def runs?(path) do
+    codex = Path.join(Path.dirname(path), "codex")
+
+    says? =
+      &match?({:ok, {_out, 0}}, LoopyardRunner.OS.Probe.run(&1, ["--version"], 15_000, run_env()))
+
+    says?.(path) and (not File.exists?(codex) or says?.(codex))
+  end
+
+  @doc """
   The newest codex-acp, from the npm registry itself (its `latest` tag),
   so a server with no npm or Node can learn it.
   """
