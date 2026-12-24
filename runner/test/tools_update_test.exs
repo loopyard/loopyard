@@ -299,8 +299,10 @@ defmodule LoopyardRunner.ToolsUpdateTest do
     bad = put.("1.1.0", "#!/bin/sh\nexit 3\n")
     Fake.put("1.0.0")
 
-    # Nothing named: nothing asked.
-    assert Tools.runs() == %{}
+    # Nothing named: nothing asked, and the tool that can be asked is
+    # named all the same, so "not asked yet" is told from "never asked".
+    assert Tools.runs() == %{"answering" => %{}}
+    refute_received {:asked, _}
 
     Tools.follow(%{"answering" => "1.0.0", "fakeagent" => "1.0.0"})
     # Only a tool that can be asked says anything.
@@ -319,7 +321,7 @@ defmodule LoopyardRunner.ToolsUpdateTest do
 
     # A version named that is not here says nothing.
     Tools.follow(%{"answering" => "2.0.0"})
-    assert Tools.runs() == %{}
+    assert Tools.runs() == %{"answering" => %{}}
   end
 
   test "an agent installed first on a led machine gets the version named, not the newest", %{

@@ -4,7 +4,7 @@ defmodule LoopyardWeb.UpdateLine do
   line for the pass over all of them (`Loopyard.Updates`).
 
   A machine's line is one of: Up to date; Behind (what, and for how long);
-  Draining 2 agents; Switching; Picking up; Went back (why). While its
+  Draining 2 agents; Switching; Picking up; Went back from (what, and why). While its
   software itself is on the move, or would not take, the line is the
   software's own (`LoopyardWeb.SoftwareLine`), which says more. There is
   at most one thing to press: Update (Try again after it went back), the
@@ -42,7 +42,7 @@ defmodule LoopyardWeb.UpdateLine do
           %{say(software.line, :warn) | action: {"update", "Try again"}}
 
         back ->
-          %{say("Went back: " <> back, :warn) | action: {"update", "Try again"}}
+          %{say(back_words(back), :warn) | action: {"update", "Try again"}}
 
         behind != [] and
             (software == nil or software[:rest] == true or match?({"now", _}, software.action)) ->
@@ -70,6 +70,14 @@ defmodule LoopyardWeb.UpdateLine do
 
     words && Map.put(%{words | action: if(going?, do: nil, else: words.action)}, :detail, detail)
   end
+
+  # Why it is not up to date, as a line: "Went back from 2.0.9: it did not
+  # start", "Claude Code 2.1.4 is not ready on Mini: It is there, but does
+  # not run".
+  defp back_words("It " <> <<first::utf8, rest::binary>>),
+    do: back_words(String.upcase(<<first::utf8>>) <> rest)
+
+  defp back_words(why), do: String.trim_trailing(why, ".")
 
   defp passed(nil, _id), do: nil
   defp passed(pass, id), do: pass.passed[id]
@@ -128,7 +136,9 @@ defmodule LoopyardWeb.UpdateLine do
       pass && Pass.going?(pass) && pass.at ->
         say("Updating #{name.(pass.at)}, #{length(pass.moved)} of #{length(pass.order)} done")
 
-      pass && pass.state == :stopped ->
+      # Of a machine that is still here: one removed since is nobody's news.
+      pass && pass.state == :stopped &&
+          Enum.any?(machines, &(&1.machine.id == pass.stopped.machine)) ->
         %{machine: id, why: why} = pass.stopped
         rest = length(pass.order) - length(pass.moved) - 1
 

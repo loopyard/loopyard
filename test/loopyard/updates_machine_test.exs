@@ -165,6 +165,54 @@ defmodule Loopyard.UpdatesMachineTest do
     eventually(fn -> "you answered" in said(asking.id) end, "its answer arriving", 800)
   end
 
+  test "only a coding agent's version changes: an agent already on it is left alone", ctx do
+    old = behind(ctx)
+    busy = working(ctx, "slow build")
+    AgentVersions.released("claude", {:ok, "2.1.355"})
+
+    versions_here(
+      ctx,
+      %{"2.1.346" => old, "2.1.355" => claude_saying("2.1.355")},
+      %{"2.1.355" => true}
+    )
+
+    # Started after the version was named: on it from its first turn.
+    fresh = agent(ctx)
+    :ok = Agents.send_message(fresh.id, "hello")
+    eventually(fn -> status(fresh.id).phase == :ready end, "the new agent ready", 800)
+    assert status(fresh.id)[:version] == "2.1.355"
+    proc = Agents.proc_id(Agents.get(fresh.id))
+    incarnation = Agents.get(fresh.id).incarnation
+
+    :ok = Updates.update(ctx.machine.id)
+    until_pass(&(&1.state == :done), "the pass being done")
+    eventually(fn -> status(busy.id)[:version] == "2.1.355" end, "the working agent moved", 800)
+
+    assert Agents.proc_id(Agents.get(fresh.id)) == proc
+    assert Agents.get(fresh.id).incarnation == incarnation
+    assert length(answers(fresh.id)) == 1
+  end
+
+  test "a version that is there is not proven until its runner has said whether it runs", ctx do
+    old = behind(ctx)
+    AgentVersions.released("claude", {:ok, "2.1.355"})
+    new = claude_saying("2.1.355")
+
+    # A runner that says whether versions run, and has not for this one:
+    # what it said of the version before is no proof of this one.
+    versions_here(ctx, %{"2.1.346" => old, "2.1.355" => new}, %{"2.1.346" => true})
+    assert Machine.proof(ctx.machine.id) == :waiting
+    versions_here(ctx, %{"2.1.346" => old, "2.1.355" => new}, %{})
+    assert Machine.proof(ctx.machine.id) == :waiting
+
+    versions_here(ctx, %{"2.1.346" => old, "2.1.355" => new}, %{"2.1.355" => true})
+    assert Machine.proof(ctx.machine.id) == :proven
+
+    # A runner from before it said so is taken at its word that it is there.
+    versions_here(ctx, %{"2.1.346" => old, "2.1.355" => new})
+    assert Machine.proof(ctx.machine.id) == :proven
+  end
+
   test "a version that is there but does not run stops the pass, and the agent carries on all the same",
        ctx do
     old = behind(ctx)

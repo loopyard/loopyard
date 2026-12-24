@@ -6,7 +6,9 @@ defmodule Loopyard.Updates.Machine do
 
     * **Drain** (`drain/2`, `drained?/1`): every agent there is held still
       (`Loopyard.Agents.pause/2`): working ones leave a note and stop,
-      ones waiting on a person are left as they are.
+      ones waiting on a person are left as they are. When only a coding
+      agent's version changes (the runner stays), agents already on it
+      are left alone.
     * **Switch** (`switch/2`, `proof/1`): the machine is told to take what
       waits for it now: this server's program on its own machine
       (`Loopyard.LocalRunner`), its bundle over the kernel link
@@ -155,12 +157,16 @@ defmodule Loopyard.Updates.Machine do
   end
 
   # Whether the machine's runner says version `v` of `kind` runs: true,
-  # false, or nil when it does not say (a runner from before it did).
+  # false, `:unsaid` (it says so for this agent, and has not yet for this
+  # version) or nil when it never says (a runner from before it did, or
+  # an agent with no version command).
   defp runs(facts, kind, v) do
     with %{program: program} <- Installs.tool(kind),
-         %{} = versions <- get_in(facts, ["acp", "runs", program]),
-         ran when is_boolean(ran) <- versions[v] do
-      ran
+         %{} = versions <- get_in(facts, ["acp", "runs", program]) do
+      case versions[v] do
+        ran when is_boolean(ran) -> ran
+        _ -> :unsaid
+      end
     else
       _ -> nil
     end
@@ -203,13 +209,24 @@ defmodule Loopyard.Updates.Machine do
         {:pass_over, "waiting"}
 
       true ->
-        results = Enum.map(agents, &Agents.pause(&1.id, mode))
+        # Its runner stays as it is: an agent already on the version every
+        # machine runs has nothing to stop for.
+        moving = if cuts?(id), do: statuses, else: Enum.reject(statuses, &on_named?/1)
+        results = Enum.map(moving, fn {agent, _} -> Agents.pause(agent.id, mode) end)
         if :busy in results, do: {:pass_over, "busy"}, else: :ok
     end
   end
 
   # Whether the machine's runner stops for this update.
   defp cuts?(id), do: match?(%{software: %{}}, look(id))
+
+  # The agent's process runs the version named for every machine.
+  defp on_named?({agent, status}) do
+    version = status[:version]
+
+    is_binary(version) and
+      version == AgentVersions.fleet(AgentVersions.kind(Accounts.get(agent.account_id)))
+  end
 
   # An approval the runner holds for the agent is cut when the runner
   # stops; so is a process no keeper holds.
@@ -301,12 +318,17 @@ defmodule Loopyard.Updates.Machine do
     end
   end
 
-  # A named version is still being fetched there.
+  # A named version is still being fetched there, or is there and its
+  # runner has not yet said whether it runs.
   defp fetching?(id) do
     m = machine(id)
 
     Enum.any?(AgentVersions.kinds(), fn kind ->
-      match?({:fetching, _}, Harnesses.standing(m, kind))
+      case Harnesses.standing(m, kind) do
+        {:fetching, _} -> true
+        :on -> runs(m.facts, kind, AgentVersions.fleet(kind)) == :unsaid
+        _ -> false
+      end
     end)
   end
 

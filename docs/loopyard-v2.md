@@ -1304,6 +1304,12 @@ which replaced Update now. By itself: a machine behind for longer than
 is mid-turn; never mid-turn without the hand, not for a machine that went
 back, and not for a day after a pass that began by itself stopped.
 
+When only a coding agent's version changes (the runner stays), agents
+already on it are left alone. A process started for the pick up that ends
+before it is up (the version does not run there) ends the hold all the
+same: what ends an agent is as ever, and what it was to be told waits for
+its next start.
+
 **Kept on disk** (`updates.json`: the pass, and since when each machine
 has been behind; a held agent in its own record, `paused`): a server
 started again mid-pass goes on with the same machine at the same step,
@@ -1311,13 +1317,17 @@ and asks once more what it had asked (each step is safe to ask twice).
 
 **The Machines page** (`LoopyardWeb.UpdateLine`): per machine one line (Up
 to date / Behind: what, for how long / Draining 2 agents / Switching /
-Picking up / Went back: why), the software's own line while it is on the
+Picking up / Went back from what, and why), the software's own line while it is on the
 move, and one line for the pass ("Updating Mac mini, 1 of 3 done",
 "Stopped at Mac mini: why. 1 of 3 up to date; the rest were not touched").
 
 **On the wire.** Nothing new is sent. A runner's tools report gains
 `"runs"` (additive: a map key a server from before ignores, and a runner
-from before does not send). It is runner code, so it travels as a bundle:
+from before does not send): program => version => whether it answered its
+version command, with every program that can be asked named even with
+nothing under it, so a version that is there and not yet spoken for is
+waited on rather than taken as proven (found in the real run: what a
+runner said of the version before is no proof of the next). It is runner code, so it travels as a bundle:
 no new program, no change to the kernel, Keel or Tether.
 
 Not done here: the pass does not hold a machine back from taking a bundle

@@ -139,6 +139,10 @@ defmodule Loopyard.Agents.Pause do
       else: {pause, [{:note, stopped_words(pause)}, :keep]}
   end
 
+  # The process started for the pick up ended before it was up (its
+  # version does not run there, say): nothing more to wait for, as when it
+  # could not be started.
+  def ended(%{stage: :starting} = pause), do: not_started(pause)
   def ended(pause), do: {pause, []}
 
   @doc "The update is over (or given up on): the agent carries on."

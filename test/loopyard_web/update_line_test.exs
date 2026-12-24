@@ -105,7 +105,7 @@ defmodule LoopyardWeb.UpdateLineTest do
       |> Pass.picked_up("a")
 
     assert %{
-             line: "Went back: It went back from 2.0.9: it did not start",
+             line: "Went back from 2.0.9: it did not start",
              tone: :warn,
              action: {"update", "Try again"}
            } = words(standing(["Loopyard 2.0.9"]), stopped)

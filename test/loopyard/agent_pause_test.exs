@@ -261,6 +261,22 @@ defmodule Loopyard.AgentPauseTest do
     assert [{"update_drain", _}, {"update_continue", _}] = told(agent.id)
   end
 
+  test "a process that ends before it is up for the pick up does not hold the agent for ever" do
+    alias Loopyard.Agents.Pause
+
+    pause = %{
+      stage: :starting,
+      how: :noted,
+      continue: true,
+      interrupted: ["Bash"],
+      background: []
+    }
+
+    # Over, and what it was to be told waits for its next start.
+    assert {nil, [:keep, {:say_continue, :noted, ["Bash"], []}]} = Pause.ended(pause)
+    assert {nil, [:keep]} = Pause.ended(%{stage: :starting, how: :between, continue: false})
+  end
+
   test "a held agent is still held after its server is started again, and is picked up", ctx do
     agent = working(ctx)
     first = session(agent.id)

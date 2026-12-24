@@ -379,7 +379,18 @@ defmodule LoopyardRunner.Tools do
       File.write!(runs_file(), JSON.encode!(new))
     end
 
-    Map.new(results, fn {program, v, _key, mark} -> {program, %{v => mark == true}} end)
+    # Every program that can be asked is named, with nothing under it until
+    # its named version is here: so the mothership can tell "not asked yet"
+    # from a tool that is never asked.
+    asked =
+      for %{program: program, installer: installer} <- registry(),
+          exported?(installer, :runs?, 1),
+          into: %{},
+          do: {program, %{}}
+
+    Enum.reduce(results, asked, fn {program, v, _key, mark}, acc ->
+      Map.put(acc, program, %{v => mark == true})
+    end)
   rescue
     _ -> %{}
   end

@@ -2548,7 +2548,16 @@ defmodule Loopyard.Agents.Server do
        when stage in [:interrupting, :noting, :winding, :stopping],
        do: pause_ended(state, status)
 
-  defp exited(state, status, tail) do
+  # The process started for a pick up ended before it was up (its version
+  # does not run there, say). What ends an agent is as ever (a version
+  # that did not work is gone back from, and it starts again); when
+  # nothing was started in its place, the pick up is over all the same.
+  defp exited(%{pause: %{stage: :starting}} = state, status, tail),
+    do: state |> ended_by_itself(status, tail) |> pause_not_up()
+
+  defp exited(state, status, tail), do: ended_by_itself(state, status, tail)
+
+  defp ended_by_itself(state, status, tail) do
     # An exit during handoff is final for the old process. Its synthetic
     # turn close must not send a drain prompt or claim it left a note.
     state =
@@ -2667,7 +2676,7 @@ defmodule Loopyard.Agents.Server do
   defp gone(state) do
     state = %{retire_process(state) | move: nil}
 
-    state |> record(note("gone", %{})) |> keep_active_at()
+    state |> record(note("gone", %{})) |> keep_active_at() |> pause_not_up()
   end
 
   # A process that resumes no session, for a conversation Claude has already
@@ -2904,6 +2913,12 @@ defmodule Loopyard.Agents.Server do
     |> pause_do(Pause.ended(pause))
     |> keep_active_at()
   end
+
+  # The process started for the pick up is gone, and none is starting.
+  defp pause_not_up(%{proc: nil, pause: %{stage: :starting} = pause} = state),
+    do: pause_do(state, Pause.ended(pause))
+
+  defp pause_not_up(state), do: state
 
   # The process started for the pick up is up.
   defp pause_started(%{pause: %{stage: :starting} = pause} = state),
