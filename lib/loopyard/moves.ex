@@ -731,7 +731,8 @@ defmodule Loopyard.Moves do
         at: "packing",
         samples: [],
         moved: now(),
-        told: 0
+        # Monotonic time is often below zero: "never told" is a time ago, not 0.
+        told: now() - 1_000
       }
 
       result = wait(state, from_name, to_name)

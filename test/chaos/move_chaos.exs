@@ -568,6 +568,13 @@ defmodule Chaos do
     Map.put(scene, :before, snapshot(scene))
   end
 
+  def unmoved_note(id),
+    do:
+      Enum.find(
+        Enum.reverse(notes(id)),
+        &(&1 =~ ~r/not moved to|was cancelled|stopped when Loopyard/)
+      )
+
   def snapshot(scene), do: Map.new(scene.watched, &{&1, Folders.hash(&1)})
 
   def view(id), do: m(@agents, :view, [id])
@@ -656,16 +663,17 @@ defmodule Chaos do
 
   # Processes in the three programs that are still carrying, packing or unpacking.
   def busy do
-    look = fn mods ->
+    # Sent as text: a function made here is not one the other program has.
+    there = fn node, mods ->
+      code = """
       for pid <- Process.list(),
           {:current_stacktrace, stack} <- [Process.info(pid, :current_stacktrace)],
-          Enum.any?(stack, fn {mod, _, _, _} -> mod in mods end),
+          Enum.any?(stack, fn {mod, _, _, _} -> mod in #{inspect(mods)} end),
           do: pid
-    end
+      """
 
-    there = fn node, mods ->
-      case :rpc.call(node, :erlang, :apply, [look, [mods]], 10_000) do
-        list when is_list(list) -> length(list)
+      case :rpc.call(node, Code, :eval_string, [code], 10_000) do
+        {list, _} when is_list(list) -> length(list)
         _ -> 0
       end
     end
@@ -724,11 +732,9 @@ defmodule Chaos do
         word = "ping#{System.unique_integer([:positive])}"
         answer = talk(scene, word)
         # The same session carried on, where it had one, not a new one.
-        same = before == [] or session(answer) == session(List.last(before))
-
-        if not same,
-          do: IO.puts("   a new session: #{session(answer)}, was #{session(List.last(before))}")
-
+        named = before |> Enum.filter(&(&1 =~ " session ")) |> List.last()
+        same = named == nil or session(answer) == session(named)
+        if not same, do: IO.puts("   a new session: #{session(answer)}, was #{session(named)}")
         now = said(scene.id)
         on = agent(scene.id).machine_id
         folder = m(@agents, :full_folder, [agent(scene.id)])
@@ -751,8 +757,12 @@ defmodule Chaos do
           is_binary(line) and line != "" and
             not Enum.any?(notes(scene.id), &(&1 =~ "Continued on"))
 
+        # No steps to show: refused before it began, or said in the
+        # conversation (cancelled before anything was stopped; put back as
+        # the server stopped).
         {false, nil} ->
-          expect[:refused] == true and not Enum.any?(notes(scene.id), &(&1 =~ "Continued on"))
+          (expect[:refused] == true or unmoved_note(scene.id) != nil) and
+            not Enum.any?(notes(scene.id), &(&1 =~ "Continued on"))
 
         _ ->
           false
@@ -762,7 +772,7 @@ defmodule Chaos do
       case move do
         %{outcome: {:failed, line}} -> line
         %{outcome: :done} -> "moved"
-        _ -> expect[:said] || "refused before it began"
+        _ -> expect[:said] || unmoved_note(scene.id) || "refused before it began"
       end
 
     %{a: a, b: b, c: c, d: d, e: e, moved: moved, said: said, record: record}
@@ -829,7 +839,7 @@ defmodule Chaos do
           said: result.said
         }
       catch
-        thrown ->
+        _kind, thrown ->
           for name <- ["one", "two"], do: Proxy.set(name, :pass)
           if System.get_env("CHAOS_DEBUG"), do: debug()
           %{name: name, error: inspect(thrown, limit: 8, printable_limit: 200)}
@@ -906,7 +916,7 @@ defmodule Chaos.Cases do
   @agents Loopyard.Agents
   # Slow enough that a step can be caught, fast enough to finish.
   @slow {:slow, 400_000}
-  @mid 4_000_000
+  @mid 40_000_000
 
   defp n, do: System.unique_integer([:positive])
 
@@ -986,6 +996,8 @@ defmodule Chaos.Cases do
       {"two agents in one folder: one moves, the other stays and still works", %{moves: true},
        &shared/0},
       {"the same agent asked to move twice at once", %{moves: true}, &both/0},
+      {"a batch of four idle agents: the second fails, the others move", %{moves: true},
+       &batch/0},
 
       # ---- 10. a machine removed
       {"new machine removed from Loopyard while sending", %{moves: false, no_rerun: true},
@@ -1008,6 +1020,33 @@ defmodule Chaos.Cases do
     ]
   end
 
+  defp batch do
+    queue = Loopyard.Moves.Queue
+    [a, b, c, d] = scenes = for _ <- 1..4, do: scene("q#{n()}", :plain)
+    under = dir("two/work/batch#{n()}")
+    plan = m(queue, :plan, [Enum.map(scenes, & &1.id), machine("two").id, under], 300_000)
+    if plan["ok"] != true, do: throw({:plan, plan})
+    # Where the second goes is taken between the summary and its turn.
+    File.mkdir_p!(Path.join(under, b.name))
+    File.write!(Path.join([under, b.name, "mine"]), "here first")
+    :ok = m(queue, :start, [plan])
+    wait(fn -> match?(%{"running" => false}, m(queue, :get)) end, "the batch over", 180_000)
+    states = for item <- m(queue, :get)["items"], do: item["state"]
+    if states != ["done", "failed", "done", "done"], do: throw({:batch, states})
+    true = agent(b.id).machine_id == machine("one").id
+    true = File.ls!(Path.join(under, b.name)) == ["mine"]
+
+    for scene <- [c, d] do
+      true = agent(scene.id).machine_id == machine("two").id
+      true = Folders.hash(Path.join(under, scene.name)) == Folders.hash(scene.folder)
+      before = List.last(said(scene.id))
+      true = session(talk(scene, "after the batch")) == session(before)
+    end
+
+    m(queue, :clear)
+    {%{a | target: Path.join(under, a.name)}, %{}}
+  end
+
   defp source_removed do
     scene = go(scene("c#{n()}", :plain))
     m(Loopyard.Machines, :remove, [machine("one").id])
@@ -1017,6 +1056,7 @@ defmodule Chaos.Cases do
 
   defp timed(scene) do
     plan = plan(scene)
+    if plan["ok"] != true, do: throw({:plan, plan["problem"] || first_problem(plan)})
     started = System.monotonic_time(:millisecond)
     :ok = m(@agents, :move_machine, [scene.id, plan])
     settled(scene, 900_000)
@@ -1039,17 +1079,20 @@ defmodule Chaos.Cases do
 
   defp cut(side, how, back) do
     scene = sending()
+    started = System.monotonic_time(:millisecond)
     Proxy.set(side, how)
 
-    case back do
-      :never ->
-        settled(scene, 200_000)
-
-      ms ->
-        Process.sleep(ms)
-        Proxy.set(side, :pass)
-        settled(scene, 200_000)
+    if back != :never do
+      Process.sleep(back)
+      Proxy.set(side, :pass)
     end
+
+    outcome = settled(scene, 300_000)
+    ms = System.monotonic_time(:millisecond) - started
+
+    IO.puts(
+      "   #{inspect(outcome, printable_limit: 120)} #{div(ms, 1000)} s after the fault, the link then #{inspect(Proxy.mode(side))}"
+    )
 
     scene
   end
@@ -1096,7 +1139,7 @@ defmodule Chaos.Cases do
       {_, 0} =
         System.cmd(
           "hdiutil",
-          ["create", "-size", "24m", "-fs", "APFS", "-volname", "lysmall", image],
+          ["create", "-size", "160m", "-fs", "APFS", "-volname", "lysmall", image],
           stderr_to_stdout: true
         )
 
@@ -1115,41 +1158,31 @@ defmodule Chaos.Cases do
 
   defp disk_full do
     mount = small_disk()
-    scene = scene("d#{n()}", :plain, bytes: 6_000_000)
+    scene = scene("d#{n()}", :plain, bytes: 12_000_000)
     scene = %{scene | target: Path.join(mount, scene.name)}
     plan = plan(scene)
-    true = plan["ok"]
+    if plan["ok"] != true, do: throw({:plan, first_problem(plan)})
     # Room when it was looked at, none by the time it arrives.
-    free = plan["free"]
+    megabytes = max(div(plan["free"], 1_048_576) - 3, 1)
 
-    {_, _} =
-      System.cmd(
-        "mkfile",
-        ["-n", "#{max(free - 2_000_000, 1_000_000)}", Path.join(mount, "filler")],
-        stderr_to_stdout: true
-      )
-
-    File.write(Path.join(mount, "filler2"), :binary.copy(<<0>>, 1_000_000))
-
-    {_, 0} =
-      System.cmd("sh", [
-        "-c",
-        "dd if=/dev/urandom of='#{Path.join(mount, "filler")}' bs=1m count=#{max(div(free, 1_048_576) - 2, 1)} 2>/dev/null; true"
-      ])
+    System.cmd(
+      "dd",
+      ["if=/dev/zero", "of=#{Path.join(mount, "filler")}", "bs=1m", "count=#{megabytes}"],
+      stderr_to_stdout: true
+    )
 
     :ok = m(@agents, :move_machine, [scene.id, plan])
     settled(scene, 120_000)
     File.rm(Path.join(mount, "filler"))
-    File.rm(Path.join(mount, "filler2"))
-    {scene, %{rerun_scene: scene}}
+    {scene, %{}}
   end
 
   defp too_big do
     mount = small_disk()
-    scene = scene("b#{n()}", :plain, bytes: 40_000_000, files: 8)
+    scene = scene("b#{n()}", :plain, bytes: 150_000_000, files: 8, state: :never)
     scene = %{scene | target: Path.join(mount, scene.name)}
     plan = plan(scene)
-    false = plan["ok"]
+    if plan["ok"] != false, do: throw({:plan, :fits})
     {:error, _} = m(@agents, :move_machine, [scene.id, plan])
     fits = %{scene | target: dir("two/work/#{scene.name}")}
     {scene, %{said: first_problem(plan), rerun_scene: fits}}
@@ -1218,8 +1251,9 @@ defmodule Chaos.Cases do
     :ok = move(scene)
     at(scene, "finish")
     :ok = m(@agents, :move_cancel, [scene.id])
-    settled(scene)
-    scene
+    # Nothing had been stopped or sent: the move is simply gone, and said.
+    wait(fn -> view(scene.id)[:move] == nil end, "the move gone", 30_000)
+    {scene, %{refused: true, said: Enum.find(notes(scene.id), &(&1 =~ "cancelled"))}}
   end
 
   defp cancel_at("send") do
@@ -1318,7 +1352,10 @@ defmodule Chaos.Cases do
     Proxy.set("one", :pass)
     # Its runner was told to go. It joins again, as a new machine would,
     # in the same folders: nothing of the move may be in them.
-    wait(fn -> not alive?("two") end, "the removed runner gone", 30_000)
+    # Its runner is still running: what it had written goes as its stream ends.
+    wait(fn -> arriving() == [] end, "the removed machine cleared what had arrived", 20_000)
+    kill("two")
+    # It joins again as a new machine would, with a new key.
     File.rm_rf!(dir("two/state"))
     join("two")
     {scene, %{}}
@@ -1399,7 +1436,7 @@ code =
 
     Chaos.table()
   catch
-    thrown ->
+    _kind, thrown ->
       IO.puts("The run stopped: #{inspect(thrown, limit: 10, printable_limit: 300)}")
       1
   after

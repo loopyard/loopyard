@@ -1332,6 +1332,88 @@ else was the product as it is. The script is not in the repository.
 Not yet tested: the second account through its own token, long sessions, and
 Fable on both ends.
 
+### Continuing an agent on another machine
+
+An agent moves to another machine as one thing: its working folder, whole
+and as it is (`.git`, uncommitted work, ignored files, dependency and build
+folders), with its coding agent's session record and the files attached to
+it in Loopyard. Nothing goes through git or any server: the old machine's
+runner packs the folder into a stream, the mothership passes it on, the new
+machine's runner unpacks it (`LoopyardRunner.Pack`, `Loopyard.Moves`). Both
+streams are Tether streams on the machine links that are already there,
+opened by the mothership; the pack is never whole in memory or on the
+mothership's disk, and a slow reader slows the sender.
+
+The pack is Loopyard's own framed format, deflated, with the count, size
+and SHA-256 of what was sent at its end. It keeps modes, times, links (as
+links, never followed; one that points outside the folder is not made and
+is named) and empty folders. It does not keep owners, extended attributes
+or hard links (each arrives as a file of its own); sockets and pipes are
+left out and named. The file system is reached through a small driver
+(`LoopyardRunner.Pack.Driver`): one for macOS and Linux, and one for
+Windows that says it cannot yet, with what differs there.
+
+It is all or nothing. The new machine writes into a folder beside where it
+will go (`.loopyard-arriving-<id>`), checks the stream's hash and count, then
+looks at what lies on its disk (every file there, of the sizes sent), and
+only then renames it into place in one step. It never writes over a folder
+that holds something: the summary says so first and offers another path. A
+runner keeps a small ledger of what a move wrote (`moves/<move>.json` in its
+folder) and clears it as it starts, so a runner killed in the middle leaves
+nothing; the mothership keeps what it still has to ask a machine to take
+away (`moves/owed.json`) until that machine has done it. The folder on the
+old machine is never changed.
+
+A worktree arrives as a repository of its own, carrying the history of the
+repository it belonged to: its `.git` is put together from that repository's
+git folder and the worktree's own index and HEAD. Nothing is registered in
+any other repository. Attaching it to a repository already on the new
+machine is not built.
+
+The session record goes last, and the move goes on without it: Claude Code
+keeps a session under `~/.claude/projects/<the folder's path, every
+character that is not a letter or digit made a dash>/`, so it is put where
+the new path says, and a changed path is written into it. A session that
+did not arrive is started over from Loopyard's own record, and the
+conversation says so.
+
+Before Move, one summary: from, to (the path can be changed), what goes
+and its size against the room there, and what was looked at, a line each.
+A start folder that holds several projects lists them, the ones the agent
+worked in chosen (read from its steps). After Move the agent's page shows
+eight steps from what the machines say: finishing up, stopped, packing,
+sending, unpacking, checking, putting in place, starting. An agent at work
+is first asked to note where it is (the drain an account move uses); one
+at rest skips that. Cancel works until it is being put in place. On
+arrival the agent is told where it now runs and that tools, runtimes,
+services and paths may differ (`Loopyard.Inference.Handoff.arrival_prompt/7`).
+
+Several agents go as a queue of single moves kept on disk
+(`Loopyard.Moves.Queue`), one after another; agents that share a folder go
+together, the folder once; one that fails does not stop the rest.
+
+A machine is offered as somewhere to move to only when its runner says it
+has the `pack` service, so an older runner is simply not offered.
+
+`test/chaos/run` proves this with a real mothership and two real runners
+on one computer, the runners reaching it through a proxy that cuts,
+stalls, slows and corrupts. After each case it checks that the source is
+byte for byte as it was, that the target is whole or has nothing, that the
+agent answers on exactly one machine in its same session, that nothing is
+left running or half-written, that the steps said what happened, and that
+the move then succeeds. What it found and what was fixed: progress was not
+shown until the end on a slow link (a monotonic time compared with zero);
+a full disk was reported as a pack that could not be read; a folder
+emptied under the arriving pack still passed the hash check, which is why
+the disk is now looked at as well.
+
+Limits known: a link that drops fails the move (a Tether stream ends with
+its connection), and it is made again by hand; on a very slow link other
+messages from the sending machine wait behind up to a megabyte of the
+pack (12 s at 100 kB/s); the same path on both machines could not be run
+on one computer; a real Claude Code resume in a moved folder was not run
+(the folder naming was checked against folders the real one made here).
+
 ### Provider terms
 
 A documentation pass (not rechecked line by line) found that Anthropic's legal

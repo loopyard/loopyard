@@ -3020,7 +3020,9 @@ defmodule Loopyard.Agents.Server do
             "The move to #{plan["to_name"]} stopped when Loopyard restarted. " <>
               "Everything was put back: it is still on #{plan["from_name"]}, as it was."
 
-          record(state, note("move_failed", %{"text" => text}))
+          # Its page says so too, where the steps were.
+          view = move_view(%{state | move: %{blank_move() | machine: plan}}, {:failed, text})
+          record(%{state | last_move: view}, note("move_failed", %{"text" => text}))
         else
           state
         end

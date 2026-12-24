@@ -68,7 +68,9 @@ defmodule LoopyardRunner.Pack.Driver do
     end
 
     @impl true
-    def write(io, data), do: IO.binwrite(io, data)
+    # `:file.write/2` and not `IO.binwrite/2`, which raises on a full disk
+    # where this must answer `{:error, :enospc}`.
+    def write(io, data), do: :file.write(io, data)
 
     # What a program may still write where `path` is (or will be).
     @impl true

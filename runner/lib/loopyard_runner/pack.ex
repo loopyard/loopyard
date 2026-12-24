@@ -43,6 +43,8 @@ defmodule LoopyardRunner.Pack do
   alias LoopyardRunner.{Files, Roots}
   alias LoopyardRunner.Pack.Format
 
+  require Logger
+
   @chunk 262_144
   @send 65_536
   @tick_ms 300
@@ -81,6 +83,10 @@ defmodule LoopyardRunner.Pack do
     with {:ok, driver} <- driver?(), {:ok, place} <- place(unit) do
       {:accept,
        fn stream ->
+         # Told to stop while it writes (the link going down around it),
+         # it still takes away what it wrote: the read then fails, and
+         # that is where it clears up.
+         Process.flag(:trap_exit, true)
          input = fn -> Tether.Stream.recv(stream, :infinity) end
          # How it ended is said twice: down the stream, and as a note
          # beside it, since a stream both ends have finished with can be
@@ -616,6 +622,18 @@ defmodule LoopyardRunner.Pack do
         {:cut, why} ->
           clear(temp, made)
           %{"ok" => false, "why" => "The pack stopped arriving part-way.", "cut" => inspect(why)}
+
+        # The link's own process went (its machine was removed, the runner
+        # is stopping): reading from it exits. Nothing is left here either.
+        :exit, why ->
+          clear(temp, made)
+          %{"ok" => false, "why" => "The pack stopped arriving part-way.", "cut" => inspect(why)}
+
+        # Anything unforeseen ends the same way: nothing left, and said.
+        :error, error ->
+          clear(temp, made)
+          Logger.error("pack: unpacking failed: " <> Exception.format(:error, error, __STACKTRACE__))
+          %{"ok" => false, "why" => "It could not be written (#{Exception.message(Exception.normalize(:error, error))})."}
       end
 
     # A pack that failed here may still be coming: it is read to its end
@@ -626,6 +644,26 @@ defmodule LoopyardRunner.Pack do
   end
 
   defp safe(id), do: String.replace(id, ~r/[^A-Za-z0-9_-]/, "")
+
+  # The files and links under `dir` and the files' bytes, as the disk has them.
+  defp on_disk(driver, dir, acc \\ {0, 0}) do
+    case File.ls(dir) do
+      {:ok, names} ->
+        Enum.reduce(names, acc, fn name, {files, bytes} = acc ->
+          path = Path.join(dir, name)
+
+          case driver.lstat(path) do
+            {:ok, %{type: :dir}} -> on_disk(driver, path, acc)
+            {:ok, %{type: :file, size: size}} -> {files + 1, bytes + size}
+            {:ok, %{type: :link}} -> {files + 1, bytes}
+            _ -> acc
+          end
+        end)
+
+      _ ->
+        acc
+    end
+  end
 
   defp drain(input) do
     case input.() do
@@ -686,6 +724,15 @@ defmodule LoopyardRunner.Pack do
             sha != mine ->
               throw({:stop, "What arrived is not what was sent: the hash differs."})
 
+            # What was written is looked at where it lies: every file and
+            # link there, of the sizes sent. Something else may have
+            # changed the folder while it arrived.
+            on_disk(driver, temp) != {files - length(s.left), bytes} ->
+              throw(
+                {:stop,
+                 "What was written is not all there: something changed the folder while it arrived."}
+              )
+
             true ->
               # Folders get their modes and times last, deepest first, so
               # one that may not be written to could still be filled.
@@ -722,10 +769,13 @@ defmodule LoopyardRunner.Pack do
     end
   end
 
-  defp inflated(s, bytes) do
-    inflate(s, :zlib.safeInflate(s.z, bytes))
+  defp inflated(s, bytes), do: inflate(s, inflate_more(s, bytes))
+
+  # zlib says what is no deflate stream by raising. Only zlib's own call
+  # is guarded: a failure while writing is not a pack that cannot be read.
+  defp inflate_more(s, bytes) do
+    :zlib.safeInflate(s.z, bytes)
   rescue
-    # zlib says what is no deflate stream by raising.
     ErlangError ->
       close_body(s)
       throw({:stop, "What arrived is not what was sent: it could not be read."})
@@ -738,8 +788,10 @@ defmodule LoopyardRunner.Pack do
 
   defp close_body(s), do: s
 
-  defp inflate(s, {:continue, out}),
-    do: inflate(feed(s, IO.iodata_to_binary(out)), :zlib.safeInflate(s.z, []))
+  defp inflate(s, {:continue, out}) do
+    s = feed(s, IO.iodata_to_binary(out))
+    inflate(s, inflate_more(s, []))
+  end
 
   defp inflate(s, {:finished, out}), do: feed(s, IO.iodata_to_binary(out))
 
@@ -1036,7 +1088,10 @@ defmodule LoopyardRunner.Pack do
   def sweep do
     for file <- Path.wildcard(Path.join([LoopyardRunner.state_dir(), "moves", "*.json"])) do
       move = Path.basename(file, ".json")
-      Enum.each(listed(move)["temps"], &File.rm_rf/1)
+      listed = listed(move)
+      Enum.each(listed["temps"], &File.rm_rf/1)
+      # Nothing of it is in place: there is nothing more to remember.
+      if listed["placed"] == [], do: File.rm(file)
     end
 
     :ok

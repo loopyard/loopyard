@@ -213,6 +213,50 @@ defmodule LoopyardRunner.PackTest do
     assert leftovers(ctx.tmp) == []
   end
 
+  test "what was written is looked at where it lies: a file gone while the pack arrived fails it",
+       ctx do
+    for n <- 1..40, do: write(ctx.src, "d/f#{n}", :crypto.strong_rand_bytes(20_000))
+    {{:ok, _}, chunks} = packed(%{"kind" => "folder", "path" => ctx.src})
+    assert length(chunks) > 3
+    {:ok, place} = Pack.place(%{"kind" => "folder", "path" => ctx.dst})
+    next = input(chunks)
+    {:ok, seen} = Agent.start_link(fn -> 0 end)
+
+    # Something else empties the arriving folder when half has come: the
+    # stream itself is whole, and its hash is right.
+    meddling = fn ->
+      if Agent.get_and_update(seen, &{&1, &1 + 1}) == div(length(chunks), 2) do
+        [arriving] = leftovers(ctx.tmp)
+        File.rm_rf!(Path.join(arriving, "d"))
+      end
+
+      next.()
+    end
+
+    result = Pack.unpack(Posix, place, meddling, fn _ -> :ok end)
+    assert %{"ok" => false, "why" => "What was written is not all there" <> _} = result
+    refute File.exists?(ctx.dst)
+    assert leftovers(ctx.tmp) == []
+  end
+
+  test "a link that goes away under it (reading exits) leaves nothing", ctx do
+    for n <- 1..20, do: write(ctx.src, "f#{n}", :crypto.strong_rand_bytes(20_000))
+    {{:ok, _}, [first | _]} = packed(%{"kind" => "folder", "path" => ctx.src})
+    {:ok, place} = Pack.place(%{"kind" => "folder", "path" => ctx.dst})
+    {:ok, turn} = Agent.start_link(fn -> 0 end)
+
+    gone = fn ->
+      if Agent.get_and_update(turn, &{&1, &1 + 1}) == 0,
+        do: {:ok, first},
+        else: exit({:noproc, {GenServer, :call, [:link]}})
+    end
+
+    result = Pack.unpack(Posix, place, gone, fn _ -> :ok end)
+    assert %{"ok" => false, "why" => "The pack stopped arriving" <> _} = result
+    refute File.exists?(ctx.dst)
+    assert leftovers(ctx.tmp) == []
+  end
+
   test "neither end opens a folder outside the folders agents may start in", ctx do
     outside = Path.join(ctx.tmp, "elsewhere")
     write(outside, "f", "x")

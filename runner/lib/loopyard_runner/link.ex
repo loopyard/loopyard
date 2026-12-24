@@ -863,6 +863,9 @@ defmodule LoopyardRunner.Link do
     # Its shells end with it; its agents' processes end as the program
     # stops (`LoopyardRunner.Program.gone/2`).
     LoopyardRunner.Shell.end_all()
+    # What a move was writing here goes too: nobody is left to ask for it
+    # to be taken away, and nothing half-arrived stays on this disk.
+    LoopyardRunner.Pack.sweep()
     if gone = state.gone, do: Task.start(fn -> gone.(server) end)
     state |> stop() |> Map.merge(%{removed: true, on: nil, trial: nil})
   end
