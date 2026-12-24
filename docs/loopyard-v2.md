@@ -322,7 +322,12 @@ mothership with a new lease, a cable instead of Wi-Fi or a second card is
 found again directly, from the relay too. With more than three addresses
 the relay comes five seconds later for each; at most eight are tried (40 s).
 Each address is a hint: what answers is held to the pin before anything is
-said. The kernel's own link does not read them yet: it dials `--link` only.
+said. The kernel's own link reads the same file before each dial
+(`LoopyardKernel.links/1`): the kernel link beside each kept address, the
+one that last worked first, then beside `--link`, at most eight, each
+given Keel's usual time before the next (`switch_ms:`), then the relay. A
+kernel from before this dials `--link` only; this is the kernel's own
+code, so it reaches a machine as a new program, not as a bundle.
 Told `refused`, it says why once,
 leaves the relay alone for a minute, and goes on trying directly. The
 WebSocket runners used to dial through the relay, and join tokens for any

@@ -108,6 +108,59 @@ defmodule LoopyardKernelTest do
     refute Keyword.has_key?(direct[:socket], :alpn_advertised_protocols)
   end
 
+  test "every address the runner kept of the server is a way, the one that last worked first", %{
+    home: home
+  } do
+    args = ["--home", home, "--key", @pin, "--link", "10.0.0.5:4042", "--relay", "r.example:443"]
+    set = LoopyardKernel.settings(args)
+    LoopyardKernel.MachineKey.ensure(home)
+    at = fn ways -> for {name, way} <- ways, do: {name, way[:host], way[:port]} end
+
+    # As the runner writes them (`LoopyardRunner.LinkAt`): read before
+    # each dial, so a server that moved is found without a restart.
+    File.write!(
+      Path.join(home, "links"),
+      "studio.tail.ts.net:4042\n10.0.0.5:4042\n[fe80::1]:4042\n"
+    )
+
+    assert at.(LoopyardKernel.ways(set, self())) == [
+             {:direct, "studio.tail.ts.net", 4043},
+             {:direct_2, "10.0.0.5", 4043},
+             {:direct_3, "fe80::1", 4043},
+             {:relayed, "r.example", 443}
+           ]
+
+    # The command line's is still tried, after those; what cannot be read
+    # is left out; a file that is a link is not read.
+    File.write!(Path.join(home, "links"), "192.168.1.9:5000\nnot an address\n")
+
+    assert at.(LoopyardKernel.ways(set, self())) == [
+             {:direct, "192.168.1.9", 5001},
+             {:direct_2, "10.0.0.5", 4043},
+             {:relayed, "r.example", 443}
+           ]
+
+    File.write!(
+      Path.join(home, "links"),
+      Enum.map_join(1..20, &"10.1.1.#{&1}:4042\n")
+    )
+
+    assert length(LoopyardKernel.ways(set, self())) == 9
+    File.rm!(Path.join(home, "links"))
+    File.ln_s!("/etc/hosts", Path.join(home, "links"))
+
+    assert at.(LoopyardKernel.ways(set, self())) == [
+             {:direct, "10.0.0.5", 4043},
+             {:relayed, "r.example", 443}
+           ]
+
+    # With no command line address at all, the kept ones are the ways.
+    File.rm!(Path.join(home, "links"))
+    File.write!(Path.join(home, "links"), "192.168.1.9:5000\n")
+    bare = LoopyardKernel.settings(["--home", home, "--key", @pin])
+    assert at.(LoopyardKernel.ways(bare, self())) == [{:direct, "192.168.1.9", 5001}]
+  end
+
   test "before it is a machine it dials nothing, and makes no key", %{home: home} do
     set = LoopyardKernel.settings(["--home", home, "--key", @pin, "--link", "h:1"])
 

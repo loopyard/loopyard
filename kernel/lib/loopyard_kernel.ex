@@ -19,7 +19,11 @@ defmodule LoopyardKernel do
       where the server is and its key, and hands the whole line to the
       runner it runs (`LoopyardRunner.UnderKernel`).
     * **The ways.** The kernel link, one port above the machine link
-      (`beside/1`), and the relay by ALPN name `loopyard.kernel`. The
+      (`beside/1`), at every address the runner has kept of the server
+      (`links` in its folder, the one that last worked first; read again
+      before each dial) and then the one on the command line; and the
+      relay by ALPN name `loopyard.kernel`. So a server that moved to
+      another address is found by the kernel as by the runner. The
       runner the server starts on its own machine (`--socket`) dials
       nothing: it runs the bundle shipped in the program, which is the
       server's own.
@@ -38,6 +42,7 @@ defmodule LoopyardKernel do
       machine.pem   this machine's key (`LoopyardKernel.MachineKey`)
       server-key    the server's pin, as the runner keeps it
       relay         the server's address at the relay, kept current
+      links         the server's machine link addresses, kept by the runner
       kernel/       Keel's store: bundles, downloads, state.json
   """
 
@@ -45,6 +50,9 @@ defmodule LoopyardKernel do
   # So a command the kernel's VM starts (`runner acp`) runs its bundle.
   @running_env "LOOPYARD_KERNEL_RUNS"
   @exact [:keel, :loopyard_kernel, :tether]
+
+  # The direct ways' names, in the order dialed: at most this many.
+  @direct [:direct, :direct_2, :direct_3, :direct_4, :direct_5, :direct_6, :direct_7, :direct_8]
 
   @flags [
     url: :string,
@@ -237,7 +245,9 @@ defmodule LoopyardKernel do
          true <-
            not Map.get(set, :joining, false) or File.exists?(Path.join(set.home, "server-name")),
          {:ok, key} <- LoopyardKernel.MachineKey.read(set.home) do
-      direct = if set.link, do: [direct: dial(set, key, beside(set.link), node, [])], else: []
+      direct =
+        for {address, name} <- Enum.zip(links(set), @direct),
+            do: {name, dial(set, key, beside(address), node, [])}
 
       relayed =
         if set.relay,
@@ -248,6 +258,20 @@ defmodule LoopyardKernel do
     else
       _ -> []
     end
+  end
+
+  # The machine link addresses to dial beside: what the runner keeps of the
+  # server's (`links`, one `host:port` a line, the one that last worked
+  # first), then the command line's. Each is only where to dial: what
+  # answers is held to the server's pin before anything is said.
+  @doc false
+  def links(set) do
+    kept =
+      for line <- String.split(read(set.home, "links") || "", "\n", trim: true),
+          address = address(line),
+          do: address
+
+    Enum.uniq(kept ++ List.wrap(set.link)) |> Enum.take(length(@direct))
   end
 
   # TLS 1.3, this machine's key shown, the server held to its pin inside
