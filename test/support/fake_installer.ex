@@ -76,4 +76,8 @@ defmodule Loopyard.FakeInstaller do
 
   @impl true
   def latest, do: {:ok, "1.0.0"}
+
+  @impl true
+  def runs?(path),
+    do: match?({:ok, {_out, 0}}, LoopyardRunner.OS.Probe.run(path, ["--version"], 10_000))
 end

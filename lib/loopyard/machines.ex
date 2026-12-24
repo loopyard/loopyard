@@ -702,7 +702,7 @@ defmodule Loopyard.Machines do
           Map.put(
             facts,
             "acp",
-            Map.merge(acp, Map.take(report, ~w(versions bad checked follows failed node)))
+            Map.merge(acp, Map.take(report, ~w(versions bad checked follows failed node runs)))
           )
 
         _ ->
