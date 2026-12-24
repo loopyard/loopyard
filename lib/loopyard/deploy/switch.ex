@@ -60,12 +60,15 @@ defmodule Loopyard.Deploy.Switch do
 
   @doc "Who runs old code of `modules`, in words."
   def held_by(modules) do
-    for module <- modules,
-        :erlang.check_old_code(module),
-        pid <- Process.list(),
-        pid != self(),
-        :erlang.check_process_code(pid, module) == true,
-        do: "#{name(pid)} (#{inspect(module)})"
+    held =
+      for module <- modules,
+          :erlang.check_old_code(module),
+          pid <- Process.list(),
+          pid != self(),
+          :erlang.check_process_code(pid, module) == true,
+          do: "#{name(pid)} (#{inspect(module)})"
+
+    Enum.uniq(held)
   end
 
   @doc "What a person would call the process `pid`."
