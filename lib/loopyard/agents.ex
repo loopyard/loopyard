@@ -353,6 +353,27 @@ defmodule Loopyard.Agents do
   def move_machine(id, plan, mode \\ :drain) when is_map(plan) and mode in [:drain, :now],
     do: call(id, {:move_machine, plan, mode})
 
+  @doc false
+  # A move that waited for its machine's update (`Loopyard.Agents.Server`):
+  # worked out again as things are now, the same choices, and begun. Said
+  # in the conversation if it can no longer be made.
+  def move_waited(id, plan, mode) do
+    opts =
+      %{"path" => plan["to_path"], "chosen" => plan["going"], "ride" => plan["ride"]}
+      |> Map.reject(fn {_key, value} -> is_nil(value) end)
+
+    again = move_plan(id, plan["to"], opts)
+
+    result =
+      if again["ok"] == true,
+        do: move_machine(id, again, mode),
+        else: {:error, again["problem"] || Loopyard.Moves.first_problem(again)}
+
+    with {:error, line} <- result do
+      call(id, {:move_not_begun, plan["to_name"], line})
+    end
+  end
+
   @doc "Stop waiting for an agent that is finishing up before a move: stop it as it is."
   def move_hurry(id), do: call(id, :move_hurry)
 

@@ -181,7 +181,10 @@ defmodule Loopyard.Agents.Server do
       moving: false,
       # The last move to another machine, once it is over: what the page
       # shows of it (its steps, and what happened) until it is put away.
-      last_move: nil
+      last_move: nil,
+      # A move to another machine asked for while its machine was being
+      # updated: begun when the update is over (`%{plan, mode}`).
+      move_wanted: nil
     }
 
     schedule_minute()
@@ -826,15 +829,20 @@ defmodule Loopyard.Agents.Server do
       state.move != nil ->
         {:reply, {:error, "A move is already under way."}, state}
 
-      # Held still while its machine is updated (`Loopyard.Agents.Pause`).
-      state.pause != nil ->
-        {:reply, {:error, "Its machine is being updated. Move it when that is done."}, state}
+      state.move_wanted != nil ->
+        {:reply, {:error, "A move is already waiting for its machine's update."}, state}
 
       plan["agent"] != state.id or plan["from"] != state.agent.machine_id ->
         {:reply, {:error, "The agent changed since this was worked out. Look again."}, state}
 
       plan["ok"] != true ->
         {:reply, {:error, "This move cannot be made as it stands."}, state}
+
+      # Held still while its machine is updated (`Loopyard.Agents.Pause`):
+      # the move waits for that, and begins when it is over.
+      state.pause != nil ->
+        state = %{state | move_wanted: %{plan: plan, mode: mode}, last_move: nil}
+        {:reply, :ok, publish(state, true)}
 
       Loopyard.Moves.why_not(plan["to"]) != nil ->
         {:reply,
@@ -857,6 +865,19 @@ defmodule Loopyard.Agents.Server do
       do: {:reply, :ok, state |> stop_now(3) |> publish(true)}
 
   def handle_call(:move_hurry, _from, state), do: {:reply, :ok, state}
+
+  # Waiting for its machine's update: it is simply not begun.
+  def handle_call(:move_cancel, _from, %{move: nil, move_wanted: %{plan: plan}} = state) do
+    state =
+      record(
+        %{state | move_wanted: nil},
+        note("move_failed", %{
+          "text" => "The move to #{plan["to_name"]} was cancelled. Nothing was changed."
+        })
+      )
+
+    {:reply, :ok, publish(state, true)}
+  end
 
   def handle_call(:move_cancel, _from, %{move: %{machine: %{} = plan} = move} = state) do
     case {move.stage, state.pause} do
@@ -899,6 +920,17 @@ defmodule Loopyard.Agents.Server do
 
   def handle_call(:move_cancel, _from, state),
     do: {:reply, {:error, "No move is under way."}, state}
+
+  # A move that waited for its machine's update could not be made after all.
+  def handle_call({:move_not_begun, to_name, line}, _from, state) do
+    state =
+      record(
+        state,
+        note("move_failed", %{"text" => "It was not moved to #{to_name}: #{line}"})
+      )
+
+    {:reply, :ok, publish(state, true)}
+  end
 
   def handle_call(:move_seen, _from, state),
     do: {:reply, :ok, publish(%{state | last_move: nil}, true)}
@@ -3246,7 +3278,37 @@ defmodule Loopyard.Agents.Server do
       cancel:
         outcome == :going and not move.placing and not move.cancelled and move.stage != :starting,
       cancelling: move.cancelled,
+      waiting: nil,
       hurry: outcome == :going and move.stage == :finishing and move[:settled] != true
+    }
+  end
+
+  # A move that waits for its machine's update: nothing has begun.
+  defp waiting_view(%{plan: plan}) do
+    %{
+      id: plan["id"],
+      to: plan["to"],
+      to_name: plan["to_name"],
+      from_name: plan["from_name"],
+      from_path: plan["from_path"],
+      to_path: plan["to_path"],
+      steps:
+        for {{id, label}, n} <- Enum.with_index(@steps, 1) do
+          %{
+            id: id,
+            n: n,
+            label: step_label(id, label, plan),
+            state: :todo,
+            took: nil,
+            detail: nil
+          }
+        end,
+      outcome: :going,
+      waiting:
+        "#{plan["from_name"]} is being updated. The move begins by itself when that is done.",
+      cancel: true,
+      cancelling: false,
+      hurry: false
     }
   end
 
@@ -3406,8 +3468,18 @@ defmodule Loopyard.Agents.Server do
 
   # Carry out what `Pause` answered: the pause as it is now, and its effects.
   defp pause_do(state, {pause, effects}) do
-    Enum.reduce(effects, %{state | pause: pause}, &pause_effect/2)
+    effects |> Enum.reduce(%{state | pause: pause}, &pause_effect/2) |> move_wanted()
   end
+
+  # The update is over, and a move was asked for meanwhile: it is worked
+  # out again as things are now, and begun (`Loopyard.Agents.move_waited/3`).
+  defp move_wanted(%{pause: nil, move: nil, move_wanted: %{plan: plan, mode: mode}} = state) do
+    id = state.id
+    Task.start(fn -> Loopyard.Agents.move_waited(id, plan, mode) end)
+    %{state | move_wanted: nil}
+  end
+
+  defp move_wanted(state), do: state
 
   # What the drain asks of an agent that is being moved to another
   # machine: the same steps, in the move's words, and nothing kept with
@@ -3589,10 +3661,11 @@ defmodule Loopyard.Agents.Server do
       proposals: proposals(state),
       # A move to another machine: under way, or the last one, over.
       move:
-        if(match?(%{machine: %{}, failed: false}, state.move),
-          do: move_view(state, :going),
-          else: state.last_move
-        )
+        cond do
+          match?(%{machine: %{}, failed: false}, state.move) -> move_view(state, :going)
+          state.move == nil and state.move_wanted != nil -> waiting_view(state.move_wanted)
+          true -> state.last_move
+        end
     }
 
   defp expire_proposal(state, proc, ref) do

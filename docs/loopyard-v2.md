@@ -1522,7 +1522,9 @@ through the same code (`Loopyard.Agents.Pause`, the pause marked as the
 move's): sub-agents and background commands are given a while, the turn is
 interrupted, a note is asked for, each wait is bounded, and "Stop now" ends
 the waiting. One at rest skips that. Cancel works until it is being put in
-place. On
+place. A move asked for while the agent's machine is being updated
+waits, saying so on the agent's page, and is worked out again and begun
+when the update is over. On
 arrival the agent is told where it now runs and that tools, runtimes,
 services and paths may differ (`Loopyard.Inference.Handoff.arrival_prompt/7`).
 

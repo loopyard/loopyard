@@ -508,6 +508,51 @@ defmodule Loopyard.MovesTest do
     end
   end
 
+  describe "asked while its machine is being updated" do
+    defp held(ctx) do
+      agent = moving_agent(ctx)
+      :ok = Agents.send_message(agent.id, "hello")
+      eventually(fn -> phase(agent.id) == :ready end, "the agent being ready")
+      plan = plan(agent, ctx)
+      # Its machine is brought up to date: the agent is held still.
+      assert {:ok, _} = Agents.pause(agent.id)
+      eventually(fn -> Agents.view(agent.id).status.update == :held end, "the agent held")
+      {agent, plan}
+    end
+
+    test "the move waits, says so, and begins by itself when the update is over", ctx do
+      {agent, plan} = held(ctx)
+
+      assert :ok = Agents.move_machine(agent.id, plan)
+      view = Agents.view(agent.id).move
+      assert view.waiting =~ "#{ctx.machine.name} is being updated"
+      assert view.outcome == :going and view.cancel and not view.hurry
+      assert Enum.all?(view.steps, &(&1.state == :todo))
+      assert Agents.get(agent.id).machine_id == ctx.machine.id
+      refute File.exists?(ctx.to)
+
+      assert {:error, "A move is already waiting" <> _} = Agents.move_machine(agent.id, plan)
+
+      # The update is over.
+      assert :ok = Agents.pick_up(agent.id)
+      arrived(agent, ctx)
+      assert Agents.view(agent.id).move.outcome == :done
+      assert listing(ctx.to) == listing(ctx.from)
+    end
+
+    test "cancelled while it waits, nothing is begun", ctx do
+      {agent, plan} = held(ctx)
+      assert :ok = Agents.move_machine(agent.id, plan)
+      assert :ok = Agents.move_cancel(agent.id)
+      assert Agents.view(agent.id).move == nil
+      assert :ok = Agents.pick_up(agent.id)
+      eventually(fn -> Agents.view(agent.id).status.update == nil end, "the update over")
+      Process.sleep(300)
+      assert Agents.get(agent.id).machine_id == ctx.machine.id
+      refute File.exists?(ctx.to)
+    end
+  end
+
   test "cancelled while it finishes up, it simply stays; a move kept through a restart is put back",
        ctx do
     agent = moving_agent(ctx)

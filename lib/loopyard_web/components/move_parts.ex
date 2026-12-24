@@ -32,6 +32,9 @@ defmodule LoopyardWeb.MoveParts do
         {@move.from_name}, <span class="literal">{@move.from_path}</span>
         to {@move.to_name}, <span class="literal">{@move.to_path}</span>
       </p>
+      <p :if={@move[:waiting]} id="move-waiting" role="status" class="pt-mid text-body">
+        {@move[:waiting]}
+      </p>
       <ol class="space-y-near pt-mid">
         <li
           :for={step <- @move.steps}
@@ -115,6 +118,9 @@ defmodule LoopyardWeb.MoveParts do
   defp outcome(%{outcome: :going}), do: "going"
   defp outcome(%{outcome: :done}), do: "done"
   defp outcome(_move), do: "failed"
+
+  defp heading(%{waiting: waiting} = move) when is_binary(waiting),
+    do: "Waiting to move to #{move.to_name}"
 
   defp heading(%{outcome: :going} = move), do: "Moving to #{move.to_name}"
   defp heading(%{outcome: :done} = move), do: "Continued on #{move.to_name}"
