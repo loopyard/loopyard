@@ -74,6 +74,23 @@ defmodule Loopyard.LocalRunner do
   def replace_now, do: GenServer.call(__MODULE__, :replace_now)
 
   @doc """
+  End every process a keeper holds for this server's own runner
+  (`LoopyardRunner.Keeper`), in `state_dir`, its folder: what `loopyard
+  server stop --agents` promises. A keeper outlives its runner by design,
+  so stopping the runner alone leaves every agent running. Answers how
+  many keepers were ended.
+  """
+  def end_kept(state_dir \\ Loopyard.path("runner")) do
+    with true <- File.dir?(state_dir),
+         keeper when keeper != nil <- LoopyardRunner.Systems.keeper(),
+         {:ok, dir} <- keeper.dir(state_dir) do
+      keeper.end_all(dir)
+    else
+      _ -> 0
+    end
+  end
+
+  @doc """
   Its turn in the pass has come (`Loopyard.Updates`): the runner here is
   told now, rather than at the next look, to stop for the server's build
   once nothing would be cut.
