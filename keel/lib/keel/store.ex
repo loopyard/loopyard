@@ -4,6 +4,8 @@ defmodule Keel.Store do
   chooses (`store`):
 
       state.json                  good, previous, older, trial, refused...
+      starts                      a stack, and how often in a row it was
+                                  started without lasting (`Keel.Stack`)
       bundles/<hash>/manifest.json   what is in it, a SHA-256 per file
       bundles/<hash>/lib/<app>/ebin  the beams
       bundles/<hash>/consolidated    the protocols consolidated for it
@@ -147,6 +149,31 @@ defmodule Keel.Store do
 
   @doc "Remember that `hash` failed here, and why."
   def refuse(state, hash, why), do: %{state | "refused" => Map.put(state["refused"], hash, why)}
+
+  @doc "The stack last started, and how often in a row without lasting: `{hash, n}`, or nil."
+  def started(store) do
+    with {:ok, text} <- read_plain(Path.join(store, "starts")),
+         [hash, n] <- String.split(text),
+         true <- Keel.hash?(hash),
+         {n, ""} when n > 0 <- Integer.parse(n) do
+      {hash, n}
+    else
+      _ -> nil
+    end
+  end
+
+  @doc "Keep that, or with nil forget it. Not kept, nothing is counted: never a reason not to run."
+  def started(store, {hash, n}) do
+    write_private!(Path.join(store, "starts"), "#{hash} #{n}")
+    :ok
+  rescue
+    _ -> :ok
+  end
+
+  def started(store, nil) do
+    File.rm(Path.join(store, "starts"))
+    :ok
+  end
 
   @doc "The folder a bundle is unpacked in."
   def dir(store, hash), do: Path.join([store, "bundles", hash])

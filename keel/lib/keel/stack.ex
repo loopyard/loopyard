@@ -16,7 +16,8 @@ defmodule Keel.Stack do
              └─ switch: trial written down; the layers that differ taken
                 out from the top; state copied aside and migrated; the new
                 ones mounted and entered
-                  ├─ good/2 in time ──────────────> good
+                  ├─ good/2 in time, and still up
+                  │  `settle_ms:` after it started ──> good
                   └─ one does not start, stops, or no good in `gate_ms:`
                      ──> taken out, state put back, the old ones mounted
                          again; refused until the mothership says retry
@@ -26,6 +27,16 @@ defmodule Keel.Stack do
   layer does or fails to do keeps the node from going back. Were a layer
   impossible to take out, the VM ends (`stopped:`), and the next start
   finds the trial written down.
+
+  ## Starting over and over
+
+  Good is said the moment a stack answers, so it counts only once the stack
+  has run for `settle_ms:`; until then what it replaced is kept, its state
+  too. One that is good and later cannot stay up is gone back from as well:
+  each start from disk is counted (`starts` in the store) until the stack
+  has run that long or the node is stopped on purpose, and after
+  #{3} starts in a row that did not, the one before it is run. A program
+  that ends the VM itself, for a reason of its own, says so (`leaving/0`).
 
   Only what differs is swapped: layers two stacks have in common, from the
   lowest up, stay as they are, running.
@@ -54,6 +65,8 @@ defmodule Keel.Stack do
     * `running_env:` an OS environment variable set to the stack running
       now, so a command this VM starts (`Keel.Local`) runs the same one
     * `gate_ms:` how long a stack on trial has to be called good (60 s)
+    * `settle_ms:` how long a stack must have run to be taken for good
+      (`config :keel, settle_ms:`, 30 s)
     * `start_ms:` how long one layer has to start or migrate (45 s)
     * `idle_ms:` how often it looks again whether it may switch (5 s)
     * `stopped:` `fn why -> any`, when an application of the stack has
@@ -84,6 +97,9 @@ defmodule Keel.Stack do
   @start_ms 45_000
   @idle_ms 5_000
   @again_ms 60_000
+  @settle_ms 30_000
+  # This many starts in a row that did not last, and the one before is run.
+  @starts 3
 
   def start_link(opts),
     do: GenServer.start_link(__MODULE__, opts, name: Keyword.get(opts, :name, __MODULE__))
@@ -112,8 +128,8 @@ defmodule Keel.Stack do
   What to do about a stack offered (`%{"hash", "name", "layers" =>
   [%{"hash", "needs"}, ...]}`), `how` being `:run` or `:retry` (though it
   failed here before): `:nothing` (it runs, waits or was refused, and an
-  event says so), or `{:fetch, hashes}`, the layers to `take/3` before
-  asking again.
+  event says so), `:later` (one is on trial: ask again when that is over),
+  or `{:fetch, hashes}`, the layers to `take/3` before asking again.
   """
   def consider(stack \\ __MODULE__, offer, how),
     do: GenServer.call(stack, {:consider, offer, how}, 30_000)
@@ -137,6 +153,15 @@ defmodule Keel.Stack do
 
   @doc "Switch to stack `id`, which waits, now, whatever it cuts off."
   def now(stack \\ __MODULE__, id), do: GenServer.cast(stack, {:now, id})
+
+  @doc """
+  The VM is about to be ended on purpose (`System.halt/1`, which stops
+  nothing in order): this start does not count as one that did not last.
+  """
+  def leaving do
+    if store = :persistent_term.get({__MODULE__, :store}, nil), do: Store.started(store, nil)
+    :ok
+  end
 
   @doc "The mothership heard how this node came to run what it runs."
   def reported(stack \\ __MODULE__), do: GenServer.cast(stack, :reported)
@@ -163,6 +188,10 @@ defmodule Keel.Stack do
       state_dir: Keyword.get(opts, :state_dir),
       env: Keyword.get(opts, :running_env),
       gate_ms: Keyword.get(opts, :gate_ms, @gate_ms),
+      settle_ms:
+        Keyword.get_lazy(opts, :settle_ms, fn ->
+          Application.get_env(:keel, :settle_ms, @settle_ms)
+        end),
       start_ms: Keyword.get(opts, :start_ms, @start_ms),
       idle_ms: Keyword.get(opts, :idle_ms, @idle_ms),
       stopped: Keyword.get(opts, :stopped, fn _ -> System.stop(1) end),
@@ -173,6 +202,11 @@ defmodule Keel.Stack do
       mounted: [],
       report: nil,
       gate: nil,
+      # When the stack that runs was started; one called good before it had
+      # run long enough; whether an application of it ended by itself.
+      since: nil,
+      settling: nil,
+      fell: false,
       staged: nil,
       waiting: nil,
       fetching: [],
@@ -182,6 +216,8 @@ defmodule Keel.Stack do
 
     case Store.usable(store) do
       :ok ->
+        :persistent_term.put({__MODULE__, :store}, store)
+
         # The rest after `init/1` returns: starting a layer's applications
         # needs the application controller, which is busy starting the
         # host's own until then.
@@ -229,14 +265,10 @@ defmodule Keel.Stack do
   end
 
   def handle_cast({:good, id}, %{st: %{"trial" => %{"stack" => id}}} = s),
-    do: {:noreply, called_good(s, id)}
+    do: {:noreply, settle(s, id)}
 
-  # The program's own stack, which had migrated state: that is final now.
-  def handle_cast({:good, id}, %{st: %{"undo" => %{"stack" => id}}, running: id} = s) do
-    s = put_st(s, %{s.st | "undo" => nil})
-    State.forget(s.store)
-    {:noreply, said(s, {:good, id})}
-  end
+  def handle_cast({:good, id}, %{st: %{"undo" => %{"stack" => id}}, running: id} = s),
+    do: {:noreply, settle(s, id)}
 
   def handle_cast({:good, _}, s), do: {:noreply, s}
 
@@ -257,10 +289,22 @@ defmodule Keel.Stack do
 
   def handle_info(:idle_yet, s), do: {:noreply, s}
 
+  def handle_info({:gate, id}, %{settling: id} = s), do: {:noreply, s}
+
   def handle_info({:gate, id}, %{st: %{"trial" => %{"stack" => id}}} = s),
     do: {:noreply, go_back(s, "it was not called good within #{div(s.gate_ms, 1000)} s")}
 
   def handle_info({:gate, _}, s), do: {:noreply, s}
+
+  def handle_info({:settled, id}, %{settling: id} = s), do: {:noreply, called_good(s, id)}
+  def handle_info({:settled, _}, s), do: {:noreply, s}
+
+  def handle_info({:lasted, id}, %{running: id} = s) do
+    Store.started(s.store, nil)
+    {:noreply, s}
+  end
+
+  def handle_info({:lasted, _}, s), do: {:noreply, s}
 
   def handle_info(:boot_again, %{running: nil} = s), do: {:noreply, boot(s)}
   def handle_info(:boot_again, s), do: {:noreply, s}
@@ -283,6 +327,8 @@ defmodule Keel.Stack do
       end
     end
 
+    # Stopped in order, and not because the stack fell: it could have gone on.
+    if not s.fell, do: Store.started(s.store, nil)
     Keel.put_running(nil)
     :persistent_term.erase({__MODULE__, :standing})
   end
@@ -355,10 +401,14 @@ defmodule Keel.Stack do
   defp boot(s) do
     stored = [s.st["good"], s.st["previous"], s.st["older"]]
     order = if s.seed_first, do: [s.seed_id | stored], else: stored ++ [s.seed_id]
-    s = run_first(s, order |> Enum.reject(&is_nil/1) |> Enum.uniq())
+    order = order |> Enum.reject(&is_nil/1) |> Enum.uniq()
+    {n, order, weak} = again(s, order)
+    if order != [], do: Store.started(s.store, {hd(order), n})
+    s = run_first(s, order)
 
     if s.running do
-      took_seed(s)
+      Process.send_after(self(), {:lasted, s.running}, s.settle_ms)
+      if weak not in [nil, s.running], do: given_up(s, weak), else: took_seed(s)
     else
       if s.seed != [] or stored != [nil, nil, nil] do
         warn(s, "nothing here could be run; trying again in a minute")
@@ -368,6 +418,34 @@ defmodule Keel.Stack do
       stand(s, "nothing", nil, nil)
     end
   end
+
+  # The one to run first may be one that did not last, start after start:
+  # then it is the last to be tried, not the first.
+  defp again(s, [first | rest] = order) do
+    case Store.started(s.store) do
+      {^first, n} when n >= @starts and rest != [] -> {1, rest ++ [first], first}
+      {^first, n} -> {n + 1, order, nil}
+      _ -> {1, order, nil}
+    end
+  end
+
+  defp again(_s, []), do: {1, [], nil}
+
+  # What runs instead is the good one now, and `id` one that failed here.
+  defp given_up(s, id) do
+    why = "it ended #{@starts} times in a row soon after it started"
+    warn(s, "went back from #{label(s, id)} to #{label(s, s.running)}: #{why}")
+    st = Store.refuse(now_good(s.st, s.running), id, why)
+    st = %{st | "previous" => but(st["previous"], id), "older" => but(st["older"], id)}
+
+    %{put_st(s, st) | report: {:rolled_back, id, why}}
+    |> said({:rolled_back, id, s.running, why})
+    |> said_numbers()
+    |> stand("went back", id, why)
+  end
+
+  defp but(id, id), do: nil
+  defp but(other, _id), do: other
 
   defp run_first(s, []), do: s
 
@@ -409,8 +487,11 @@ defmodule Keel.Stack do
     hashes = Enum.map(layers, & &1["hash"])
 
     cond do
-      id == s.running or s.st["trial"] != nil or Keel.stack_id(hashes) != id ->
+      id == s.running or Keel.stack_id(hashes) != id ->
         {:reply, :nothing, s}
+
+      s.st["trial"] != nil ->
+        {:reply, :later, s}
 
       why != nil and how != :retry ->
         {:reply, :nothing, refused(s, id, :already_failed, why)}
@@ -516,9 +597,11 @@ defmodule Keel.Stack do
 
       {:ok, layers} ->
         State.forget(s.store)
+        # A VM that ends from here on is the trial's to explain.
+        Store.started(s.store, nil)
 
         s =
-          put_st(s, %{
+          put_st(%{s | settling: nil}, %{
             s.st
             | "undo" => nil,
               "trial" => %{
@@ -582,7 +665,7 @@ defmodule Keel.Stack do
         st =
           if st["undo"]["stack"] == id, do: put_in(st, ["undo", "done"], true), else: st
 
-        {:ok, %{put_st(s, st) | running: id}}
+        {:ok, %{put_st(s, st) | running: id, since: now()}}
 
       {:error, text, s} ->
         {:error, text, s}
@@ -653,9 +736,32 @@ defmodule Keel.Stack do
     said(s, {:migrated, id, "#{name} #{from} to #{to}"})
   end
 
+  # Called good: it is, once it has run long enough.
+  defp settle(%{settling: id} = s, id), do: s
+
+  defp settle(s, id) do
+    case s.since + s.settle_ms - now() do
+      left when left > 0 ->
+        Process.send_after(self(), {:settled, id}, left)
+        %{s | settling: id}
+
+      _ ->
+        called_good(s, id)
+    end
+  end
+
+  defp now, do: System.monotonic_time(:millisecond)
+
+  # The program's own stack, which had migrated state: that is final now.
+  defp called_good(%{st: %{"trial" => nil, "undo" => %{"stack" => id}}} = s, id) do
+    s = put_st(%{s | settling: nil}, %{s.st | "undo" => nil})
+    State.forget(s.store)
+    said(s, {:good, id})
+  end
+
   defp called_good(s, id) do
     if s.gate, do: Process.cancel_timer(s.gate)
-    s = put_st(%{s | gate: nil}, %{now_good(s.st, id) | "trial" => nil})
+    s = put_st(%{s | gate: nil, settling: nil}, %{now_good(s.st, id) | "trial" => nil})
     State.forget(s.store)
     info(s, "#{label(s, id)} was called good; it is the good one now")
     s |> prune() |> said({:good, id}) |> said_numbers() |> stand("running", id, nil)
@@ -668,7 +774,7 @@ defmodule Keel.Stack do
     shared =
       with {:ok, layers} <- ready(s, from), do: Enum.map(layers, &elem(&1, 0)), else: (_ -> [])
 
-    s = take_out(%{s | gate: nil}, shared)
+    s = take_out(%{s | gate: nil, settling: nil}, shared)
     s = undone(s, id, trial["state"])
     s = put_st(s, %{Store.refuse(s.st, id, why) | "trial" => nil})
 
@@ -769,6 +875,7 @@ defmodule Keel.Stack do
       true ->
         why = "#{hd(gone)} stopped"
         warn(s, "#{why}; starting again")
+        s = %{s | fell: true}
         s.stopped.(why)
         s
     end

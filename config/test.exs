@@ -21,6 +21,11 @@ config :loopyard,
   check_accounts: false
 
 config :logger, level: :warning
+
+# What a machine takes is good as soon as it is said to be (`Keel.Stack`,
+# `LoopyardRunner.Link`); the tests of that wait set their own.
+config :keel, settle_ms: 0
+config :loopyard_runner, settle_ms: 0
 config :phoenix, :plug_init_mode, :runtime
 
 # Opening the page to add an account does not start `claude setup-token`.

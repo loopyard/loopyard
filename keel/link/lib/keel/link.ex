@@ -113,6 +113,7 @@ defmodule Keel.Link do
       # let go until the next ask; `:asking` while that dial is out.
       unknown: false,
       fetching: nil,
+      later: false,
       peer: nil,
       watch: nil,
       up: false,
@@ -214,6 +215,12 @@ defmodule Keel.Link do
   end
 
   def handle_info({:fetched, _, _, _}, s), do: {:noreply, s}
+
+  # What was offered while a stack was on trial is asked for again after it.
+  def handle_info({Stack, event}, %{later: true} = s) when elem(event, 0) in [:good, :rolled_back] do
+    send(self(), :ask_again)
+    {:noreply, tell(%{s | later: false}, event)}
+  end
 
   # What the boot layer does, for the mothership to know.
   def handle_info({Stack, event}, s), do: {:noreply, tell(s, event)}
@@ -337,6 +344,7 @@ defmodule Keel.Link do
     else
       case Stack.consider(s.stack, offer, how) do
         {:fetch, hashes} -> fetch(s, offer, hashes)
+        :later -> %{s | later: true}
         :nothing -> s
       end
     end

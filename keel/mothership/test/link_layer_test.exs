@@ -130,7 +130,8 @@ defmodule Keel.LinkLayerTest do
     spec = %{
       id: Stack,
       start:
-        {Stack, :start_link, [[store: ctx.store, carried: carried, start_ms: 20_000] ++ opts]}
+        {Stack, :start_link,
+         [[store: ctx.store, carried: carried, start_ms: 20_000, settle_ms: 500] ++ opts]}
     }
 
     {:ok, _} = :peer.call(vm, :supervisor, :start_child, [:kernel_safe_sup, spec])

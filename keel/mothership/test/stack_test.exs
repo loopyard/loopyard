@@ -144,6 +144,77 @@ defmodule Keel.StackTest do
     assert_receive {:vm_ends, "demo_app stopped"}, 5_000
   end
 
+  test "called good, it is good only once it has run for a while; ended before, it is gone back from",
+       ctx do
+    base = TestBundles.base(ctx.out)
+    [one, two, three] = for n <- ~w(one two three), do: demo(ctx, n, base)
+    start(ctx, settle_ms: 0)
+    good!(ctx, one)
+
+    :sys.replace_state(Stack, &%{&1 | settle_ms: 1_000})
+    offer(ctx, two)
+    kind(:trial)
+    at = System.monotonic_time(:millisecond)
+    Stack.good(two.hash)
+    assert Stack.info().state == :trial
+    assert Store.state(ctx.store)["trial"]["from"] == one.hash
+    # What comes meanwhile is asked for again after it.
+    assert {[], :later} = offer(ctx, three)
+    kind(:good)
+    assert System.monotonic_time(:millisecond) - at > 900
+    assert Store.state(ctx.store)["trial"] == nil
+
+    :sys.replace_state(Stack, &%{&1 | settle_ms: 60_000})
+    offer(ctx, three)
+    kind(:trial)
+    Stack.good(three.hash)
+    Process.exit(Process.whereis(DemoApp.Supervisor), :kill)
+    assert {:rolled_back, _, _, "demo_app stopped"} = kind(:rolled_back)
+    assert Stack.info().running == two.hash
+    refute_received {:vm_ends, _}
+  end
+
+  test "a good one that ends start after start is gone back from; one stopped on purpose is not",
+       ctx do
+    base = TestBundles.base(ctx.out)
+    [one, two] = for n <- ~w(one two), do: demo(ctx, n, base)
+    start(ctx)
+    for s <- [one, two], do: good!(ctx, s)
+    id = two.hash
+    to = one.hash
+
+    # Three starts that did not last are three of these in a row; a node
+    # stopped in order, or that says it is leaving, starts from none.
+    again = fn n ->
+      stop_supervised!(Stack)
+      assert Store.started(ctx.store) == nil
+      if n > 0, do: Store.started(ctx.store, {id, n})
+      start(ctx, settle_ms: 60_000)
+      Stack.info()
+    end
+
+    assert again.(0).running == id
+    assert Store.started(ctx.store) == {id, 1}
+    Stack.leaving()
+    assert again.(2).running == id
+    assert Store.started(ctx.store) == {id, 3}
+
+    assert %{running: ^to, state: {:rolled_back, ^id, why}} = again.(3)
+    assert why =~ "ended 3 times in a row"
+    assert {:rolled_back, ^id, ^to, ^why} = kind(:rolled_back)
+    assert %{"good" => ^to, "previous" => nil} = Store.state(ctx.store)
+    assert {[], :nothing} = offer(ctx, two)
+    assert {:refused, ^id, :already_failed, ^why} = kind(:refused)
+
+    # The only one there is runs, however it does.
+    stop_supervised!(Stack)
+    Store.started(ctx.store, {to, 9})
+    start(ctx)
+    assert Stack.info().running == to
+  end
+
+  defp demo(ctx, name, base), do: TestBundles.demo("good", ctx.out, name: name, below: [base])
+
   test "a layer cut for another stack below it is not run", ctx do
     one = TestBundles.base(ctx.out, "one")
     other = TestBundles.base(ctx.out, "other")
