@@ -448,10 +448,10 @@ defmodule LoopyardRunner.ProcTest do
       # Typed while no runner ran: nothing reads it until one does.
       assert [^id] = runner_starts(ctx)
       assert Proc.kept?(id)
-      assert {^id, 2, ^root} = Enum.find(Procs.rows(), &(elem(&1, 0) == id))
-
       # Read again from where line 1 ended: line 2, numbered the same.
       assert_receive {:output, ^id, 2, "two"}, 5_000
+      # Only then is it at line 2 again: it starts from what was stored.
+      assert {^id, 2, ^root} = Enum.find(Procs.rows(), &(elem(&1, 0) == id))
       # The mothership asks for what it does not have: line 2 again, never 1.
       Proc.resume(id, 1)
       assert_receive {:output, ^id, 2, "two"}, 5_000
