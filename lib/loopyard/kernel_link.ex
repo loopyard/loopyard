@@ -33,6 +33,8 @@ defmodule Loopyard.KernelLink do
   works, then each machine in turn, so a bad bundle meets one machine.
   """
 
+  use Loopyard.StateVersion, version: 1, keys: [:via], handler: true
+
   alias Loopyard.{Bundle, Kernels, Machine, Machines, ServerKey}
 
   @handshake_ms 5_000
@@ -107,12 +109,12 @@ defmodule Loopyard.KernelLink do
     [
       protocol: LoopyardKernel.protocol(),
       book: Kernels,
-      authenticate: fn _hello, identity -> by_key(identity, via) end,
+      authenticate: if(via == :direct, do: &__MODULE__.direct/2, else: &__MODULE__.relayed/2),
       # Only once the pass over the machines has reached this one
       # (`Loopyard.Updates.may_take?/1`): until then it keeps what it
       # runs, and is served no part.
-      offer: fn peer -> if Loopyard.Updates.may_take?(peer.id), do: Bundle.current() end,
-      served?: &served?/1
+      offer: &__MODULE__.offer/1,
+      served?: &__MODULE__.served?/1
     ]
   end
 
@@ -130,6 +132,15 @@ defmodule Loopyard.KernelLink do
     ]
   end
 
+  # Kept by Tether and Keel for as long as they listen, so they are named
+  # (`Loopyard.RunnerLink`).
+  @doc false
+  def direct(_hello, identity), do: by_key(identity, :direct)
+  @doc false
+  def relayed(_hello, identity), do: by_key(identity, :relayed)
+  @doc false
+  def offer(peer), do: if(Loopyard.Updates.may_take?(peer.id), do: Bundle.current())
+
   defp by_key(%{certificate: certificate}, via) when is_binary(certificate) do
     case Machines.by_key(Loopyard.Pin.of_cert(certificate)) do
       %Machine{id: id, local: false} -> {:ok, id, %{via: via}}
@@ -142,11 +153,12 @@ defmodule Loopyard.KernelLink do
   defp by_key(_identity, _via), do: {:error, :unknown_machine}
 
   # Through the relay only while remote access is paid for; directly, always.
-  defp served?(%{assigns: %{via: :relayed}}) do
+  @doc false
+  def served?(%{assigns: %{via: :relayed}}) do
     if Loopyard.Remote.Paid.machines?(), do: true, else: {:refused, "remote access is off"}
   end
 
-  defp served?(_peer), do: true
+  def served?(_peer), do: true
 
   @doc """
   Offer a machine's kernel this server's bundle again, though it failed

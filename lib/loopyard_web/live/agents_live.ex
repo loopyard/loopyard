@@ -57,7 +57,8 @@ defmodule LoopyardWeb.AgentsLive do
           else: []
         ),
       ports: length(Loopyard.Ports.list()),
-      fleet: Fleet.snapshot()
+      fleet: Fleet.snapshot(),
+      deploy: Loopyard.Deploy.Record.last()
     )
   end
 
@@ -146,6 +147,7 @@ defmodule LoopyardWeb.AgentsLive do
           others={max(length(Loopyard.People.list()) - 1, 0)}
         />
         <.home_apps :if={!@app} />
+        <LoopyardWeb.DeployLine.deploy_line id="home-deploy-line" last={@deploy} />
         <.home_grow :if={@accounts != []} owner?={Loopyard.People.owner?(assigns[:person])} />
       </div>
     </.shell>

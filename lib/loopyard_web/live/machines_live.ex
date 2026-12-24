@@ -211,6 +211,7 @@ defmodule LoopyardWeb.MachinesLive do
       bundle: Loopyard.Bundle.current(),
       harnesses: harnesses(fleet.machines),
       pass_words: nil,
+      deploy: Loopyard.Deploy.Record.last(),
       checking: Loopyard.Harnesses.checking?(),
       updates: Loopyard.Updates.view(),
       due: false
@@ -2229,6 +2230,11 @@ defmodule LoopyardWeb.MachinesLive do
           </span>
         </.note>
       </div>
+      <LoopyardWeb.DeployLine.deploy_line
+        id="machines-deploy-line"
+        last={@deploy}
+        class="px-mid pt-near"
+      />
       <.note :if={!@owner?} id="machines-owner-only" class="px-mid pt-major" small quiet>
         {owner_only()}
       </.note>

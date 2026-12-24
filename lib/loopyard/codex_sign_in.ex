@@ -19,6 +19,22 @@ defmodule Loopyard.CodexSignIn do
   """
   use GenServer
 
+  use Loopyard.StateVersion,
+    version: 1,
+    keys: [
+      :phase,
+      :target,
+      :url,
+      :code,
+      :error,
+      :account,
+      :port,
+      :home,
+      :buffer,
+      :timer,
+      :installer
+    ]
+
   alias Loopyard.Accounts
   alias Loopyard.Inference.SignInCLI
   alias LoopyardRunner.Tools

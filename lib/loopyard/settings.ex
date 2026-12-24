@@ -8,6 +8,8 @@ defmodule Loopyard.Settings do
   defp file, do: Loopyard.path("settings.json")
 
   def all do
+    Loopyard.Held.wait()
+
     with {:ok, text} <- File.read(file()), {:ok, %{} = map} <- Jason.decode(text) do
       map
     else
@@ -18,11 +20,19 @@ defmodule Loopyard.Settings do
   def get(key, default \\ nil), do: Map.get(all(), key, default)
 
   def put(key, value) do
-    Loopyard.write_private!(
-      file(),
-      Jason.encode_to_iodata!(Map.put(all(), key, value), pretty: true)
-    )
+    alone(fn ->
+      Loopyard.write_private!(
+        file(),
+        Jason.encode_to_iodata!(Map.put(all(), key, value), pretty: true)
+      )
 
-    :ok
+      :ok
+    end)
   end
+
+  @doc """
+  Run `fun` while nobody else changes the file: a choice is read, changed
+  and written as one, also around a deploy's migrate steps.
+  """
+  def alone(fun), do: :global.trans({__MODULE__, self()}, fun, [node()])
 end

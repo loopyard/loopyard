@@ -27,6 +27,7 @@ defmodule Loopyard.Pairing do
   Allow that came while it was away is kept for it for a minute.
   """
   use GenServer
+  use Loopyard.StateVersion, version: 1, keys: :any
 
   require Logger
 

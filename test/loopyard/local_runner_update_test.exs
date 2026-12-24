@@ -57,6 +57,33 @@ defmodule Loopyard.LocalRunnerUpdateTest do
     id
   end
 
+  test "a build that changed only the server is not another one to it" do
+    was = Application.get_env(:loopyard, :build)
+    on_exit(fn -> Application.put_env(:loopyard, :build, was) end)
+    Application.put_env(:loopyard, :build, "srv-B")
+    bundle = Path.join(System.tmp_dir!(), "same-#{System.unique_integer([:positive])}.bundle")
+    on_exit(fn -> File.rm(bundle) end)
+    before = Application.get_env(:loopyard, :bundle)
+
+    on_exit(fn ->
+      if before,
+        do: Application.put_env(:loopyard, :bundle, before),
+        else: Application.delete_env(:loopyard, :bundle)
+    end)
+
+    Application.put_env(:loopyard, :bundle, bundle)
+    lib = &to_string(:code.lib_dir(&1))
+    %{hash: hash} = Loopyard.Bundle.cut(lib, bundle, name: "t", erts: "17")
+
+    kernel = Map.put(LoopyardKernel.about(), "bundle", hash)
+    facts = %{"build" => "run-A", "kernel" => kernel}
+    refute Loopyard.LocalRunner.outdated?(facts)
+    assert Loopyard.LocalRunner.outdated?(put_in(facts["kernel"]["bundle"], "another"))
+    assert Loopyard.LocalRunner.outdated?(put_in(facts["kernel"]["erts"], "1"))
+    assert Loopyard.LocalRunner.outdated?(put_in(facts["kernel"]["build"], "another"))
+    assert Loopyard.LocalRunner.outdated?(%{"build" => "run-A"})
+  end
+
   test "with every process held, it stops at once for the server's build" do
     local_runner()
     Machines.send_to("local", {:restart, "srv-B", :idle})

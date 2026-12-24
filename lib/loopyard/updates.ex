@@ -39,6 +39,31 @@ defmodule Loopyard.Updates do
   asked once more (each step is safe to ask twice).
   """
   use GenServer
+
+  use Loopyard.StateVersion,
+    version: 1,
+    keys: [
+      :steps,
+      :file,
+      :topic,
+      :tick_ms,
+      :pass,
+      :since,
+      :stopped_at,
+      :looks,
+      :again,
+      :grace,
+      :key,
+      :cleared,
+      :roll_stopped,
+      :live,
+      :started,
+      :name,
+      :roll?,
+      :timer,
+      :told
+    ]
+
   require Logger
 
   alias Loopyard.Pass

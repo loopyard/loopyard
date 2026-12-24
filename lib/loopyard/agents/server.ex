@@ -22,6 +22,63 @@ defmodule Loopyard.Agents.Server do
   """
   use GenServer, restart: :transient
 
+  use Loopyard.StateVersion,
+    version: 1,
+    keys: [
+      :id,
+      :stamps,
+      :receipts,
+      :agent,
+      :log,
+      :n,
+      :at,
+      :reader,
+      :transcript,
+      :meter,
+      :proc,
+      :os_pid,
+      :seq,
+      :phase,
+      :online,
+      :away,
+      :requests,
+      :proposals,
+      :told,
+      :integration_down,
+      :tools_connected,
+      :repair,
+      :delayed,
+      :installing,
+      :gap,
+      :kind,
+      :models,
+      :model_now,
+      :effort_now,
+      :dirty,
+      :flush,
+      :ack,
+      :move,
+      :pause,
+      :interrupt,
+      :stopping,
+      :status,
+      :going,
+      :steps,
+      :activity,
+      :doing,
+      :since,
+      :wait,
+      :trying,
+      :version_now,
+      :proven,
+      :link_dropped,
+      :awaiting,
+      :refetched,
+      :fell_back,
+      :moved_to,
+      :moving
+    ]
+
   alias Loopyard.{
     Accounts,
     Agent,
@@ -101,6 +158,9 @@ defmodule Loopyard.Agents.Server do
           0,
           &(&1["i"] == agent.incarnation && is_integer(&1["s"]) && &1["s"])
         ),
+      # Lines missing before one that came: nil, `:asked` for again, or
+      # `:take`, when they were asked for and are gone (`ahead/1`).
+      gap: nil,
       phase:
         cond do
           proc == nil -> :idle
@@ -880,6 +940,19 @@ defmodule Loopyard.Agents.Server do
 
   def handle_cast({:install_failed, _kind, _line}, state), do: {:noreply, state}
 
+  # A line ahead of ones that never came: taken, it would be acknowledged
+  # for them too, and the runner would let them go. A runner from before
+  # 2026-12-24 says new lines on a new connection before the older ones it
+  # is asked for, and a message that failed here (`Loopyard.Deploy.Trial`)
+  # is not sent again by itself.
+  def handle_cast({:runner, {:output, proc, seq, _line}}, %{proc: proc, gap: gap} = state)
+      when seq > state.seq + 1 and gap != :take,
+      do: {:noreply, ahead(state)}
+
+  def handle_cast({:runner, {:exited, proc, seq, _, _}}, %{proc: proc, gap: gap} = state)
+      when seq > state.seq + 1 and gap != :take,
+      do: {:noreply, ahead(state)}
+
   # Rewound while it was working: what it still says on its way out belongs
   # to the part that was taken back, so none of it is kept.
   def handle_cast(
@@ -1215,6 +1288,13 @@ defmodule Loopyard.Agents.Server do
   defp tick_wait(state), do: state
 
   @impl true
+  def handle_info({:gap, proc, seq}, %{proc: proc, seq: seq, gap: :asked} = state) do
+    send_runner(state, {:resume, proc, seq})
+    {:noreply, %{state | gap: :take}}
+  end
+
+  def handle_info({:gap, _proc, _seq}, state), do: {:noreply, state}
+
   def handle_info({:wait_over, until}, %{reader: %{waiting_until: until}} = state) do
     state =
       %{state | wait: nil}
@@ -1426,6 +1506,19 @@ defmodule Loopyard.Agents.Server do
 
   # --- a line from the process ---
 
+  @gap_ms 3_000
+
+  # Asked for once; the lines already on their way behind this one are
+  # passed over too, and come again. A runner whose buffer ran over has
+  # let the missing ones go: then what it has is taken.
+  defp ahead(%{gap: nil} = state) do
+    send_runner(state, {:resume, state.proc, state.seq})
+    Process.send_after(self(), {:gap, state.proc, state.seq}, @gap_ms)
+    %{state | gap: :asked}
+  end
+
+  defp ahead(state), do: state
+
   defp take_output(state, proc, seq, line) do
     entry =
       case Session.decode(state.kind, line) do
@@ -1446,7 +1539,7 @@ defmodule Loopyard.Agents.Server do
     # Codex gives us the new session id on this very first line. Decide
     # whether it needs the earlier conversation before recording that id.
     fresh? = state.agent.session_id == nil
-    state = %{state | seq: seq, phase: if(up?, do: :ready, else: state.phase)}
+    state = %{state | seq: seq, gap: nil, phase: if(up?, do: :ready, else: state.phase)}
 
     # Partial text is shown as it arrives but not kept: the finished message
     # that follows says the same thing in one line.
@@ -1488,7 +1581,7 @@ defmodule Loopyard.Agents.Server do
         Exception.format(:error, error, stacktrace)
     )
 
-    state = %{state | seq: seq}
+    state = %{state | seq: seq, gap: nil}
 
     try do
       state
@@ -2221,6 +2314,7 @@ defmodule Loopyard.Agents.Server do
             delayed: nil,
             installing: nil,
             seq: 0,
+            gap: nil,
             os_pid: nil,
             phase: :starting,
             proven: false,

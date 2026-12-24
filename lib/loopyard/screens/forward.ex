@@ -31,8 +31,25 @@ defmodule Loopyard.Screens.Forward do
   when the gate closes, or when a link drops.
   """
   use GenServer, restart: :temporary
+
+  use Loopyard.StateVersion,
+    version: 1,
+    keys: [
+      :id,
+      :machine,
+      :at,
+      :tell,
+      :viewer,
+      :viewer_stream,
+      :screen,
+      :reader,
+      :writer,
+      :opened_at
+    ]
+
   require Logger
 
+  alias Loopyard.Deploy.Loop
   alias Loopyard.{Screens, Terminals}
   alias Tether.Stream
 
@@ -99,7 +116,13 @@ defmodule Loopyard.Screens.Forward do
         me = self()
         stream = state.viewer_stream
         reader = spawn_link(fn -> read(stream, me) end)
-        writer = spawn_link(fn -> write(stream, me) end)
+
+        writer =
+          spawn_link(fn ->
+            Loop.mark()
+            write(stream, me)
+          end)
+
         say(state, :open)
 
         Logger.info(
@@ -125,11 +148,17 @@ defmodule Loopyard.Screens.Forward do
   # What the viewer sends, to the screen; what the screen sends, to the
   # viewer, said taken once the viewer's machine has room for it, so a
   # slow viewer holds the screen back rather than memory here.
-  defp read(stream, forward) do
-    case Stream.recv(stream, :infinity) do
+  @doc false
+  # Goes round by the module's name, so it runs the code there is now
+  # after a deploy (`Loopyard.Deploy.Loop`).
+  def read(stream, forward) do
+    case Stream.recv(stream, Loop.wait_ms()) do
+      {:error, :timeout} ->
+        __MODULE__.read(stream, forward)
+
       {:ok, bytes} ->
         send(forward, {:up, bytes})
-        read(stream, forward)
+        __MODULE__.read(stream, forward)
 
       :eof ->
         send(forward, {:up_end, :closed_there})
@@ -139,8 +168,12 @@ defmodule Loopyard.Screens.Forward do
     end
   end
 
-  defp write(stream, forward) do
+  @doc false
+  def write(stream, forward) do
     receive do
+      :new_code ->
+        __MODULE__.write(stream, forward)
+
       {:down, bytes} ->
         case Stream.send(stream, bytes, :infinity) do
           :ok ->

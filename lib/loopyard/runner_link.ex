@@ -54,6 +54,7 @@ defmodule Loopyard.RunnerLink do
   would open, `:not_understood`.
   """
   @behaviour Tether.Handler
+  use Loopyard.StateVersion, version: 1, keys: [:machine, :run, :via], handler: true
 
   import Bitwise
   import Loopyard.Wire.Shapes
@@ -186,7 +187,7 @@ defmodule Loopyard.RunnerLink do
     do: %{id: __MODULE__, start: {__MODULE__, :start_link, []}, type: :supervisor}
 
   def start_link do
-    machine = Machines.local()
+    Machines.local()
     dir = Path.dirname(path())
     File.mkdir_p!(dir)
 
@@ -194,7 +195,7 @@ defmodule Loopyard.RunnerLink do
       %File.Stat{type: :directory, uid: uid, mode: mode} ->
         if uid == File.stat!(Loopyard.home()).uid do
           if (mode &&& 0o777) != 0o700, do: File.chmod!(dir, 0o700)
-          listen(machine)
+          listen()
         else
           not_ours(dir)
         end
@@ -212,13 +213,13 @@ defmodule Loopyard.RunnerLink do
     :ignore
   end
 
-  defp listen(machine) do
+  defp listen do
     Tether.Listener.start_link(
       [
         transport: :local,
         path: path(),
         secret: Machines.local_token(),
-        authenticate: fn hello -> let_in(hello, machine.id, :local) end,
+        authenticate: &__MODULE__.on_this_machine/1,
         max_peers: 4
       ] ++ shared()
     )
@@ -240,7 +241,7 @@ defmodule Loopyard.RunnerLink do
         socket: keys(ServerKey.certfile()),
         # The pins are checked where Tether cannot see them: see the moduledoc.
         anyone: true,
-        authenticate: fn hello, identity -> by_key(hello, identity, :direct) end,
+        authenticate: &__MODULE__.direct/2,
         max_peers_per_address: 16,
         handshake_timeout: @handshake_ms
       ] ++ shared()
@@ -269,7 +270,7 @@ defmodule Loopyard.RunnerLink do
         port: 0,
         socket: keys(certfile) ++ [alpn_preferred_protocols: [Shapes.protocol()]],
         anyone: true,
-        authenticate: fn hello, identity -> by_key(hello, identity, :relayed) end,
+        authenticate: &__MODULE__.relayed/2,
         # Every peer here comes from loopback, through the relay client,
         # so a cap per address would be a cap on everyone: Tether's is
         # left at `max_peers:` (its default), the one bound here.
@@ -316,6 +317,16 @@ defmodule Loopyard.RunnerLink do
   # nobody did. The handshake still proves the runner holds the key in it,
   # and `by_key/2` decides whether that key is a machine's.
   def any_key(_certificate, _event, state), do: {:valid, state}
+
+  # Tether keeps these for as long as it listens, so they are named: a
+  # function made in place would be this code's for ever, and never the
+  # code a deploy brings (`Loopyard.Deploy`).
+  @doc false
+  def on_this_machine(hello), do: let_in(hello, Machines.local().id, :local)
+  @doc false
+  def direct(hello, identity), do: by_key(hello, identity, :direct)
+  @doc false
+  def relayed(hello, identity), do: by_key(hello, identity, :relayed)
 
   # A runner on the machine link is the machine whose key it proved it holds.
   defp by_key(hello, %{certificate: certificate}, via) when is_binary(certificate) do
@@ -626,13 +637,18 @@ defmodule Loopyard.RunnerLink do
   # attached through; `peer/1` asks it which connection that is.
   defp bridge(peer) do
     spawn(fn ->
-      ref = Process.monitor(peer)
-      relay(peer, ref)
+      Loopyard.Deploy.Loop.mark()
+      relay(peer, Process.monitor(peer))
     end)
   end
 
-  defp relay(peer, ref) do
+  @doc false
+  # One for each machine, for as long as its link is up.
+  def relay(peer, ref) do
     receive do
+      :new_code ->
+        __MODULE__.relay(peer, ref)
+
       # Telling a runner it was removed is the last word to one that may
       # already be gone: nothing to say if it does not arrive.
       {:send, {:removed, _} = term} ->

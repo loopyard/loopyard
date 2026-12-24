@@ -5,6 +5,7 @@ defmodule Loopyard.ImageDelivery do
   srcset syntax. The viewer needs only ordinary URLs and HTTP file responses.
   """
   use GenServer
+  use Loopyard.StateVersion, version: 1, keys: []
   alias Hyperkit.Images, as: Engine
 
   @widths [160, 320, 480, 640, 960]

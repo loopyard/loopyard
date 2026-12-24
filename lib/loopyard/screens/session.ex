@@ -6,8 +6,26 @@ defmodule Loopyard.Screens.Session do
   viewer has room; a writer sends what the viewer sends, in order.
   """
   use GenServer, restart: :temporary
+
+  use Loopyard.StateVersion,
+    version: 1,
+    keys: [
+      :id,
+      :machine,
+      :viewer,
+      :viewer_pid,
+      :watch,
+      :stream,
+      :reader,
+      :writer,
+      :unpassed,
+      :held,
+      :opened_at
+    ]
+
   require Logger
 
+  alias Loopyard.Deploy.Loop
   alias Loopyard.{Machines, People, Screens, Terminals}
   alias LoopyardRunner.WireMeter
   alias Tether.Stream
@@ -60,7 +78,13 @@ defmodule Loopyard.Screens.Session do
         WireMeter.track(stream, {:screen})
         session = self()
         reader = spawn_link(fn -> read(stream, session) end)
-        writer = spawn_link(fn -> write(stream) end)
+
+        writer =
+          spawn_link(fn ->
+            Loop.mark()
+            write(stream)
+          end)
+
         said(state.machine, "available")
         send(state.viewer_pid, {:screen, state.id, :opened})
 
@@ -120,12 +144,18 @@ defmodule Loopyard.Screens.Session do
     end
   end
 
-  defp read(stream, session) do
-    case Stream.recv(stream, :infinity) do
+  @doc false
+  # Goes round by the module's name, so it runs the code there is now
+  # after a deploy (`Loopyard.Deploy.Loop`).
+  def read(stream, session) do
+    case Stream.recv(stream, Loop.wait_ms()) do
+      {:error, :timeout} ->
+        __MODULE__.read(stream, session)
+
       {:ok, bytes} ->
         WireMeter.counted(stream, :in, byte_size(bytes))
         :ok = GenServer.call(session, {:out, bytes}, :infinity)
-        read(stream, session)
+        __MODULE__.read(stream, session)
 
       :eof ->
         GenServer.cast(session, {:ended, :ended_there})
@@ -135,8 +165,12 @@ defmodule Loopyard.Screens.Session do
     end
   end
 
-  defp write(stream) do
+  @doc false
+  def write(stream) do
     receive do
+      :new_code ->
+        __MODULE__.write(stream)
+
       {:in, bytes} ->
         WireMeter.sending(stream, true)
         sent = Stream.send(stream, bytes, :infinity)

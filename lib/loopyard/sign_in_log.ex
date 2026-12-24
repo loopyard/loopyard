@@ -118,6 +118,7 @@ defmodule Loopyard.SignInLog do
   end
 
   use GenServer
+  use Loopyard.StateVersion, version: 1, keys: []
 
   def start_link(_opts), do: GenServer.start_link(__MODULE__, nil, name: __MODULE__)
 

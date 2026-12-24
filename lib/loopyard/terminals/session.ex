@@ -20,8 +20,34 @@ defmodule Loopyard.Terminals.Session do
   (`LoopyardRunner.Shell`, two minutes).
   """
   use GenServer, restart: :temporary
+
+  use Loopyard.StateVersion,
+    version: 1,
+    keys: [
+      :id,
+      :machine,
+      :viewer,
+      :viewer_pid,
+      :watch,
+      :size,
+      :stream,
+      :peer,
+      :reader,
+      :writer,
+      :unshown,
+      :held,
+      :away,
+      :opened_at,
+      :got,
+      :dropped,
+      :typed,
+      :typed_size,
+      :taken_up
+    ]
+
   require Logger
 
+  alias Loopyard.Deploy.Loop
   alias Loopyard.{Machines, People, Terminals}
   alias Tether.Stream
 
@@ -139,7 +165,13 @@ defmodule Loopyard.Terminals.Session do
   defp carry(state, peer, stream) do
     session = self()
     reader = spawn_link(fn -> read(stream, session) end)
-    writer = spawn_link(fn -> write(stream, session) end)
+
+    writer =
+      spawn_link(fn ->
+        Loop.mark()
+        write(stream, session)
+      end)
+
     %{state | peer: peer, stream: stream, reader: reader, writer: writer}
   end
 
@@ -165,11 +197,17 @@ defmodule Loopyard.Terminals.Session do
     end
   end
 
-  defp read(stream, session) do
-    case Stream.recv(stream, :infinity) do
+  @doc false
+  # Goes round by the module's name, so it runs the code there is now
+  # after a deploy (`Loopyard.Deploy.Loop`).
+  def read(stream, session) do
+    case Stream.recv(stream, Loop.wait_ms()) do
+      {:error, :timeout} ->
+        __MODULE__.read(stream, session)
+
       {:ok, bytes} ->
         :ok = GenServer.call(session, {:out, bytes}, :infinity)
-        read(stream, session)
+        __MODULE__.read(stream, session)
 
       {:error, {:reset, {:exited, status}}} when is_integer(status) ->
         GenServer.cast(session, {:exited, status})
@@ -185,8 +223,12 @@ defmodule Loopyard.Terminals.Session do
     end
   end
 
-  defp write(stream, session) do
+  @doc false
+  def write(stream, session) do
     receive do
+      :new_code ->
+        __MODULE__.write(stream, session)
+
       {:in, bytes} ->
         case Stream.send(stream, bytes, :infinity) do
           :ok ->

@@ -456,6 +456,12 @@ defmodule Loopyard.Agents do
 
   @doc "A machine's runner attached and is running `procs` (`{proc, seq, os_pid}`)."
   def machine_attached(machine_id, procs) do
+    # An install's lines are acknowledged as they come: whatever is still
+    # held was not seen.
+    for {proc, _seq, _os_pid} <- procs,
+        Loopyard.Installs.proc?(proc),
+        do: Machines.send_to(machine_id, {:resume, proc, 0})
+
     for {proc, _seq, _os_pid} <- procs, not Loopyard.Installs.proc?(proc) do
       case parse(proc) do
         {:ok, agent_id, incarnation} ->

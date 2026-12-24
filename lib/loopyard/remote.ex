@@ -32,6 +32,10 @@ defmodule Loopyard.Remote do
   """
   use GenServer
 
+  use Loopyard.StateVersion,
+    version: 1,
+    keys: [:config, :listener, :link, :kernels, :client, :status, :asking, :failed]
+
   alias Loopyard.{ServerKey, Settings}
 
   # The gateway a server uses unless told another: where its tunnel port is,

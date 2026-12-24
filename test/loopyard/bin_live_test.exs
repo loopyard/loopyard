@@ -61,9 +61,14 @@ defmodule Loopyard.BinLiveTest do
     """
     #!/bin/sh
     # #{kind}
-    case "${1:-}" in
-      server) rm -f "$FAKE/running" ;;
-      --lan) touch "$FAKE/running" ;;
+    case "${1:-} ${2:-}" in
+      "server take")
+        echo take >>"$FAKE/asked"
+        exit "$(cat "$FAKE/take" 2>/dev/null || echo 1)" ;;
+      "server format") cat "$FAKE/format" 2>/dev/null || exit 1 ;;
+      "server undo") echo "undo $4" >>"$FAKE/asked" ;;
+      "server "*) rm -f "$FAKE/running" ;;
+      "--lan "*) touch "$FAKE/running" ;;
     esac
     """
   end
@@ -346,6 +351,84 @@ defmodule Loopyard.BinLiveTest do
       assert out =~ "Up."
       assert state(ctx, "submitted-#{ctx.job}")
       refute state(ctx, "loaded-#{ctx.job}")
+    end
+  end
+
+  describe "a build the running server can be asked to take" do
+    setup ctx do
+      write_agent(ctx)
+      touch(ctx, "loaded-#{ctx.job}")
+      running(ctx)
+      :ok
+    end
+
+    defp answer(ctx, name, text), do: File.write!(Path.join(ctx.fake, name), text)
+
+    defp asked(ctx) do
+      case File.read(Path.join(ctx.fake, "asked")) do
+        {:ok, text} -> String.split(text, "\n", trim: true)
+        _ -> []
+      end
+    end
+
+    defp kept(ctx, name),
+      do: String.trim(File.read!(Path.join([ctx.home, ".loopyard-releases", name])))
+
+    defp moved(ctx), do: Enum.filter(calls(ctx), &(&1 =~ ~r/bootout|bootstrap|remove|submit/))
+
+    test "taken: nothing is stopped or started, and rollback goes to the one before", ctx do
+      answer(ctx, "take", "0")
+      {out, 0} = live(ctx, ["deploy", "good"])
+      assert out =~ "Up. To go back: loopyard-live rollback"
+      assert asked(ctx) == ["take"]
+      assert moved(ctx) == []
+      assert kept(ctx, "previous") == "20261201-000000-before"
+      refute kept(ctx, "current") == "20261201-000000-before"
+
+      {out, 0} = live(ctx, ["rollback"])
+      assert out =~ "Up on 20261201-000000-before."
+      assert length(moved(ctx)) == 2
+    end
+
+    test "it needs a restart: today's restart", ctx do
+      answer(ctx, "take", "10")
+      {out, 0} = live(ctx, ["deploy", "good"])
+      assert out =~ "Up."
+      assert ["launchctl bootout" <> _, "launchctl bootstrap" <> _] = moved(ctx)
+    end
+
+    test "gone back from: the deploy fails, nothing is stopped, the build is not kept", ctx do
+      answer(ctx, "take", "11")
+      {out, 1} = live(ctx, ["deploy", "good"])
+      assert out =~ "runs 20261201-000000-before, and nothing was cut."
+      assert moved(ctx) == []
+      assert kept(ctx, "current") == "20261201-000000-before"
+      assert length(Path.wildcard(Path.join(ctx.home, ".loopyard-releases/2*"))) == 1
+    end
+
+    test "not well after it: the build before is started again", ctx do
+      answer(ctx, "take", "12")
+      {out, 1} = live(ctx, ["deploy", "good"])
+      assert out =~ "Back on 20261201-000000-before."
+      assert length(moved(ctx)) == 2
+      assert kept(ctx, "current") == "20261201-000000-before"
+    end
+
+    test "a server that is not running is not asked", ctx do
+      File.rm!(Path.join(ctx.fake, "running"))
+      answer(ctx, "take", "0")
+      {_, 0} = live(ctx, ["deploy", "good"])
+      assert asked(ctx) == []
+      assert length(moved(ctx)) == 2
+    end
+
+    test "rollback undoes migrate steps for the build it goes to, when that says its format",
+         ctx do
+      {_, 0} = live(ctx, ["deploy", "good"])
+      refute Enum.any?(asked(ctx), &(&1 =~ "undo"))
+      answer(ctx, "format", "3\n")
+      {_, 0} = live(ctx, ["rollback"])
+      assert "undo 3" in asked(ctx)
     end
   end
 end

@@ -57,6 +57,7 @@ defmodule Loopyard.Terminals do
   {:ended, reason}}` (`words/2` says it).
   """
   use GenServer
+  use Loopyard.StateVersion, version: 1, keys: []
   require Logger
 
   alias Loopyard.{Machine, Machines, People}

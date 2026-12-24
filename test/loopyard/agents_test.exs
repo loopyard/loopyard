@@ -535,6 +535,38 @@ defmodule Loopyard.AgentsTest do
     assert Process.alive?(pid)
   end
 
+  test "a line ahead of missing ones waits for them, and is taken alone only when they are gone",
+       ctx do
+    agent = agent(ctx)
+    :ok = Agents.send_message(agent.id, "hello")
+    ready(agent.id)
+
+    [{pid, _}] = Registry.lookup(Loopyard.Agents.Registry, agent.id)
+    # The real runner would answer for lines it never said.
+    LoopyardRunner.Proc.stop(:sys.get_state(pid).proc)
+    eventually(fn -> :sys.get_state(pid).proc == nil end, "its process ended")
+    proc = "stand-in-1"
+    :sys.replace_state(pid, &%{&1 | proc: proc, seq: 6, gap: nil})
+    line = fn n -> GenServer.cast(pid, {:runner, {:output, proc, n, "line #{n}"}}) end
+    seq = fn -> :sys.get_state(pid).seq end
+
+    # 7 to 11 are missing: 12 and 13, on their way already, are passed over.
+    line.(12)
+    line.(13)
+    assert seq.() == 6
+    for n <- 7..13, do: line.(n)
+    assert seq.() == 13
+    assert :sys.get_state(pid).gap == nil
+
+    # Gone for good: what there is is taken after a few seconds.
+    line.(20)
+    assert seq.() == 13
+    eventually(fn -> :sys.get_state(pid).gap == :take end, "it gives up on them")
+    line.(20)
+    assert seq.() == 20
+    assert :sys.get_state(pid).gap == nil
+  end
+
   test "a line the server cannot read is set aside, said so, and not sent again", ctx do
     agent = agent(ctx)
     :ok = Agents.send_message(agent.id, "hello")

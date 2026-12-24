@@ -248,6 +248,21 @@ defmodule Loopyard.Application do
 
         System.halt(0)
 
+      # A build asking the server beside it to take it as it runs
+      # (`Loopyard.Deploy`), and what a deploy asks of the home's files.
+      {:take, opts} ->
+        put_home(opts)
+        spawn(fn -> System.halt(Loopyard.Deploy.Client.run(&say/1)) end)
+        Supervisor.start_link([], strategy: :one_for_one)
+
+      {:format, _opts} ->
+        say(to_string(Loopyard.Format.current()))
+        System.halt(0)
+
+      {:undo, opts} ->
+        put_home(opts)
+        undo(opts[:to])
+
       :version ->
         # The build too, as the server knows builds: a runner checks a new
         # program says the build it was given before it tries it.
@@ -264,6 +279,39 @@ defmodule Loopyard.Application do
 
       {:error, text} ->
         quit(text <> "\n\n" <> CLI.usage())
+    end
+  end
+
+  # The home taken back to what an older build reads, by the build that
+  # brought it on, while no server runs out of it.
+  defp undo(to) do
+    home = Loopyard.home()
+
+    cond do
+      Single.running?(server_socket()) ->
+        quit("Loopyard is running out of #{home}. Stop it first.")
+
+      to == nil or Loopyard.Format.of(home) <= to ->
+        System.halt(0)
+
+      true ->
+        case Loopyard.Format.back(home) do
+          {:ok, :undone} ->
+            say("The home's migrate step is undone.")
+
+          {:ok, :restored} ->
+            say(
+              "The home's files are restored from the snapshot; what was there since is kept in #{Loopyard.Snapshot.dir(home)}/after."
+            )
+
+          {:ok, :nothing} ->
+            say("There is no snapshot to restore.")
+
+          {:error, text} ->
+            quit(text)
+        end
+
+        System.halt(0)
     end
   end
 
@@ -333,51 +381,17 @@ defmodule Loopyard.Application do
         )
       )
 
-      # Every machine brought up to date, one at a time. Last: nothing
-      # is started again with it.
       children =
-        [
-          {Single, path: server_socket(), name: Loopyard.Single},
-          {Phoenix.PubSub, name: Loopyard.PubSub},
-          Loopyard.Store,
-          Loopyard.Vitals,
-          Loopyard.SignInLog,
-          Loopyard.Pairing,
-          Loopyard.Machines,
-          Loopyard.Kernels,
-          Loopyard.WireWatch,
-          {Registry, keys: :unique, name: Loopyard.Agents.Registry},
-          {DynamicSupervisor, name: Loopyard.Agents.Supervisor, strategy: :one_for_one},
-          {Registry, keys: :unique, name: Loopyard.Attached.Previews},
-          Loopyard.Ports.Grants,
-          Loopyard.Ports,
-          # Shells on machines (`Loopyard.Terminals`), and `loopyard shell`'s
-          # way in on this Mac.
-          {Registry, keys: :unique, name: Loopyard.Terminals.Registry},
-          {DynamicSupervisor, name: Loopyard.Terminals.Supervisor, strategy: :one_for_one},
-          Loopyard.Terminals,
-          {Loopyard.Terminals.Local, path: Loopyard.Terminals.Local.socket()},
-          # Machines' screens (`Loopyard.Screens`).
-          {Registry, keys: :unique, name: Loopyard.Screens.Registry},
-          {DynamicSupervisor, name: Loopyard.Screens.Supervisor, strategy: :one_for_one},
-          Loopyard.Screens,
-          Loopyard.SignIn,
-          Loopyard.CodexSignIn,
-          Loopyard.Installs,
-          # One version of each coding agent for every machine.
-          {Task.Supervisor, name: Loopyard.Harnesses.Tasks},
-          Loopyard.Harnesses,
-          {PartitionSupervisor,
-           child_spec: Loopyard.ImageDelivery, name: Loopyard.ImageDelivery, partitions: 2},
-          LoopyardWeb.Presence,
-          LoopyardWeb.Endpoint
-        ] ++
-          guide(ip, port) ++
-          machine_link(ip, port) ++
-          kernel_link(ip, port) ++
-          remote(opts) ++
-          local_runner() ++
-          [Loopyard.Updates]
+        children(%{
+          single: server_socket(),
+          deploy: Loopyard.Deploy.socket(),
+          terminals: Loopyard.Terminals.Local.socket(),
+          guide: guide(ip, port),
+          link: machine_link(ip, port),
+          kernels: kernel_link(ip, port),
+          remote: remote(opts),
+          local?: Application.get_env(:loopyard, :local_runner) == true
+        })
 
       # rest_for_one: the endpoint (and with it every runner's socket) comes up
       # only after the things a runner's first message needs.
@@ -392,6 +406,77 @@ defmodule Loopyard.Application do
     else
       {:error, text} -> if commanded?, do: quit(text), else: raise(text)
     end
+  end
+
+  @doc """
+  The server's parts, in the order they start. Only what it is given
+  decides them: `mix package` works them out too, so that a deploy knows
+  whether they changed (`Loopyard.Deploy.Manifest`).
+  """
+  def children(at) do
+    # Every machine brought up to date, one at a time. Last: nothing is
+    # started again with it.
+    [
+      {Single, path: at.single, name: Loopyard.Single},
+      {Phoenix.PubSub, name: Loopyard.PubSub},
+      # Takes new code as the server runs. Before the parts it replaces, so
+      # none of them ending takes it along.
+      {Loopyard.Deploy, path: at.deploy},
+      Loopyard.Store,
+      Loopyard.Vitals,
+      Loopyard.SignInLog,
+      Loopyard.Pairing,
+      Loopyard.Machines,
+      Loopyard.Kernels,
+      Loopyard.WireWatch,
+      {Registry, keys: :unique, name: Loopyard.Agents.Registry},
+      {DynamicSupervisor, name: Loopyard.Agents.Supervisor, strategy: :one_for_one},
+      {Registry, keys: :unique, name: Loopyard.Attached.Previews},
+      Loopyard.Ports.Grants,
+      Loopyard.Ports,
+      # Shells on machines (`Loopyard.Terminals`), and `loopyard shell`'s
+      # way in on this Mac.
+      {Registry, keys: :unique, name: Loopyard.Terminals.Registry},
+      {DynamicSupervisor, name: Loopyard.Terminals.Supervisor, strategy: :one_for_one},
+      Loopyard.Terminals,
+      {Loopyard.Terminals.Local, path: at.terminals},
+      # Machines' screens (`Loopyard.Screens`).
+      {Registry, keys: :unique, name: Loopyard.Screens.Registry},
+      {DynamicSupervisor, name: Loopyard.Screens.Supervisor, strategy: :one_for_one},
+      Loopyard.Screens,
+      Loopyard.SignIn,
+      Loopyard.CodexSignIn,
+      Loopyard.Installs,
+      # One version of each coding agent for every machine.
+      {Task.Supervisor, name: Loopyard.Harnesses.Tasks},
+      Loopyard.Harnesses,
+      {PartitionSupervisor,
+       child_spec: Loopyard.ImageDelivery, name: Loopyard.ImageDelivery, partitions: 2},
+      LoopyardWeb.Presence,
+      LoopyardWeb.Endpoint
+    ] ++
+      if(at.guide, do: [{LoopyardWeb.Guide, at.guide}], else: []) ++
+      if(at.link, do: [{Loopyard.RunnerLink, at.link}], else: []) ++
+      if(at.kernels, do: [{Loopyard.KernelLink, at.kernels}], else: []) ++
+      [{Loopyard.Remote, at.remote}] ++
+      if(at.local?, do: [Loopyard.RunnerLink, Loopyard.LocalRunner], else: []) ++
+      [Loopyard.Updates]
+  end
+
+  @doc "A server with every part, for `children/1` when there is none running."
+  def example do
+    ip = {0, 0, 0, 0}
+
+    %{
+      single: "server.sock",
+      deploy: "deploy.sock",
+      terminals: "shell.sock",
+      guide: {ip, 1},
+      link: {:network, ip, 2},
+      kernels: {:network, ip, 3},
+      remote: [],
+      local?: true
+    }
   end
 
   @doc """
@@ -442,11 +527,11 @@ defmodule Loopyard.Application do
          :ok <- free(ip, port + 1),
          :ok <- Loopyard.PortLock.hold(port + 1, ip) do
       Application.put_env(:loopyard, :guide_port, port + 1)
-      [{LoopyardWeb.Guide, {ip, port + 1}}]
+      {ip, port + 1}
     else
       _ ->
         Application.delete_env(:loopyard, :guide_port)
-        []
+        nil
     end
   end
 
@@ -461,13 +546,13 @@ defmodule Loopyard.Application do
          :ok <- Loopyard.PortLock.hold(link, ip) do
       Application.put_env(:loopyard, :link_port, link)
       Application.put_env(:loopyard, :link_ip, ip)
-      [{Loopyard.RunnerLink, {:network, ip, link}}]
+      {:network, ip, link}
     else
       {:error, text} ->
         Logger.warning("machine link: not listening, so no other machine can join: #{text}")
         Application.delete_env(:loopyard, :link_port)
         Application.delete_env(:loopyard, :link_ip)
-        []
+        nil
     end
   end
 
@@ -480,12 +565,12 @@ defmodule Loopyard.Application do
     with :ok <- free(ip, link),
          :ok <- Loopyard.PortLock.hold(link, ip) do
       Application.put_env(:loopyard, :kernel_port, link)
-      [{Loopyard.KernelLink, {:network, ip, link}}]
+      {:network, ip, link}
     else
       {:error, text} ->
         Logger.warning("kernel link: not listening, so no machine's kernel can reach it: #{text}")
         Application.delete_env(:loopyard, :kernel_port)
-        []
+        nil
     end
   end
 
@@ -840,15 +925,9 @@ defmodule Loopyard.Application do
   # the one the owner chose on the Remote access page.
   defp remote(opts) do
     case opts[:relay] && CLI.relay(opts) do
-      {:ok, remote} -> [{Loopyard.Remote, remote}]
-      _ -> [{Loopyard.Remote, []}]
+      {:ok, remote} -> remote
+      _ -> []
     end
-  end
-
-  defp local_runner do
-    if Application.get_env(:loopyard, :local_runner),
-      do: [Loopyard.RunnerLink, Loopyard.LocalRunner],
-      else: []
   end
 
   @impl true

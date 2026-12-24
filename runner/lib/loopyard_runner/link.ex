@@ -197,6 +197,8 @@ defmodule LoopyardRunner.Link do
       # `Tether.watch/1` (its messages carry it).
       peer: nil,
       on: nil,
+      # The processes whose output goes over this connection (`passes/2`).
+      flowing: MapSet.new(),
       watch: nil,
       up: false,
       # Since when it has been dialling the way it is on without being up.
@@ -239,7 +241,13 @@ defmodule LoopyardRunner.Link do
   def arrived(term, peer), do: GenServer.cast(peer.assigns[:link] || __MODULE__, {:arrived, term})
 
   @impl true
-  def handle_cast({:push, term}, state), do: {:noreply, send_term(state, term)}
+  def handle_cast({:push, term}, state) do
+    case passes(state.flowing, term) do
+      {:send, flowing} -> {:noreply, send_term(%{state | flowing: flowing}, term)}
+      {:keep, flowing} -> {:noreply, %{state | flowing: flowing}}
+    end
+  end
+
   def handle_cast({:arrived, term}, state), do: {:noreply, act(term, state)}
 
   @impl true
@@ -704,7 +712,25 @@ defmodule LoopyardRunner.Link do
   end
 
   # Linked directly: that address is tried first from now on.
-  defp attached(state), do: state |> direct_worked() |> greet()
+  defp attached(state),
+    do: %{state | flowing: MapSet.new()} |> direct_worked() |> greet()
+
+  @doc false
+  # Whether what a process pushes goes over this connection. On a new one
+  # the server says from which line each process is to go on (`:resume`),
+  # and until the process has begun there (`:flowing`, before its first line
+  # again) what it prints is only kept: a line that went ahead of the older
+  # ones would be acknowledged for them too, and they would be lost
+  # (2026-12-24: five lines of an agent, as its runner was replaced).
+  def passes(flowing, {:flowing, id}), do: {:keep, MapSet.put(flowing, id)}
+
+  def passes(flowing, {:output, id, _seq, _line}), do: {held(flowing, id), flowing}
+
+  def passes(flowing, {:exited, id, _seq, _status, _tail}), do: {held(flowing, id), flowing}
+
+  def passes(flowing, _term), do: {:send, flowing}
+
+  defp held(flowing, id), do: if(MapSet.member?(flowing, id), do: :send, else: :keep)
 
   # Asking through the relay again after being turned away: the server's
   # answer says whether it is in (`{:relay_at, _}` when let in), so the log

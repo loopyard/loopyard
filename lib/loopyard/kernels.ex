@@ -21,15 +21,25 @@ defmodule Loopyard.Kernels do
   def child_spec(_opts) do
     Book.child_spec(
       name: __MODULE__,
-      healthy?: &healthy?/2,
-      on_change: fn id, kernel ->
-        Loopyard.WireWatch.kernel(id, kernel)
-        Loopyard.broadcast(@topic, {:machines, :kernel})
-      end,
-      subscribe: fn -> Loopyard.subscribe(@topic) end,
-      recheck?: &match?({:machines, :changed}, &1)
+      healthy?: &__MODULE__.healthy?/2,
+      on_change: &__MODULE__.changed/2,
+      subscribe: &__MODULE__.subscribe/0,
+      recheck?: &__MODULE__.recheck?/1
     )
   end
+
+  # Kept by the book for as long as it runs, so they are named, and a
+  # deploy's new code is the one called.
+  @doc false
+  def changed(id, kernel) do
+    Loopyard.WireWatch.kernel(id, kernel)
+    Loopyard.broadcast(@topic, {:machines, :kernel})
+  end
+
+  @doc false
+  def subscribe, do: Loopyard.subscribe(@topic)
+  @doc false
+  def recheck?(message), do: match?({:machines, :changed}, message)
 
   @doc "Every machine's kernel, as a map from machine id."
   def all, do: Map.new(Book.all(__MODULE__), fn {id, k} -> {id, shape(k)} end)

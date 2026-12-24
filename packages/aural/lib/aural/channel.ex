@@ -23,6 +23,12 @@ defmodule Aural.Channel do
   @samples div(Synth.rate() * @tick, 1000)
   @kept 40
 
+  @doc false
+  # Its state's shape, for new code taken as the host runs: raised when the
+  # keys change.
+  def __state_version__,
+    do: %{version: 1, keys: [:listeners, :synth, :recent, :since, :made, :level]}
+
   def start_link(_opts), do: GenServer.start_link(__MODULE__, nil, name: __MODULE__)
 
   @doc "Listen from the calling process. Returns the sound so far to start on."

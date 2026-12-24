@@ -45,6 +45,30 @@ bin/live rollback        # the build before this one, back on :4040
   place. Check a fresh session when verifying a runner change. A successful
   tool call alone does not prove an image reached chat. Verify the artifact
   and rendered thumbnail before reporting delivery.
+- **A deploy asks the running server first** (`loopyard server take`,
+  `Loopyard.Deploy`). A build that changed only our own modules is taken as
+  the server runs: links, terminals, agents and forwarded connections go
+  on, in about eleven seconds, ten of them a trial. It goes back by itself
+  when a callback raises, a page does not answer or a link drops; the
+  command then fails and nothing was cut. A build that changed a
+  dependency, config, the supervision tree, Erlang, Keel or the deploy
+  itself is a restart, and the command says which. There is nothing to
+  choose, and no flag.
+- **When you change what a long-lived process holds** (the keys of its state,
+  or how its `init/1` starts): raise `version:` in its `use
+  Loopyard.StateVersion`, list the old one in `converts:`, and write both
+  `code_change(1, state, _)` and `code_change({:down, 1}, state, kept)`.
+  Without them the deploy restarts, which is safe. A new GenServer needs the
+  `use` line too; `test/loopyard/state_versions_test.exs` says so.
+- **When you change what a file in the home looks like**: a migrate step at
+  the end of `Loopyard.Format.steps/0` with `touches/0`, `kept_by/0`
+  when a process keeps the file in memory (it then needs a new state
+  version), and `undo/1` when going back should keep what was written
+  since. The same step runs whether the deploy restarts or not; a snapshot
+  is taken first and restored by itself.
+- **A loop of our own** (`receive` or `accept` in a function that calls
+  itself) takes `:new_code` and calls itself by its module's name
+  (`Loopyard.Deploy.Loop`), or it holds the old code for as long as it runs.
 - `deploy` keeps every build in `~/.loopyard-releases/` (the last eight),
   starts the new one, and waits for it to answer. If it does not, the build
   before it is put back by itself and the command fails saying so.

@@ -134,6 +134,7 @@ defmodule Loopyard.Machines do
   kernel (`Keel.Node`'s `unknown_ms:`).
   """
   use GenServer
+  use Loopyard.StateVersion, version: 1, keys: [:relay, :links]
 
   alias Loopyard.{Machine, MachineRequest, People, Person, Store}
 

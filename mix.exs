@@ -105,7 +105,7 @@ defmodule Loopyard.MixProject do
         # Loaded, never started: the runner starts os_mon's cpu_sup alone for
         # each core's use (`LoopyardRunner.OS.per_cpu/0`), under the kernel too.
         applications: [sasl: :load, os_mon: :load],
-        steps: [&afresh/1, &kernel_boot/1, :assemble, &bundle/1, &pack/1]
+        steps: [&afresh/1, &kernel_boot/1, :assemble, &bundle/1, &manifest/1, &pack/1]
       ]
     ]
   end
@@ -172,6 +172,24 @@ defmodule Loopyard.MixProject do
         "for kernel #{cut.build}"
     )
 
+    release
+  end
+
+  # What this build is made of, for a running server to tell whether it can
+  # take it as it runs or has to start again (`Loopyard.Deploy`).
+  defp manifest(release) do
+    ours = [:loopyard | for({app, Mix.SCM.Path} <- Mix.Project.deps_scms(), do: app)]
+
+    file =
+      Loopyard.Deploy.Manifest.cut(release,
+        ours: ours,
+        sources: Map.drop(Mix.Project.deps_paths(), ours),
+        root: File.cwd!(),
+        build: Mix.Project.build_path(),
+        launcher: File.read!("rel/launcher.sh")
+      )
+
+    Mix.shell().info("Said what it is made of in #{Path.relative_to_cwd(file)}")
     release
   end
 

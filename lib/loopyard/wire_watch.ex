@@ -38,6 +38,7 @@ defmodule Loopyard.WireWatch do
   `{:wire, machine_id}` after each sample.
   """
   use GenServer
+  use Loopyard.StateVersion, version: 1, keys: [:monitors]
 
   alias Loopyard.WireWatch.Link
   alias LoopyardRunner.WireMeter

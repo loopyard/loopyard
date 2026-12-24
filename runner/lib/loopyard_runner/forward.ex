@@ -39,17 +39,20 @@ defmodule LoopyardRunner.Forward do
   ignored.
   """
   def both(socket, stream, _open \\ nil) do
-    sending = Task.async(fn -> up(socket, stream) end)
-    down(socket, stream)
-    Task.await(sending, :infinity)
-    :gen_tcp.close(socket)
-    :ok
+    sending = Task.async(__MODULE__, :up, [socket, stream])
+    down(socket, stream, sending)
   end
 
+  # A connection can be up for days. Each direction waits this long at most
+  # and goes round by its module's name, so it moves to new code when the
+  # server it runs in takes some (`Loopyard.Deploy`).
+  @wait_ms 2_000
+
+  @doc false
   # The socket's bytes into the stream, until its peer stops sending. A
   # send returns once the other side has room for it.
-  defp up(socket, stream) do
-    case :gen_tcp.recv(socket, 0) do
+  def up(socket, stream) do
+    case :gen_tcp.recv(socket, 0, @wait_ms) do
       {:ok, bytes} ->
         case Stream.send(stream, bytes, :infinity) do
           :ok ->
@@ -59,6 +62,9 @@ defmodule LoopyardRunner.Forward do
             :ok
         end
 
+      {:error, :timeout} ->
+        __MODULE__.up(socket, stream)
+
       {:error, :closed} ->
         Stream.close(stream)
 
@@ -67,26 +73,43 @@ defmodule LoopyardRunner.Forward do
     end
   end
 
+  @doc false
   # The stream's bytes onto the socket, until the other end closes its
   # direction (a half-close here) or the stream ends some other way (the
   # socket closed, which ends the other direction's read too).
-  defp down(socket, stream) do
-    case Stream.recv(stream, :infinity) do
+  def down(socket, stream, sending) do
+    case Stream.recv(stream, @wait_ms) do
       {:ok, bytes} ->
         case :gen_tcp.send(socket, bytes) do
           :ok ->
-            down(socket, stream)
+            down(socket, stream, sending)
 
           {:error, _closed} ->
             Stream.reset(stream, :closed)
             :gen_tcp.close(socket)
+            over(socket, sending)
         end
+
+      {:error, :timeout} ->
+        __MODULE__.down(socket, stream, sending)
 
       :eof ->
         :gen_tcp.shutdown(socket, :write)
+        over(socket, sending)
 
       {:error, _reset} ->
         cut(socket)
+        over(socket, sending)
+    end
+  end
+
+  @doc false
+  def over(socket, sending) do
+    if Task.yield(sending, @wait_ms) do
+      :gen_tcp.close(socket)
+      :ok
+    else
+      __MODULE__.over(socket, sending)
     end
   end
 

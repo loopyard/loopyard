@@ -1451,17 +1451,24 @@ def code_change(1, state, _), do: {:ok, Map.put(state, :seen, %{})}
 def code_change({:down, 1}, state, _kept), do: {:ok, Map.delete(state, :seen)}
 ```
 
+The module of a handler or a socket (`handler: true`: it keeps its things in
+Tether's or Phoenix's process) has a version too, and no conversion: a new
+version of it restarts.
+
 `keys` is the state's shape; a test holds every process of a running server
 to it, so a shape cannot change without the version. `code_change/3` is
 OTP's own: the process is suspended, the new code loaded, its state
 converted, and it is resumed. Going back converts what it holds *by then*
 to the old shape, so nothing that happened in between is lost; it is also
 given the copy kept from before (`kept`), for what the new shape dropped.
-A conversion that raises finds every process still suspended: the kept
-copies go back in exactly, the old code is loaded, and nothing happened.
+Every conversion is first rehearsed on copies in the new program's own
+VM, beside the server, so one that raises is found before anything is
+loaded. One that raises only in the server finds every process still
+suspended: the kept copies go back in exactly, the old code is loaded, and
+nothing happened.
 
 **The home's files** keep their one way: `Loopyard.Format`, a number and
-its **migrate steps**. A step may now say which files it `touches/1`, how
+its **migrate steps**. A step may now say which files it `touches/0`, how
 to `undo/1` itself, and which processes keep those files in memory
 (`kept_by/0`). Before the steps run, a **snapshot** of what they touch is
 taken (`<home>/snapshot`, one at a time, at most 2 GB). A deploy migrates
@@ -1489,7 +1496,9 @@ restores it by itself, so the restart path goes back too.
    to get wrong), states converted, everything resumed.
 3. *Trial*, ten seconds. The self-check asks the server over HTTP, looks
    that every process of the tree is the one it was, that each answers, and
-   that no link dropped. Any crash in our code is a failure. A long-lived
+   that no link dropped. Any crash in our code is a failure, and so is a
+   link's own handler that raised (Tether answers for it and the link goes
+   on; it is heard through Tether's telemetry). A long-lived
    process whose callback raises does not crash: it is held where it is,
    with its state and the message as they were, and once the old code is
    back it handles that same message with it. (What the callback had
@@ -1507,15 +1516,53 @@ loaded again if the stylesheet or script changed (`LoopyardWeb.Fresh`), as
 after a restart. A terminal's and a screen's bytes are on sockets of their
 own and do not notice.
 
+**How it is asked.** `bin/live deploy` keeps the build as before, then runs
+the new program as `loopyard server take`. That connects to `deploy.sock`
+in the home (0600, and only the user Loopyard runs as is answered, asked of
+the system) and says where it is unpacked; the server does the rest, and
+the exit status says what became of it: 0 taken; 10 it needs a restart,
+with the reasons, and `bin/live` does today's restart; 11 gone back from,
+and nothing was cut; 12 the server is not well, and `bin/live` starts the
+build before; anything else, the server could not be asked (it is not
+running, or older than this), and it is a restart. Rollback is always a
+restart: with the server stopped, the newer program runs `server undo --to
+N` for the format the older one reads (`server format`).
+
+**Said on the page** (`LoopyardWeb.DeployLine`, on Home and Machines): one
+line for a day, "Loopyard was updated without a restart. Its migrate step
+ran.", or that it restarted and why, or that an update was undone and why.
+An exception's own words are shown only when they were written for a
+person: a `KeyError` quotes the state it was raised over, and that is for
+the log.
+
+**The machine next to it.** The server's own runner is replaced only when
+its code, its kernel or its Erlang changed (`LocalRunner.outdated?/1`), not
+because the program has a new number, so a deploy of server code leaves
+that link alone too.
+
+**Lines are never let go of unseen.** A runner that links again is asked to
+go on from the last line the server holds. A line printed before that
+question reached the process went ahead, and was acknowledged for the ones
+before it, which were then lost (five lines of a stand-in agent, found by
+the run below). Now a process says nothing on a new connection until it has
+been asked (`LoopyardRunner.Link.passes/2`), and the server does not take a
+line ahead of missing ones: it asks again, and takes the gap only when the
+runner no longer has them (`Loopyard.Agents.Server`).
+
 **What stays honest.** A shape nested inside a state that is not a struct
 is the author's to version; only the top keys and structs are checked. A
-step's own effects outside the home are not undone. A native handler (a
-machine link's own callback) that raises in a trial is held the same way,
-but Tether's own processes are Tether's. A connection that runs our code
-for as long as it lives (someone listening to the sound) pins the modules
-it is in: one deploy goes through, a second that changes them waits, then
-restarts, and says so. Code that only runs at boot is taken at the next
-start.
+migrate step's own effects outside the home are not undone. A page that is
+mounted again keeps what LiveView recovers (a form's fields), not what only
+its process held. Code that only runs at boot is taken at the next start.
+Our loops and forwarded connections move to the new code within two
+seconds; someone listening to the sound, or a visitor so slow that a write
+to them waits, holds the modules that connection is in: one deploy goes
+through, and a second that changes the same modules waits half a minute,
+then restarts, and says so. A runner with new code is still offered it in
+turns, and its machine's link is made again as it switches. The launchd
+side of a restart is unchanged, and is run only by tests with a stand-in.
+
+RESULTS
 
 ### Not built yet
 

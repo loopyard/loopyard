@@ -25,6 +25,9 @@ defmodule Loopyard.Format.PeopleAreTheirIds do
   other line is kept byte for byte. Safe to run again: an id is left as is.
   """
 
+  @doc "The files it rewrites."
+  def touches, do: ["settings.json", "agents/*/log.jsonl", "probes/reports.jsonl"]
+
   @doc "Bring the home at `home` from keeping people by name to keeping them by id."
   def run(home) do
     case people(home) do
