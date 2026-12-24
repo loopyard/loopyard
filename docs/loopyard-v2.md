@@ -1392,6 +1392,131 @@ version counts as running when `codex-acp --version` and the `codex`
 beside it both answer (`LoopyardRunner.Tools.Codex.runs?/1`), which does
 not prove a turn works.
 
+### The server takes new code without dropping its links (2026-12-24, #156)
+
+Until now every deploy ended the server and started it again: every
+machine link, kernel link, terminal, screen, forwarded connection and page
+dropped and was made again, several times a day. Most deploys change
+ordinary modules, which a running VM can take in place.
+
+**Decided: load the changed modules into the running server** (a), not a
+kernel for the server (b). A machine's kernel can swap its whole bundle
+because it holds nothing the bundle needs: keepers hold the agents. The
+server's listeners, links and streams are Tether's and Bandit's processes,
+and what they hand to is ordinary Loopyard code; a kernel that owned them
+would have to own Tether, TLS, the identity rules and the streams' windows,
+and pass each message over a boundary that does not exist now. That is a
+rewrite of the server to avoid a restart that is needed only when those
+very parts change. The VM already swaps modules under processes that keep
+their connections. It lives in the server (`lib/loopyard/deploy/`) and not
+in Keel: any change to a Keel module is a new kernel for every machine.
+
+**A deploy finds out by itself which kind it is.** `mix package` writes
+`releases/<vsn>/deploy.json` (`Loopyard.Deploy.Manifest`) into every build:
+the runtime, each dependency, the config, the server's supervision tree,
+each of our modules (its code, how it starts, its struct's fields, its
+state version), and the home's format with its migrate steps. The running
+server compares its own with the new one's and with what is alive in it
+(`Loopyard.Deploy.Plan`, a pure function), and answers *hot*, or *restart*
+with the reasons in words. Anything it cannot tell is a restart.
+
+What **always restarts**, and how it is seen:
+
+| what changed | seen by |
+|---|---|
+| Erlang, Elixir, or a native library of theirs | versions, and the files' hashes |
+| a dependency (Tether, Bandit, Phoenix, Hyperkit...) | the hash of its source, with the toolchain and config |
+| config read at boot | `sys.config`, per application |
+| the supervision tree, or a socket of the endpoint | the child specs, worked out when packing |
+| the code that starts the server, or holds its ports (`Loopyard.Application`, `PortLock`), or that judges a deploy (`Loopyard.Deploy.*`), Keel and the kernel's library | those modules' code |
+| an application added, removed or declared otherwise | its `.app` |
+| a long-lived process that starts differently (`init/1` and what it calls), without a new state version | that code's hash |
+| a long-lived process with no state version | the process is alive and its module says none |
+| state that changed with no conversion | state versions; live terms holding a struct whose fields changed |
+| a home format older than the running one, a migrate step touching more than 64 MB, or files a process keeps in memory without a conversion there | the format and its steps |
+
+Dependencies are compared by source, not by compiled code: compiling the
+same Jason, Mint, Plug or Phoenix twice gives different bytes (literal maps
+come out in another order), and deploys come from many worktrees. Our own
+modules are compared by their expanded code with line numbers and the
+build's folder taken out.
+
+**State.** A process that outlives a deploy has a **state version**:
+
+```elixir
+use Loopyard.StateVersion, version: 2, keys: [:relay, :links, :seen], converts: [1]
+
+# from state version 1, and back to it
+def code_change(1, state, _), do: {:ok, Map.put(state, :seen, %{})}
+def code_change({:down, 1}, state, _kept), do: {:ok, Map.delete(state, :seen)}
+```
+
+`keys` is the state's shape; a test holds every process of a running server
+to it, so a shape cannot change without the version. `code_change/3` is
+OTP's own: the process is suspended, the new code loaded, its state
+converted, and it is resumed. Going back converts what it holds *by then*
+to the old shape, so nothing that happened in between is lost; it is also
+given the copy kept from before (`kept`), for what the new shape dropped.
+A conversion that raises finds every process still suspended: the kept
+copies go back in exactly, the old code is loaded, and nothing happened.
+
+**The home's files** keep their one way: `Loopyard.Format`, a number and
+its **migrate steps**. A step may now say which files it `touches/1`, how
+to `undo/1` itself, and which processes keep those files in memory
+(`kept_by/0`). Before the steps run, a **snapshot** of what they touch is
+taken (`<home>/snapshot`, one at a time, at most 2 GB). A deploy migrates
+in one way whichever path it takes: *the new program* runs the steps
+(`Loopyard.Format.upgrade/1`), at its own start when it restarts, or
+beside the running server, which holds its writes still meanwhile, when it
+is taken hot. Until the new code has proven itself the snapshot is on
+trial. Going back runs each step's `undo/1`, or, for a step without one,
+the snapshot is **restored** and what the new code had written is kept
+beside it. A step cut short (a crash) is restored and run again from the
+start. An older build that finds a snapshot on trial by a newer one
+restores it by itself, so the restart path goes back too.
+
+**Taking it** (`Loopyard.Deploy`):
+
+1. *Ready.* Our applications are copied from the new build to
+   `<home>/taken/<build>` (the program's own unpacked folder is cleaned up
+   by later ones). Every one of our modules is loaded, so none is loaded
+   later from the wrong build. Old code left from the deploy before is
+   purged with `:code.soft_purge`; what still runs it is waited for (30 s),
+   never killed, and named if it does not let go: then it is a restart.
+2. *Switch.* The processes that convert are suspended, their states kept,
+   the migrate steps run, all changed modules replaced **at once**
+   (`:code.finish_loading`, all or none, so there is no order between them
+   to get wrong), states converted, everything resumed.
+3. *Trial*, ten seconds. The self-check asks the server over HTTP, looks
+   that every process of the tree is the one it was, that each answers, and
+   that no link dropped. Any crash in our code is a failure. A long-lived
+   process whose callback raises does not crash: it is held where it is,
+   with its state and the message as they were, and once the old code is
+   back it handles that same message with it. (What the callback had
+   already sent or written before it raised happens twice.)
+4. *Good*: the new program takes the installed one's place, the server
+   says its new build, and the machines are offered the new runner code in
+   turns as after any deploy. *Not good*: the old code is loaded back, the
+   states and files with it, and the deploy says why. If going back does
+   not work either, the program on disk is still the old one, and the
+   deploy starts that.
+
+**Pages** hold templates and closures of the old code, so each is mounted
+again over the connection it has (a second; what was typed stays), and
+loaded again if the stylesheet or script changed (`LoopyardWeb.Fresh`), as
+after a restart. A terminal's and a screen's bytes are on sockets of their
+own and do not notice.
+
+**What stays honest.** A shape nested inside a state that is not a struct
+is the author's to version; only the top keys and structs are checked. A
+step's own effects outside the home are not undone. A native handler (a
+machine link's own callback) that raises in a trial is held the same way,
+but Tether's own processes are Tether's. A connection that runs our code
+for as long as it lives (someone listening to the sound) pins the modules
+it is in: one deploy goes through, a second that changes them waits, then
+restarts, and says so. Code that only runs at boot is taken at the next
+start.
+
 ### Not built yet
 
 The relay path has run only in tests, against the relayed listener, not
