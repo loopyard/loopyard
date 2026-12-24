@@ -299,6 +299,7 @@ defmodule LoopyardRunner.Tools do
     tmp = fleet_file() <> ".#{System.unique_integer([:positive])}"
     File.write!(tmp, JSON.encode!(%{"at" => System.os_time(:second), "versions" => versions}))
     File.rename!(tmp, fleet_file())
+    ask_again()
     :ok
   rescue
     _ -> :error
@@ -341,7 +342,8 @@ defmodule LoopyardRunner.Tools do
   tools whose installer can ask (`runs?/1`: its version command). The
   proof a machine brought up to date gives that the version is not only
   on its disk. Asked once for a version that answered, and kept; one that
-  did not is asked again after ten minutes.
+  did not is asked again after ten minutes, or as soon as the mothership
+  names its versions again (`follow/1`).
   """
   def runs do
     named = fleet() || %{}
@@ -393,6 +395,22 @@ defmodule LoopyardRunner.Tools do
     end)
   rescue
     _ -> %{}
+  end
+
+  # The mothership named its versions (again): one that did not answer is
+  # asked afresh for the next report rather than after ten minutes, so
+  # Try again on a machine put right does not wait.
+  defp ask_again do
+    with {:ok, text} <- File.read(runs_file()),
+         {:ok, %{} = kept} <- JSON.decode(text),
+         answered = Map.filter(kept, fn {_, mark} -> mark == true end),
+         true <- answered != kept do
+      File.write!(runs_file(), JSON.encode!(answered))
+    end
+
+    :ok
+  rescue
+    _ -> :ok
   end
 
   defp ran?(installer, path) do

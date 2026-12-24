@@ -13,7 +13,12 @@ defmodule Loopyard.UpdatesMachineTest do
     on_exit(fn -> Loopyard.Settings.put("agent_versions", was) end)
     Loopyard.Settings.put("agent_versions", %{})
 
-    for {key, ms} <- [update_wind_ms: 300, update_interrupt_ms: 1_500, update_drain_ms: 4_000] do
+    for {key, ms} <- [
+          update_wind_ms: 300,
+          update_interrupt_ms: 1_500,
+          update_drain_ms: 4_000,
+          update_retry_grace_ms: 2_000
+        ] do
       Application.put_env(:loopyard, key, ms)
       on_exit(fn -> Application.delete_env(:loopyard, key) end)
     end
@@ -236,6 +241,25 @@ defmodule Loopyard.UpdatesMachineTest do
 
     eventually(fn -> length(answers(agent.id)) == 2 end, "the agent carrying on", 800)
     assert status(agent.id)[:update] == nil
+  end
+
+  test "Try again once the version was put right: what its runner said before is not held against it",
+       ctx do
+    old = behind(ctx)
+    agent = working(ctx, "slow build")
+    AgentVersions.released("claude", {:ok, "2.1.355"})
+    here = %{"2.1.346" => old, "2.1.355" => claude_saying("2.1.355")}
+    versions_here(ctx, here, %{"2.1.355" => false})
+
+    :ok = Updates.update(ctx.machine.id)
+    until_pass(&(&1.step == :switching), "the machine switching")
+    Updates.look()
+    assert pass().state == :going
+
+    # Its runner, named the version again, asked afresh: it runs now.
+    versions_here(ctx, here, %{"2.1.355" => true})
+    until_pass(&(&1.state == :done), "the pass being done")
+    eventually(fn -> status(agent.id)[:version] == "2.1.355" end, "the agent on it", 800)
   end
 
   test "an agent that will not settle does not hold the machine up for ever", ctx do

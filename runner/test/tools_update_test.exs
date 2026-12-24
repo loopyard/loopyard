@@ -319,6 +319,11 @@ defmodule LoopyardRunner.ToolsUpdateTest do
     assert Tools.runs() == %{"answering" => %{"1.1.0" => false}}
     refute_received {:asked, _}
 
+    # Named again by the mothership (Try again): asked afresh at once.
+    Tools.follow(%{"answering" => "1.1.0"})
+    assert Tools.runs() == %{"answering" => %{"1.1.0" => false}}
+    assert_received {:asked, ^bad}
+
     # A version named that is not here says nothing.
     Tools.follow(%{"answering" => "2.0.0"})
     assert Tools.runs() == %{"answering" => %{}}

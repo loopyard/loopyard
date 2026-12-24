@@ -262,16 +262,18 @@ defmodule Loopyard.Updates.Machine do
 
   @doc """
   Tell machine `id` to take what waits for it now. `by` `:hand` also
-  offers again what it went back from (Try again): `:retried` then, since
-  what it says of having gone back is from before, until it has tried.
-  Else `:ok`.
+  offers again what it went back from, or a coding agent version that
+  could not be fetched or did not run (Try again): `:retried` then, since
+  what it says of having failed is from before, until it has tried. Else
+  `:ok`.
   """
   def switch(id, by) do
     case look(id) do
-      %{attached: attached, software: software} ->
+      %{attached: attached, software: software, agents: agents} ->
         result = if software, do: take(id, software, by), else: :ok
+        # Named again, its runner fetches and asks afresh what failed.
         if attached, do: Harnesses.attached(id)
-        result
+        if by == :hand and Enum.any?(agents, & &1.failed), do: :retried, else: result
 
       nil ->
         :ok
