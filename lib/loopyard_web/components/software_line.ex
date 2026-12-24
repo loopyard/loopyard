@@ -135,6 +135,14 @@ defmodule LoopyardWeb.SoftwareLine do
       {:good, hash} ->
         running("Running #{label.(hash)}")
 
+      # What it went back to is what the server offers now (the bundle it
+      # went back from is no longer offered: a deploy put it right): it is
+      # at rest on the right one, and what happened before is not news.
+      {:rolled_back, _from, to, _why}
+      when is_binary(to) and to == running and is_map(bundle) and
+             :erlang.map_get(:hash, bundle) == to ->
+        running("Running #{label.(to)}")
+
       {:rolled_back, _from, to, why} when is_binary(to) ->
         %{say("Went back to #{label.(to)}: #{why}", :warn) | action: {"retry", "Try again"}}
 

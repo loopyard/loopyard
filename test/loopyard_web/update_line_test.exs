@@ -147,6 +147,29 @@ defmodule LoopyardWeb.UpdateLineTest do
              words(standing(["software 2.0.9"], back: "It went back"), nil, software)
   end
 
+  test "gone back to what the server offers now is at rest, not news" do
+    good = String.duplicate("a1", 32)
+    bad = String.duplicate("b2", 32)
+
+    kernel = %{
+      connected: true,
+      about: %{"build" => "k1", "otp" => "28"},
+      step: {:rolled_back, bad, good, "it did not start"},
+      running: good
+    }
+
+    words = &LoopyardWeb.SoftwareLine.words(kernel, nil, &1, "Studio", "Mini")
+
+    # While the bundle it went back from is still the one offered: amber.
+    assert %{line: "Went back to a1a1a1a1: it did not start", tone: :warn} =
+             words.(%{hash: bad, name: "2.0.9"})
+
+    # A deploy offers the one it runs: found in a real run, where the row
+    # went on saying "Went back to" what was by then the right software.
+    assert %{line: "Running 2.0.8 (a1a1a1a1)", running: true, tone: nil, action: nil} =
+             words.(%{hash: good, name: "2.0.8"})
+  end
+
   test "passed over: why it was, on its line" do
     {pass, _} = Pass.next(Pass.new(~w(a b), now: @now), fn _ -> :behind end, @now)
 
