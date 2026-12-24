@@ -2434,7 +2434,7 @@ a test with stand-ins (T) or a real run (X).
 `xcode-select -p`, which opens nothing) and git (`/usr/bin/git` counts
 only with the tools: without them it is a stand-in that opens an install
 window on a Mac nobody may be at). The machine says them as its "needs"
-fact; its page says the missing one in a plain line under Coding agents.
+fact; its page says the missing one in a plain line under Software.
 Loopyard installs no system software. `xcodebuild -version` is no longer
 run on a Mac without the tools, for the same window.
 

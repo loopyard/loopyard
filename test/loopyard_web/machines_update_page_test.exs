@@ -77,6 +77,12 @@ defmodule LoopyardWeb.MachinesUpdatePageTest do
     view
   end
 
+  # The one page they are all updated on, from the list's Software row.
+  defp software(conn) do
+    {:ok, view, _html} = live(conn, "/machines/software")
+    view
+  end
+
   test "the list says where each machine stands, and the pass in one line", ctx do
     behind = stand_in("behind")
     current = stand_in("current", "srv-B")
@@ -87,20 +93,31 @@ defmodule LoopyardWeb.MachinesUpdatePageTest do
     assert row(view, current) == "Up to date"
     assert row(view, ctx.machine) == "Up to date"
     assert pass_line(view) =~ ~r/^1 of \d+ machines is behind$/
-    assert view |> element("#update-all") |> render() =~ "Update all machines"
+    # Updating them all is on the page the Software row opens.
+    refute has_element?(view, "#update-all")
+    assert has_element?(view, ~s|a#to-software[href="/machines/software"]|)
+    all = software(ctx.conn)
+    assert all |> element("#update-all") |> render() =~ "Update all machines"
+
+    assert all |> element("#software-machine-#{behind.id}") |> render() |> text() =~
+             "Behind: Loopyard srv-B"
 
     # Nothing behind: nothing to press.
     attach(behind, behind.runner, "srv-B")
     eventually(fn -> row(view, behind) == "Up to date" end, "the row following")
     eventually(fn -> pass_line(view) =~ "machines are up to date" end, "the pass line following")
-    refute has_element?(view, "#update-all")
+    eventually(fn -> not has_element?(all, "#update-all") end, "nothing to press")
   end
 
-  test "a member sees the lines and cannot press", ctx do
-    behind = stand_in("behind")
-    {:ok, view, _} = live(Loopyard.TestSession.conn(build_conn(), "Ana", "member"), "/machines")
-    # A stand-in never says what it runs.
-    assert row(view, behind) == "Behind: Loopyard srv-B. Waiting to hear what it runs"
+  test "a member sees the lines and cannot press" do
+    stand_in("behind")
+
+    {:ok, view, _} =
+      live(Loopyard.TestSession.conn(build_conn(), "Ana", "member"), "/machines/software")
+
+    assert render(view) =~ "Behind: Loopyard srv-B"
+    refute has_element?(view, "#check-harnesses")
+    refute has_element?(view, "button", "Pin")
     refute has_element?(view, "#update-all")
     render_hook(view, "update_all", %{})
     refute_receive {"behind", {:run_build, _, _, _, :now}}, 300
@@ -120,7 +137,8 @@ defmodule LoopyardWeb.MachinesUpdatePageTest do
     view = list(ctx.conn)
     assert pass_line(view) =~ ~r/^3 of \d+ machines are behind$/
 
-    view |> element("#update-all") |> render_click()
+    all_page = software(ctx.conn)
+    all_page |> element("#update-all") |> render_click()
 
     # The first is told to switch at once: it has no agent to stop.
     first_tag = tag.(first)
@@ -128,7 +146,7 @@ defmodule LoopyardWeb.MachinesUpdatePageTest do
     eventually(fn -> pass_line(view) =~ "Updating #{first.name}, " end, "the pass line")
     assert row(view, first) == "Updating to srv-B"
     assert row(view, second) == "Behind: Loopyard srv-B. Waiting for its turn after #{first.name}"
-    refute has_element?(view, "#update-all")
+    refute has_element?(all_page, "#update-all")
     second_tag = tag.(second)
     refute_received {^second_tag, {:run_build, _, _, _, :now}}
 
@@ -171,7 +189,7 @@ defmodule LoopyardWeb.MachinesUpdatePageTest do
     # On its own page: why, and Try again; the pass can be pressed again.
     {:ok, page, _} = live(ctx.conn, "/machines/#{second.id}")
     assert page |> element("#machine-update-action") |> render() =~ "Try again"
-    assert has_element?(view, "#update-all")
+    assert has_element?(all_page, "#update-all")
   end
 
   test "a machine with working agents: draining, switching, picking up, then up to date", ctx do
@@ -219,7 +237,9 @@ defmodule LoopyardWeb.MachinesUpdatePageTest do
     assert page |> element("#machine-update-action") |> render() |> String.replace("&#39;", "'") =~
              "with its sub-agent “Look around”"
 
-    assert view |> element("#update-all") |> render() =~ "with its sub-agent “Look around”"
+    assert software(ctx.conn) |> element("#update-all") |> render() =~
+             "with its sub-agent “Look around”"
+
     page |> element("#machine-update-action", "Update") |> render_click()
 
     # Its turn is let finish first, and the page says so, with the one way
@@ -231,12 +251,13 @@ defmodule LoopyardWeb.MachinesUpdatePageTest do
 
     assert pass_line(view) =~ "Updating #{ctx.machine.name}, "
     assert Agents.status(Agents.get(agent.id)).phase == :working
-    assert has_element?(view, "#update-stop-now", "Stop now")
-    refute has_element?(view, "#update-all")
+    all_page = software(ctx.conn)
+    assert has_element?(all_page, "#update-stop-now", "Stop now")
+    refute has_element?(all_page, "#update-all")
     {:ok, page, _} = live(ctx.conn, "/machines/#{ctx.machine.id}")
     assert has_element?(page, "#machine-update-action", "Stop now")
 
-    view |> element("#update-stop-now") |> render_click()
+    all_page |> element("#update-stop-now") |> render_click()
 
     # Held, and the version not there yet.
     eventually(fn -> row(view, ctx.machine) == "Switching" end, "switching said", 600)
