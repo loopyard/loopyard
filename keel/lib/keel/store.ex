@@ -1,37 +1,46 @@
 defmodule Keel.Store do
   @moduledoc """
-  The bundles on disk, and the kernel's one state file, in a folder the
-  host chooses (`store`):
+  The layers on disk, and the boot layer's one ledger, in a folder the host
+  chooses (`store`):
 
-      state.json                  good, previous, trial, refused, manifests
+      state.json                  good, previous, older, trial, refused...
       bundles/<hash>/manifest.json   what is in it, a SHA-256 per file
       bundles/<hash>/lib/<app>/ebin  the beams
       bundles/<hash>/consolidated    the protocols consolidated for it
-      downloads/<hash>               a bundle being fetched
+      downloads/<hash>               a layer being fetched
+      snapshot/                      files kept from before a migration
+                                     (`Keel.State`)
 
-  `<hash>` is the SHA-256 of the bundle as the mothership sent it,
-  checked before anything is unpacked. The manifest's own SHA-256 is kept
-  in the state file, so every time a bundle is run its files are checked
-  against the manifest, and the manifest against the state, before a byte
-  of it loads.
+  `<hash>` is the SHA-256 of the layer as the mothership sent it, checked
+  before anything is unpacked. The manifest's own SHA-256 is kept in the
+  ledger, so every time a layer is run its files are checked against the
+  manifest, and the manifest against the ledger, before a byte of it
+  loads. That finds a damaged file or one changed by anyone but this
+  folder's owner; it is no defence against the owner's own programs, which
+  could rewrite the ledger too.
 
   The folder is the owner's alone: it is made 0700, and a store that is a
   link, or that someone else owns or may write to, is not used. Files are
   written owner-only beside their place and renamed into it, so each is
-  always whole. The state is JSON: what it names is read with no atoms.
+  always whole. The ledger is JSON: what it names is read with no atoms.
 
-  ## The state
+  ## The ledger
 
-    * `good`: the bundle that last proved good, run at start
-    * `previous`: the one before it, run if `good` cannot be
-    * `trial`: `%{"hash", "from"}` while a bundle is on trial. Found at
-      start, the VM died in the trial: that bundle is refused and the
-      kernel goes back to `from` (`boot/1`)
-    * `refused`: hash to the reason it failed here. Never fetched or run
-      again until the mothership says retry
-    * `manifests`: hash to the SHA-256 of its manifest
+    * `stacks`: a stack's hash to `%{"name", "layers"}`, lowest first
+    * `good`: the stack that last proved good, run at start
+    * `previous`, `older`: the two before it, run if `good` cannot be
+    * `trial`: `%{"stack", "from", "state", "build"}` while a stack is on
+      trial. Found at start, the VM died in the trial: that stack is
+      refused and the node goes back to `from`
+    * `undo`: `%{"stack", "from", "state", "build", "done"}` while the
+      stack shipped with a program ran a migration and has not been called
+      good yet (`Keel.Stack`, "The program's own stack")
+    * `refused`: a stack's hash to the reason it failed here. Never
+      fetched or run again until the mothership says retry
+    * `manifests`: a layer's hash to the SHA-256 of its manifest
+    * `state`: each kind of state's format version (`Keel.State`)
 
-  ## What a bundle may hold
+  ## What a layer may hold
 
   Checked before it is unpacked (`install/3`) and again before it runs
   (`verify/3`): a gzipped tar of plain files only, at most
@@ -48,9 +57,13 @@ defmodule Keel.Store do
   @empty %{
     "good" => nil,
     "previous" => nil,
+    "older" => nil,
     "trial" => nil,
+    "undo" => nil,
     "refused" => %{},
-    "manifests" => %{}
+    "stacks" => %{},
+    "manifests" => %{},
+    "state" => %{}
   }
 
   # At most this many refusals are remembered.
@@ -110,7 +123,10 @@ defmodule Keel.Store do
     end
   end
 
-  @doc "The state as kept, or an empty one."
+  @doc "An empty ledger."
+  def none, do: @empty
+
+  @doc "The ledger as kept, or an empty one."
   def state(store) do
     with {:ok, %File.Stat{type: :regular}} <- File.lstat(file(store)),
          {:ok, text} <- File.read(file(store)),
@@ -121,29 +137,12 @@ defmodule Keel.Store do
     end
   end
 
-  @doc "Keep `state`, whole or not at all. Returns it."
+  @doc "Keep the ledger `state`, whole or not at all. Returns it."
   def put_state(store, state) do
     refused = state["refused"] |> Enum.take(-@refusals) |> Map.new()
     state = %{state | "refused" => refused}
     write_private!(file(store), JSON.encode!(state))
     state
-  end
-
-  @doc """
-  The state at start: a trial left over means the VM stopped during it,
-  so that bundle is refused and the kernel goes back to the one it came
-  from. `{state, report}`, the report nil or `{:rolled_back, from, why}`.
-  """
-  def boot(store) do
-    case state(store) do
-      %{"trial" => %{"hash" => hash}} = st when is_binary(hash) ->
-        why = "it stopped while it was on trial"
-        st = %{st | "trial" => nil} |> refuse(hash, why)
-        {put_state(store, st), {:rolled_back, hash, why}}
-
-      st ->
-        {st, nil}
-    end
   end
 
   @doc "Remember that `hash` failed here, and why."
@@ -164,7 +163,7 @@ defmodule Keel.Store do
   taking the bundle they were shipped with) never meet half-way.
   """
   def install(store, hash, file) do
-    with :ok <- same(Keel.Transfer.sha_file(file), hash),
+    with :ok <- same(sha_file(file), hash),
          {:ok, files} <- extract(file),
          {:ok, mbin} <- Map.fetch(files, "manifest.json") |> or_bad("it has no manifest"),
          {:ok, manifest} <- manifest(mbin),
@@ -183,7 +182,7 @@ defmodule Keel.Store do
         :ok = File.close(io)
       end
 
-      mhash = Keel.Transfer.sha(mbin)
+      mhash = sha(mbin)
 
       with {:error, _} <- File.rename(part, dir(store, hash)) do
         # One is there already: another start put the same one there
@@ -212,13 +211,13 @@ defmodule Keel.Store do
   end
 
   @doc """
-  Take the bundle a kernel was shipped with (`file`, part of the kernel's
-  own program, so trusted as the kernel is) into the store, once:
+  Take a layer the program was shipped with (`file`, part of the program,
+  so trusted as the boot layer is) into the store, once:
   `{:ok, hash, manifest_hash}` or `{:error, text}`. Already there and
   whole, it is not unpacked again.
   """
   def seed(store, file) do
-    with hash when is_binary(hash) <- Keel.Transfer.sha_file(file) || {:error, "it is not there"},
+    with hash when is_binary(hash) <- sha_file(file) || {:error, "it is not there"},
          {:ok, mhash} <- seeded(store, hash, file) do
       {:ok, hash, mhash}
     else
@@ -229,7 +228,7 @@ defmodule Keel.Store do
 
   defp seeded(store, hash, file) do
     with {:ok, mbin} <- read_plain(Path.join(dir(store, hash), "manifest.json")),
-         mhash = Keel.Transfer.sha(mbin),
+         mhash = sha(mbin),
          {:ok, _} <- verify(store, hash, mhash) do
       {:ok, mhash}
     else
@@ -291,12 +290,15 @@ defmodule Keel.Store do
     with {:ok, %{"files" => files, "apps" => apps} = m} when is_map(files) and is_list(apps) <-
            JSON.decode(mbin),
          true <- map_size(files) <= @max_files,
-         true <- Enum.all?(files, fn {name, sha} -> safe?(name) and Keel.Contract.hash?(sha) end),
+         true <- Enum.all?(files, fn {name, sha} -> safe?(name) and Keel.hash?(sha) end),
          true <- length(apps) in 1..64 and Enum.all?(apps, &app_name?/1),
          start = m["start"] || [],
          true <- is_list(start) and Enum.all?(start, &(&1 in apps)),
          true <- is_nil(m["enter"]) or entry?(m["enter"]),
-         true <- Enum.all?(Map.keys(files), &in_apps?(&1, apps)) do
+         true <- Enum.all?(Map.keys(files), &in_apps?(&1, apps)),
+         runtime = m["runtime"] || [],
+         true <- is_list(runtime) and length(runtime) <= 64 and Enum.all?(runtime, &app_name?/1),
+         true <- is_nil(m["state"]) or Keel.State.declared?(m["state"]) do
       {:ok, m}
     else
       _ -> {:error, :bad_bundle, "its manifest is not one a bundle has"}
@@ -319,7 +321,7 @@ defmodule Keel.Store do
     dir = dir(store, hash)
 
     with {:ok, mbin} <- read_plain(Path.join(dir, "manifest.json")) |> or_text("it is gone"),
-         :ok <- same(Keel.Transfer.sha(mbin), manifest_hash) |> or_text("its manifest changed"),
+         :ok <- same(sha(mbin), manifest_hash) |> or_text("its manifest changed"),
          {:ok, manifest} <- manifest(mbin) |> or_text(),
          :ok <- check_files(manifest, &read_plain(Path.join(dir, &1))) |> or_text() do
       {:ok, manifest}
@@ -335,24 +337,42 @@ defmodule Keel.Store do
     end
   end
 
-  @doc "Keep only these bundles on disk (good and previous), and no stale download."
-  def keep(store, hashes) do
+  @doc """
+  Remove every layer on disk but these, and every download but these and
+  `fetching`. The caller says what may not go (`Keel.Stack`: what runs,
+  what it would go back to, what waits). Half-unpacked folders go only
+  when they are an hour old: another start may be unpacking one now.
+  """
+  def prune(store, layers, fetching \\ []) do
     for path <- Path.wildcard(Path.join([store, "bundles", "*"])),
-        Path.basename(path) not in hashes,
+        name = Path.basename(path),
+        name not in layers,
+        Keel.hash?(name) or old?(path),
         do: File.rm_rf!(path)
 
     for path <- Path.wildcard(Path.join([store, "downloads", "*"])),
-        Path.basename(path) not in hashes,
+        Path.basename(path) not in fetching,
         do: File.rm(path)
 
     :ok
   end
 
+  defp old?(path) do
+    case File.lstat(path, time: :posix) do
+      {:ok, %File.Stat{mtime: at}} -> System.os_time(:second) - at > 3_600
+      _ -> false
+    end
+  end
+
+  @doc "Whether layer `hash` is here, unpacked and as its ledger entry says."
+  def have?(store, hash, manifest_hash),
+    do: is_binary(manifest_hash) and match?({:ok, _}, verify(store, hash, manifest_hash))
+
   defp check_files(%{"files" => files}, read) when is_map(files) do
     Enum.find_value(files, :ok, fn {name, want} ->
       case read.(name) do
         {:ok, bin} ->
-          if Keel.Transfer.sha(bin) != want, do: {:error, :bad_bundle, "#{name} does not match"}
+          if sha(bin) != want, do: {:error, :bad_bundle, "#{name} does not match"}
 
         _ ->
           {:error, :bad_bundle, "#{name} is missing"}
@@ -416,6 +436,20 @@ defmodule Keel.Store do
   def mkdir_private!(dir) do
     File.mkdir_p!(dir)
     File.chmod!(dir, 0o700)
+  end
+
+  @doc "SHA-256 in lowercase hex."
+  def sha(bin), do: :crypto.hash(:sha256, bin) |> Base.encode16(case: :lower)
+
+  @doc "SHA-256 of a file in lowercase hex, read a part at a time; nil if it cannot be read."
+  def sha_file(file) do
+    file
+    |> File.stream!(262_144)
+    |> Enum.reduce(:crypto.hash_init(:sha256), &:crypto.hash_update(&2, &1))
+    |> :crypto.hash_final()
+    |> Base.encode16(case: :lower)
+  rescue
+    _ -> nil
   end
 
   defp file(store), do: Path.join(store, "state.json")
