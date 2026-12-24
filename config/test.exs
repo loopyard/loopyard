@@ -61,3 +61,8 @@ config :loopyard, harness_every_ms: false
 
 # A terminal whose page went away ends this long after, not 30 s.
 config :loopyard, terminal_away_ms: 400
+
+# Machines take this server's runner code as they attach, as the tests of
+# each way of taking it expect: the roll that gives each machine its turn
+# after a deploy (`Loopyard.Updates`) is turned on by the tests about it.
+config :loopyard, update_roll: false

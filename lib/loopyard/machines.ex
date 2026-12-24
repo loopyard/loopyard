@@ -754,15 +754,18 @@ defmodule Loopyard.Machines do
   end
 
   @doc """
-  Offer this server's build to machine `id` again, an owner's to do:
-  `:now` (Update now, which stops the agents running there) or `:retry`
-  (Try again, after it went back from this build). `:ok`, `:offline`, or
+  Offer this server's build to machine `id`: `:now` (Update now, which
+  stops the agents running there), `:retry` (Try again, after it went
+  back from this build), both an owner's to do, or `:idle` (its turn in
+  the pass after a deploy, `Loopyard.Updates`: it takes it when nothing
+  there would be cut, as it does when offered at its hello). `:ok`, `:offline`, or
   `:unavailable` when its runner cannot take a build this way or this
   server has none for it.
   """
   def offer_build(@local, :now), do: Loopyard.LocalRunner.replace_now()
+  def offer_build(@local, :idle), do: Loopyard.LocalRunner.follow()
 
-  def offer_build(id, how) when how in [:now, :retry] do
+  def offer_build(id, how) when how in [:now, :retry, :idle] do
     facts = facts(id)
 
     cond do
@@ -800,7 +803,11 @@ defmodule Loopyard.Machines do
 
   defp bundle_again(id, how) do
     result =
-      if how == :now, do: Loopyard.KernelLink.now(id), else: Loopyard.KernelLink.retry(id)
+      case how do
+        :now -> Loopyard.KernelLink.now(id)
+        :retry -> Loopyard.KernelLink.retry(id)
+        :idle -> Loopyard.KernelLink.offer_again(id)
+      end
 
     if result == :ok, do: :ok, else: :unavailable
   end
@@ -833,7 +840,7 @@ defmodule Loopyard.Machines do
   # which is what it had to prove), and one that is not this server's is
   # offered this server's. Worked out apart from this process: the first
   # offer hashes the program.
-  defp offer_on_attach(pid, facts, via) when via != :local do
+  defp offer_on_attach(id, pid, facts, via) when via != :local do
     if upgradable?(facts) do
       Task.start(fn ->
         if match?(%{"state" => "trying"}, facts["update"]),
@@ -841,7 +848,11 @@ defmodule Loopyard.Machines do
 
         had = facts["build"]
 
-        case program_differs?(facts) && Loopyard.Builds.offer(facts["program"]) do
+        # Only once the pass over the machines has reached this one
+        # (`Loopyard.Updates.may_take?/1`): a new program meets one
+        # machine at a time, this server's own first.
+        case program_differs?(facts) && Loopyard.Updates.may_take?(id) &&
+               Loopyard.Builds.offer(facts["program"]) do
           %{build: build} = offer when build != had ->
             send(pid, {:send, {:run_build, build, offer.sha, offer.size, :idle}})
 
@@ -854,7 +865,7 @@ defmodule Loopyard.Machines do
     :ok
   end
 
-  defp offer_on_attach(_pid, _facts, _via), do: :ok
+  defp offer_on_attach(_id, _pid, _facts, _via), do: :ok
 
   # This server, as launchd knows it: by the port it serves on.
   defp server_login, do: {:server, Application.get_env(:loopyard, :port) || 4040}
@@ -1180,7 +1191,7 @@ defmodule Loopyard.Machines do
          true <- awake_offered?(facts),
          do: send(pid, {:send, {:set_awake, on}})
 
-    offer_on_attach(pid, facts, via)
+    offer_on_attach(id, pid, facts, via)
     Loopyard.broadcast(@topic, {:machines, :changed})
     Loopyard.Agents.machine_attached(id, procs)
     # The versions of each coding agent every machine runs.

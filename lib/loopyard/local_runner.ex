@@ -8,7 +8,9 @@ defmodule Loopyard.LocalRunner do
   This module only starts one when none is attached and none is alive.
 
   **Taking the server's build.** After a deploy the runner it started is
-  still the build before (`build/0` differs from its "build" fact). One
+  still the build before (`build/0` differs from its "build" fact). It is
+  the first machine of the pass that rolls a deploy's runner code out
+  (`Loopyard.Updates`), so it is told as soon as that begins. One
   that says it can (`"restarts"`) is told `{:restart, build, :idle}`: it
   stops once every process is held by a keeper and none waits on an
   answer, saying what it waits for meanwhile, and this module starts the
@@ -70,6 +72,16 @@ defmodule Loopyard.LocalRunner do
   message).
   """
   def replace_now, do: GenServer.call(__MODULE__, :replace_now)
+
+  @doc """
+  Its turn in the pass has come (`Loopyard.Updates`): the runner here is
+  told now, rather than at the next look, to stop for the server's build
+  once nothing would be cut.
+  """
+  def follow do
+    if Process.whereis(__MODULE__), do: send(__MODULE__, :follow)
+    :ok
+  end
 
   @impl true
   def init(nil) do
@@ -137,6 +149,12 @@ defmodule Loopyard.LocalRunner do
     {:noreply, state}
   end
 
+  def handle_info(:follow, state) do
+    if Machines.attached?("local"),
+      do: {:noreply, follow_build(%{state | told: nil})},
+      else: {:noreply, state}
+  end
+
   # The runner left over from an older Loopyard cannot be talked to. It is
   # ended here; the next look finds none and starts the current one.
   # Only a runner this server did not start itself: one it started is
@@ -168,6 +186,11 @@ defmodule Loopyard.LocalRunner do
     cond do
       not outdated?(facts) ->
         %{state | told: nil}
+
+      # Not before the pass over the machines begins with this one
+      # (`Loopyard.Updates.may_take?/1`), which is at once after a deploy.
+      not Loopyard.Updates.may_take?("local") ->
+        state
 
       facts["restarts"] == true ->
         had = facts["build"]
