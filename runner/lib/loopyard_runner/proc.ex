@@ -212,6 +212,7 @@ defmodule LoopyardRunner.Proc do
         started_at: label["started_at"],
         last_output_at: nil,
         keeper: keeper,
+        keeper_version: hello.version,
         conn: conn,
         read_off: hello.base,
         released: hello.base,
@@ -290,6 +291,9 @@ defmodule LoopyardRunner.Proc do
       # sends, how far it has been released, and whether the mothership
       # has spoken of this process since it was taken back (`adopt/2`).
       keeper: nil,
+      # The version of the protocol its keeper speaks: a mothership whose
+      # runner no longer speaks it knows this process must start again.
+      keeper_version: nil,
       conn: nil,
       read_off: 0,
       released: 0,
@@ -391,12 +395,12 @@ defmodule LoopyardRunner.Proc do
     with {:ok, dir} <- keeper.dir(state.state_dir),
          {:ok, socket, _keeper_pid, child} <-
            keeper.start_pipes(dir, state.id, label, held, state_dir: state.state_dir),
-         {:ok, conn, _hello} <- keeper.attach(socket) do
+         {:ok, conn, hello} <- keeper.attach(socket) do
       :ok = keeper.from(conn, 0)
       keeper.active(conn)
       Registry.update_value(LoopyardRunner.Registry, state.id, fn _ -> {:kept, child} end)
       schedule_watch(state.tree_ms)
-      %{state | keeper: keeper, conn: conn, os_pid: child}
+      %{state | keeper: keeper, keeper_version: hello.version, conn: conn, os_pid: child}
     else
       {:error, why} ->
         Logger.warning("runner: #{state.id} runs without a keeper: #{inspect(why)}")
@@ -550,6 +554,8 @@ defmodule LoopyardRunner.Proc do
       "children" => length(state.tree),
       "kept" => state.conn != nil
     }
+
+    row = if state.conn, do: Map.put(row, "keeper", state.keeper_version), else: row
 
     row =
       if is_boolean(state.tools) and not state.stopping and not state.exited,

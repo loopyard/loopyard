@@ -48,7 +48,7 @@ defmodule LoopyardWeb.MachineUpdatePageTest do
     attach(ctx, nil)
     view = page(ctx.conn, ctx)
     assert render(view) =~ "run-A"
-    assert line(view) == "Behind: Loopyard srv-B"
+    assert line(view) == "Behind: Loopyard srv-B. Waiting to hear what it runs"
   end
 
   test "taking it, and switching, are one calm line", ctx do
@@ -95,12 +95,12 @@ defmodule LoopyardWeb.MachineUpdatePageTest do
   test "waiting for agents: behind, with one Update that says what happens to them", ctx do
     attach(ctx, %{"state" => "waiting", "build" => "srv-B", "agents" => 2})
     view = page(ctx.conn, ctx)
-    assert line(view) == "Behind: Loopyard srv-B"
+    assert line(view) == "Behind: Loopyard srv-B. Waiting to hear what it runs"
 
     button = view |> element("#machine-update-action") |> render()
     assert button =~ "Update"
     refute button =~ "Update now"
-    assert button =~ "asked to reach a stopping place"
+    assert button =~ "Update #{ctx.mac.name}? No agent is running there."
 
     # With no agent of its own to stop, it is told to switch at once.
     view |> element("#machine-update-action") |> render_click()
@@ -178,7 +178,7 @@ defmodule LoopyardWeb.MachineUpdatePageTest do
     attach(ctx, %{"state" => "waiting", "build" => "srv-B", "agents" => 2})
     member = Loopyard.TestSession.conn(build_conn(), "Ana", "member")
     view = page(member, ctx)
-    assert line(view) == "Behind: Loopyard srv-B"
+    assert line(view) == "Behind: Loopyard srv-B. Waiting to hear what it runs"
     refute has_element?(view, "#machine-update-action")
 
     render_hook(view, "update", %{"id" => ctx.mac.id})

@@ -289,6 +289,54 @@ defmodule Loopyard.AgentPauseTest do
     assert line =~ "sleep 600" and line =~ "Start them again if the work still needs them."
   end
 
+  test "its conversation says what it stopped for, also after its server is started again", ctx do
+    why = "an update of Claude Code to 2.1.355"
+    agent = agent(ctx)
+    :ok = Agents.send_message(agent.id, "hello")
+    ready(agent.id)
+    assert {:ok, _} = Agents.pause(agent.id, :hand, why)
+    held(agent.id)
+    assert "Stopped between turns for an update of Claude Code to 2.1.355." in notes(agent.id)
+    assert %{"why" => ^why} = Agents.get(agent.id).paused
+    :ok = Agents.pick_up(agent.id)
+
+    # As kept on disk: what is read back says the same.
+    alias Loopyard.Agents.Pause
+    look = %{proc?: false, phase: :idle, waiting?: false, going?: false, can_note?: false}
+    {pause, _} = Pause.begin(look, :hand, why)
+    pause = Pause.resumes(pause, [%{"id" => "a1", "name" => "Look around", "tool" => "t"}])
+
+    assert pause |> Pause.dump() |> Jason.encode!() |> Jason.decode!() |> Pause.load() ==
+             %{pause | can_note: true}
+  end
+
+  test "a sub-agent cut by the update: after, Claude is asked to have it go on, by its id", ctx do
+    agent = working(ctx, "sub look around")
+
+    [%{id: id, name: "Look around", agent: true, at: at}] =
+      Agents.status(Agents.get(agent.id)).work
+
+    assert_in_delta at, Loopyard.now(), 60_000
+
+    assert {:ok, :draining} = Agents.pause(agent.id)
+    held(agent.id)
+    assert [%{"id" => ^id}] = Agents.get(agent.id).paused["resume"]
+    :ok = Agents.pick_up(agent.id)
+    eventually(fn -> match?([_, {"update_continue", _}], told(agent.id)) end, "being told")
+    [_, {_, line}] = told(agent.id)
+    assert line =~ "Look around (agent id #{id})" and line =~ "SendMessage"
+  end
+
+  test "a coding agent that cannot have a sub-agent go on is only told what was stopped" do
+    alias Loopyard.Inference.Tasks
+    task = %{id: "a1", name: "Look around"}
+    assert Tasks.resume_words("claude", [task]) =~ "a1"
+    assert Tasks.resume_words("codex", [task]) == nil
+    assert Tasks.resume_words("claude", []) == nil
+    said = Loopyard.Inference.Handoff.update_continue_prompt(:noted, [], ["Look around"], nil)
+    assert said =~ "were stopped: Look around." and not (said =~ "SendMessage")
+  end
+
   test "an agent waiting on an approval is left as it is, and waits on the same request after",
        ctx do
     agent = agent(ctx)
@@ -408,11 +456,12 @@ defmodule Loopyard.AgentPauseTest do
       how: :noted,
       continue: true,
       interrupted: ["Bash"],
-      background: []
+      background: [],
+      resume: []
     }
 
     # Over, and what it was to be told waits for its next start.
-    assert {nil, [:keep, {:say_continue, :noted, ["Bash"], []}]} = Pause.ended(pause)
+    assert {nil, [:keep, {:say_continue, :noted, ["Bash"], [], []}]} = Pause.ended(pause)
     assert {nil, [:keep]} = Pause.ended(%{stage: :starting, how: :between, continue: false})
   end
 

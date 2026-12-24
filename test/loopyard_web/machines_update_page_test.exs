@@ -82,7 +82,8 @@ defmodule LoopyardWeb.MachinesUpdatePageTest do
     current = stand_in("current", "srv-B")
     view = list(ctx.conn)
 
-    assert row(view, behind) == "Behind: Loopyard srv-B"
+    # A stand-in never says what it runs.
+    assert row(view, behind) == "Behind: Loopyard srv-B. Waiting to hear what it runs"
     assert row(view, current) == "Up to date"
     assert row(view, ctx.machine) == "Up to date"
     assert pass_line(view) =~ ~r/^1 of \d+ machines is behind$/
@@ -98,7 +99,8 @@ defmodule LoopyardWeb.MachinesUpdatePageTest do
   test "a member sees the lines and cannot press", ctx do
     behind = stand_in("behind")
     {:ok, view, _} = live(Loopyard.TestSession.conn(build_conn(), "Ana", "member"), "/machines")
-    assert row(view, behind) == "Behind: Loopyard srv-B"
+    # A stand-in never says what it runs.
+    assert row(view, behind) == "Behind: Loopyard srv-B. Waiting to hear what it runs"
     refute has_element?(view, "#update-all")
     render_hook(view, "update_all", %{})
     refute_receive {"behind", {:run_build, _, _, _, :now}}, 300
@@ -125,7 +127,7 @@ defmodule LoopyardWeb.MachinesUpdatePageTest do
     assert_receive {^first_tag, {:run_build, "srv-B", _, _, :now}}, 2_000
     eventually(fn -> pass_line(view) =~ "Updating #{first.name}, " end, "the pass line")
     assert row(view, first) == "Updating to srv-B"
-    assert row(view, second) == "Behind: Loopyard srv-B"
+    assert row(view, second) == "Behind: Loopyard srv-B. Waiting for its turn after #{first.name}"
     refute has_element?(view, "#update-all")
     second_tag = tag.(second)
     refute_received {^second_tag, {:run_build, _, _, _, :now}}
@@ -160,7 +162,7 @@ defmodule LoopyardWeb.MachinesUpdatePageTest do
     assert row(view, second) ==
              "Update failed, went back to run-A: it stopped before the server acknowledged it"
 
-    assert row(view, third) == "Behind: Loopyard srv-B"
+    assert row(view, third) =~ "Behind: Loopyard srv-B"
     third_tag = tag.(third)
     refute_received {^third_tag, {:run_build, _, _, _, :now}}
     Process.sleep(1_200)
@@ -205,9 +207,19 @@ defmodule LoopyardWeb.MachinesUpdatePageTest do
 
     AgentVersions.released("claude", {:ok, "2.1.355"})
     view = list(ctx.conn)
-    assert row(view, ctx.machine) == "Behind: Claude Code 2.1.355"
+    assert row(view, ctx.machine) == "Behind: Claude Code 2.1.355. Waiting for it to be fetched"
 
+    # Whom it stops, and what goes with it, before it is confirmed.
     {:ok, page, _} = live(ctx.conn, "/machines/#{ctx.machine.id}")
+    stops = page |> element("#machine-update-stops") |> render() |> text()
+
+    assert stops =~
+             ~r/^It stops .+, with its sub-agent “Look around”, running for \d+ s\. It carries on after\.$/
+
+    assert page |> element("#machine-update-action") |> render() |> String.replace("&#39;", "'") =~
+             "with its sub-agent “Look around”"
+
+    assert view |> element("#update-all") |> render() =~ "with its sub-agent “Look around”"
     page |> element("#machine-update-action", "Update") |> render_click()
 
     # Its turn is let finish first, and the page says so, with the one way
@@ -245,6 +257,15 @@ defmodule LoopyardWeb.MachinesUpdatePageTest do
       "the agent on the new version",
       800
     )
+
+    # The machine's page has it all after, with who pressed it.
+    {:ok, page, _} = live(ctx.conn, "/machines/#{ctx.machine.id}")
+    past = page |> element("#machine-updates") |> render() |> text()
+    assert past =~ "Today at" and past =~ "pressed by"
+    assert past =~ "Took Claude Code 2.1.355."
+    assert past =~ "stopped for an update of Claude Code to 2.1.355: it left a note."
+    notes = for %{kind: :note, text: text} <- Agents.view(agent.id).items, do: text
+    assert Enum.any?(notes, &(&1 =~ "Stopped for an update of Claude Code to 2.1.355."))
   end
 
   test "the agent's page: what is written while it is held says it goes after the update", ctx do

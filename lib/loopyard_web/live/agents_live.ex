@@ -22,6 +22,7 @@ defmodule LoopyardWeb.AgentsLive do
       Loopyard.Ports.subscribe()
       LoopyardWeb.Presence.subscribe()
       Loopyard.Remote.subscribe()
+      Loopyard.Updates.subscribe()
     end
 
     {:ok,
@@ -57,7 +58,8 @@ defmodule LoopyardWeb.AgentsLive do
           else: []
         ),
       ports: length(Loopyard.Ports.list()),
-      fleet: Fleet.snapshot()
+      fleet: Fleet.snapshot(),
+      updates: Loopyard.Updates.view()
     )
   end
 
@@ -125,6 +127,10 @@ defmodule LoopyardWeb.AgentsLive do
       <%!-- Home: each thing Loopyard has, drawn so it is known at a
       glance, each heading opening the whole of it. --%>
       <div :if={@fleet} id="home-summaries" class="space-y-apart pb-major">
+        <LoopyardWeb.UpdateLine.home
+          :if={Loopyard.People.owner?(assigns[:person])}
+          machines={LoopyardWeb.UpdateLine.long(@updates, @fleet.machines)}
+        />
         <.home_cards
           :if={@accounts != []}
           fleet={@fleet}

@@ -80,6 +80,22 @@ defmodule Loopyard.UpdatesTest do
 
     def drained?(id), do: get(id)[:drained] != false
     def quiet?(id), do: not (get(id)[:busy] == true)
+    def heard?(id), do: get(id)[:heard] != false
+    def work(id), do: get(id)[:work] || []
+    def waits_on(id), do: get(id)[:waits_on]
+    def settled(_id), do: %{"x" => "noted"}
+
+    # One agent it stops, one that goes on, where the test says so.
+    def plan(id) do
+      stops =
+        for name <- get(id)[:stops] || [] do
+          why = "an update of Claude Code to 9"
+          %{id: name, name: name, why: why, phase: :ready, waiting: false, work: []}
+        end
+
+      stays = for name <- get(id)[:stays] || [], do: %{id: name, name: name, why: "it is on it"}
+      %{software: nil, stops: stops, stays: stays, idle: [], cut: 0, answer: nil}
+    end
 
     def switch(id, by) do
       said({:switch, id, by})
@@ -276,10 +292,211 @@ defmodule Loopyard.UpdatesTest do
     assert pass(name).passed == %{"b" => "away"}
     refute_received {:drain, "b", _}
 
-    Fake.set("b", %{attached: true, behind: ["Loopyard 2"]})
-    assert_receive {:drain, "b", :hand}, 2_000
-    until(fn -> pass(name).moved == ~w(a c b) end, "it catching up")
-    assert pass(name).state == :done
+    # By itself, not as if somebody had just pressed: its agents were not in
+    # what was confirmed, so nobody there is stopped mid-turn, also when
+    # this server was started again in between.
+    stop_supervised!(name)
+    away = %{attached: false, behind: []}
+    name = start(ctx, %{"a" => machine([]), "b" => away, "c" => machine([])})
+    Fake.set("b", %{attached: true, behind: ["Loopyard 2"], busy: true})
+    Process.sleep(300)
+    refute_received {:drain, "b", _}
+    Fake.set("b", %{busy: false})
+    assert_receive {:drain, "b", :quiet}, 2_000
+
+    until(
+      fn -> match?(%{state: :done, moved: ["b"], by: :itself}, pass(name)) end,
+      "it catching up"
+    )
+  end
+
+  test "whom a machine that has just linked would stop is not known: it is waited for", ctx do
+    name = start(ctx, %{"a" => Map.put(machine(), :heard, false)})
+    :ok = Updates.update_all(name)
+    Process.sleep(300)
+    refute_received {:drain, "a", _}
+    assert %{at: "a", step: :draining} = pass(name)
+    Fake.set("a", %{heard: true})
+    assert_receive {:drain, "a", :hand}, 2_000
+    until(fn -> pass(name).state == :done end, "the pass being done")
+  end
+
+  describe "work in the background" do
+    setup do
+      Application.put_env(:loopyard, :update_after_ms, 0)
+      Application.put_env(:loopyard, :update_work_ms, 2_000)
+
+      on_exit(fn ->
+        Application.delete_env(:loopyard, :update_after_ms)
+        Application.delete_env(:loopyard, :update_work_ms)
+      end)
+
+      {:ok, busy: Map.put(machine(), :work, [%{name: "Look around", agent: true, at: 1}])}
+    end
+
+    test "an update by itself waits for it to end", ctx do
+      Application.put_env(:loopyard, :update_work_ms, 60_000)
+      name = start(ctx, %{"a" => ctx.busy})
+      Process.sleep(500)
+      refute_received {:drain, _, _}
+      assert pass(name) == nil
+      Fake.set("a", %{work: []})
+      assert_receive {:drain, "a", :quiet}, 2_000
+    end
+
+    test "but only for so long, counted on through a restart of this server", ctx do
+      name = start(ctx, %{"a" => ctx.busy})
+      Process.sleep(500)
+      refute_received {:drain, _, _}
+      stop_supervised!(name)
+      Process.sleep(1_500)
+      start(ctx, %{"a" => ctx.busy})
+      assert_receive {:drain, "a", :quiet}, 1_000
+    end
+
+    test "one by hand does not wait", ctx do
+      Application.put_env(:loopyard, :update_after_ms, 86_400_000)
+      name = start(ctx, %{"a" => ctx.busy})
+      :ok = Updates.update(name, "a")
+      assert_receive {:drain, "a", :hand}, 1_000
+    end
+  end
+
+  describe "the history" do
+    import ExUnit.CaptureLog
+
+    # The test config says only warnings.
+    setup do
+      was = Logger.level()
+      Logger.configure(level: :info)
+      on_exit(fn -> Logger.configure(level: was) end)
+    end
+
+    test "every step, who pressed, and each agent stopped or not and why; kept on disk", ctx do
+      stops = %{stops: ["x"], stays: ["y"]}
+
+      log =
+        capture_log(fn ->
+          name =
+            start(ctx, %{
+              "a" => Map.merge(machine(), stops),
+              "b" => %{attached: false, behind: []}
+            })
+
+          :ok = Updates.update_all(name, "Ana")
+          until(fn -> pass(name).state == :done end, "the pass being done")
+          send(self(), {:name, name})
+        end)
+
+      assert_received {:name, name}
+
+      assert [%{"by" => "hand", "who" => "Ana", "result" => "done"} = pass] =
+               Updates.history(name, "a", 5)
+
+      assert is_integer(pass["at"]) and is_integer(pass["until"])
+      assert ["pick_up", "switch", "drain"] = Enum.map(pass["steps"], & &1["step"])
+
+      for step <- pass["steps"] do
+        assert %{"result" => "done", "at" => at, "until" => until} = step
+        assert is_integer(at) and until >= at
+      end
+
+      assert [
+               %{
+                 "name" => "x",
+                 "stopped" => true,
+                 "why" => "an update of Claude Code to 9",
+                 "how" => "noted"
+               },
+               %{"name" => "y", "stopped" => false, "why" => "it is on it"}
+             ] = List.last(pass["steps"])["agents"]
+
+      assert [%{"steps" => [%{"step" => "skip", "result" => "away"}]}] =
+               Updates.history(name, "b", 5)
+
+      # One line for each step, and one for each end of the pass.
+      lines = log |> String.split("\n") |> Enum.filter(&(&1 =~ "updates: "))
+
+      assert Enum.count(lines, &(&1 =~ "a pass begins, pressed by Ana: Machine a, Machine b")) ==
+               1
+
+      assert [drain] = Enum.filter(lines, &(&1 =~ "Machine a: drain, done in"))
+
+      assert drain =~
+               "stopped x for an update of Claude Code to 9 (it left a note); not stopped: y"
+
+      assert Enum.count(lines, &(&1 =~ "Machine a: switch to Loopyard 2, done in")) == 1
+      assert Enum.count(lines, &(&1 =~ "Machine a: pick up, done in")) == 1
+      assert Enum.count(lines, &(&1 =~ "the pass is over: done")) == 1
+
+      stop_supervised!(name)
+      name = start(ctx, %{"a" => machine([])})
+      assert [^pass] = Updates.history(name, "a", 5)
+    end
+
+    test "a pass that stopped says where and why", ctx do
+      name = start(ctx, %{"a" => Map.put(machine(), :proof, {:failed, "It does not run."})})
+      :ok = Updates.update(name, "a", "Ana")
+      until(fn -> pass(name).state == :stopped end, "the pass stopping")
+
+      assert [%{"result" => "stopped", "why" => "It does not run."} = pass] =
+               Updates.history(name, "a", 5)
+
+      assert %{"result" => "failed"} = Enum.find(pass["steps"], &(&1["step"] == "switch"))
+    end
+
+    test "is bounded, and a pass that only passed machines over again is said once" do
+      alias Loopyard.Updates.History
+
+      one = fn history, at, skip? ->
+        {history, _} = History.begin(history, :itself, nil, ["A"], at)
+
+        {history, _} =
+          if skip?,
+            do: History.skip(history, "a", "busy", at, %{"name" => "A"}),
+            else: History.step(history, "a", "drain", at)
+
+        {history, _} = History.finish(history, "done", nil, at + 1)
+        history
+      end
+
+      assert length(Enum.reduce(1..80, [], &one.(&2, &1, false))) == 50
+      assert [%{"at" => 1, "until" => 81}] = Enum.reduce(1..80, [], &one.(&2, &1, true))
+    end
+  end
+
+  test "what a machine that is behind waits on, and one behind for a day said once", ctx do
+    import ExUnit.CaptureLog
+    was = Logger.level()
+    Logger.configure(level: :info)
+    Application.put_env(:loopyard, :update_after_ms, 1_000)
+
+    on_exit(fn ->
+      Logger.configure(level: was)
+      Application.delete_env(:loopyard, :update_after_ms)
+    end)
+
+    machines = %{
+      "a" => Map.merge(machine(), %{proof: :waiting}),
+      "b" => machine(),
+      "c" => Map.merge(machine(), %{busy: true, waits_on: {:cut, 2}})
+    }
+
+    log =
+      capture_log(fn ->
+        name = start(ctx, Map.take(machines, ["c"]))
+        assert Updates.view(name).machines["c"].waits == {:cut, 2}
+        Process.sleep(2_500)
+      end)
+
+    assert length(String.split(log, "Machine c has been behind for a day")) == 2
+
+    name = start(%{ctx | kept: ctx.kept <> "-2"}, machines)
+    :ok = Updates.update_all(name)
+    until(fn -> match?(%{at: "a", step: :switching}, pass(name)) end, "the first switching")
+    view = Updates.view(name).machines
+    assert view["a"].waits == nil
+    assert view["b"].waits == {:after, "Machine a"}
   end
 
   test "a machine already up to date is not touched; one machine by hand is only that one", ctx do

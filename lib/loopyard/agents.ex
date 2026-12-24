@@ -337,9 +337,11 @@ defmodule Loopyard.Agents do
   @doc """
   Hold an agent still for an update of its machine (`Loopyard.Agents.Pause`):
   `{:ok, word}` (`:draining`, `:held`), `:busy` (`:quiet`, and a turn is
-  running) or `{:error, why}`.
+  running) or `{:error, why}`. `why` is what it stops for, as its
+  conversation says it: "an update of Claude Code to 2.1.355".
   """
-  def pause(id, mode \\ :hand) when mode in [:hand, :quiet], do: call(id, {:pause, mode})
+  def pause(id, mode \\ :hand, why \\ nil) when mode in [:hand, :quiet],
+    do: call(id, {:pause, mode, why})
 
   @doc """
   Stop now: an agent whose turn is being let finish before an update is

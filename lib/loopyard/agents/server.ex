@@ -47,7 +47,7 @@ defmodule Loopyard.Agents.Server do
 
   require Logger
   alias Loopyard.Agents.{Log, Pause}
-  alias Loopyard.Inference.Reader
+  alias Loopyard.Inference.{Reader, Tasks}
 
   @ack_ms 150
   @flush_ms 50
@@ -276,7 +276,7 @@ defmodule Loopyard.Agents.Server do
 
     with true <- session.token == generation and alive?(state),
          %{task: %{id: id} = task} <- Transcript.get(state.transcript, "t:" <> tool),
-         true <- Loopyard.Inference.Tasks.stoppable?(task, session, state.agent.incarnation),
+         true <- Tasks.stoppable?(task, session, state.agent.incarnation),
          %{tool: ^tool} <- state.reader.open[id],
          {:cancel_task, ^id} = operation <- Session.integrations(state.kind).tasks.cancel(id) do
       {:reply, :ok, ask(state, operation, :stop_task)}
@@ -744,9 +744,9 @@ defmodule Loopyard.Agents.Server do
   end
 
   # Its machine is being brought up to date (`Loopyard.Updates`): come to a
-  # stopping place and hold still (`{:pause, mode}`), then carry on
+  # stopping place and hold still (`{:pause, mode, why}`), then carry on
   # (`:pick_up`). All of it is `Loopyard.Agents.Pause`'s.
-  def handle_call({:pause, mode}, _from, state) do
+  def handle_call({:pause, mode, why}, _from, state) do
     cond do
       state.move != nil ->
         {:reply, {:error, :moving}, state}
@@ -756,7 +756,7 @@ defmodule Loopyard.Agents.Server do
         {:reply, {:ok, Pause.word(state.pause)}, state}
 
       true ->
-        case Pause.begin(pause_look(state), mode) do
+        case Pause.begin(pause_look(state), mode, why) do
           :busy ->
             {:reply, :busy, state}
 
@@ -2141,6 +2141,11 @@ defmodule Loopyard.Agents.Server do
         "Moving from #{name} #{running} to #{to}, the version every machine runs, between turns. " <>
           "The conversation carries on."
 
+      Logger.info(
+        "agents: #{state.id} moves between turns from #{name} #{running} to #{to}, " <>
+          "the version every machine runs"
+      )
+
       %{state | moved_to: to, moving: true}
       |> record(note("harness", %{"text" => text, "from" => running, "to" => to}))
       |> stop_process(:fleet)
@@ -2865,12 +2870,18 @@ defmodule Loopyard.Agents.Server do
     Enum.reduce(effects, %{state | pause: pause}, &pause_effect/2)
   end
 
-  defp pause_effect(:interrupt, state), do: ask(state, :interrupt, :interrupt)
+  defp pause_effect(:interrupt, state),
+    do: state |> pause_sub_agents() |> ask(:interrupt, :interrupt)
 
   defp pause_effect(:say_note, state),
-    do: say(state, Protocol.user(Handoff.update_drain_prompt()), %{"ly" => "update_drain"})
+    do:
+      state
+      |> pause_sub_agents()
+      |> say(Protocol.user(Handoff.update_drain_prompt()), %{"ly" => "update_drain"})
 
   defp pause_effect(:stop, state) do
+    state = pause_sub_agents(state)
+
     pause =
       Pause.running(
         state.pause,
@@ -2910,12 +2921,40 @@ defmodule Loopyard.Agents.Server do
   defp pause_effect(:flush, state),
     do: if(alive?(state) and state.phase == :ready, do: flush_queue(state), else: state)
 
-  defp pause_effect({:say_continue, how, interrupted, background}, state) do
+  defp pause_effect({:say_continue, how, interrupted, background, resume}, state) do
+    # Only a session that is resumed still knows its sub-agents.
+    resume = if is_binary(state.agent.session_id), do: resume, else: []
+
+    words =
+      Tasks.resume_words(state.kind, Enum.map(resume, &%{id: &1["id"], name: &1["name"]}))
+
     say(
       state,
-      Protocol.user(Handoff.update_continue_prompt(how, interrupted, background)),
+      Protocol.user(Handoff.update_continue_prompt(how, interrupted, background, words)),
       %{"ly" => "update_continue"}
     )
+  end
+
+  # The agent's own sub-agents that end with its process, seen before each
+  # thing that ends them (an interrupt, the note, the stop), without those
+  # that finished meanwhile. One a sub-agent started is that one's to ask.
+  defp pause_sub_agents(state) do
+    seen =
+      for %{agent: true, by: nil, tool: tool} = task when is_binary(tool) <-
+            Reader.work(state.reader),
+          do: %{"id" => task.id, "name" => task.name, "tool" => tool}
+
+    tasks =
+      (state.pause.resume ++ seen)
+      |> Enum.uniq_by(& &1["id"])
+      |> Enum.reject(fn %{"tool" => tool} ->
+        match?(
+          %{task: %{status: "completed"}},
+          Transcript.get(state.transcript, "t:" <> tool)
+        )
+      end)
+
+    %{state | pause: Pause.resumes(state.pause, tasks)}
   end
 
   # The process of an agent being drained has ended: it is held (or, when
@@ -3075,6 +3114,9 @@ defmodule Loopyard.Agents.Server do
       # What is going on now, counted: sub-agents and background commands.
       agents: Enum.count(Reader.going(state.reader), & &1.agent),
       commands: Enum.count(Reader.going(state.reader), &(not &1.agent)),
+      # The same by name, and since when: what a stop of it would cut
+      # (`Loopyard.Updates.Machine.plan/1`).
+      work: Reader.work(state.reader),
       activity: state.activity,
       interrupt: if(is_reference(state.interrupt), do: :pending, else: state.interrupt),
       doing: state.phase == :working && state.doing,

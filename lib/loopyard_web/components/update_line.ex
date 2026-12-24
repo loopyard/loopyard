@@ -52,11 +52,9 @@ defmodule LoopyardWeb.UpdateLine do
         behind != [] and
             (software == nil or software[:rest] == true or match?({"now", _}, software.action)) ->
           %{
-            say(behind_words(behind, machine.since, passed(pass, id), now))
+            say(behind_words(behind, machine, passed(pass, id), now))
             | action: {"update", "Update"},
-              confirm:
-                "Update #{m.machine.name}? Agents working there are asked to reach a stopping " <>
-                  "place and note where they are. They carry on after."
+              confirm: "Update #{m.machine.name}? " <> stops_words(machine[:plan], now)
           }
 
         # At rest on what it runs, linked, with nothing to take: the one
@@ -139,14 +137,145 @@ defmodule LoopyardWeb.UpdateLine do
   defp step_words(:switching, _machine, _software), do: "Switching"
   defp step_words(:picking_up, _machine, _software), do: "Picking up"
 
-  defp behind_words(behind, since, passed, now) do
-    line = "Behind: " <> Enum.join(behind, ", ") <> for_words(since, now)
+  defp behind_words(behind, machine, passed, now) do
+    line = "Behind: " <> Enum.join(behind, ", ") <> for_words(machine.since, now)
+    waits = waits_words(machine[:waits], now)
 
-    case passed do
-      "waiting" -> line <> ". An agent there waits for an answer first"
-      "busy" -> line <> ". Its agents are mid-turn"
-      _ -> line
+    cond do
+      waits -> line <> ". " <> waits
+      passed == "waiting" -> line <> ". An agent there waits for an answer first"
+      passed == "busy" -> line <> ". Its agents are mid-turn"
+      true -> line
     end
+  end
+
+  @doc """
+  What a machine that is behind waits on, as a sentence with no full stop
+  (`Loopyard.Updates.view/1`'s `waits`), or nil.
+  """
+  def waits_words(waits, now \\ System.os_time(:second))
+  def waits_words({:after, name}, _now), do: "Waiting for its turn after #{name}"
+  def waits_words({:stopped, name}, _now), do: "Waiting, since the update stopped at #{name}"
+  def waits_words({:cut, 1}, _now), do: "1 agent would be cut off"
+  def waits_words({:cut, n}, _now), do: "#{n} agents would be cut off"
+  def waits_words({:answer, name}, _now), do: "#{name} waits for an answer first"
+  def waits_words(:unheard, _now), do: "Waiting to hear what it runs"
+  def waits_words(:fetching, _now), do: "Waiting for it to be fetched"
+  def waits_words({:turn, [name]}, _now), do: "Waiting for #{name} to finish its turn"
+
+  def waits_words({:turn, names}, _now),
+    do: "Waiting for #{length(names)} agents to finish their turns"
+
+  def waits_words({:work, name, work}, now),
+    do: "Waiting for #{work_kind(work)} of #{name}" <> ran(work.at, now, ", running for ")
+
+  def waits_words(_, _now), do: nil
+
+  defp work_kind(%{agent: true}), do: "a sub-agent"
+  defp work_kind(_), do: "a background command"
+
+  defp ran(at, now, before) when is_integer(at),
+    do: before <> LoopyardWeb.UI.Words.lasting(now - div(at, 1000))
+
+  defp ran(_at, _now, _before), do: ""
+
+  @doc """
+  Whom an update stops, from `Loopyard.Updates.Machine.plan/1`: each by
+  name, with what goes with it and for how long that has run, and how many
+  run on. Said before it is confirmed, and on the machine's page.
+  """
+  def stops_words(plan, now \\ System.os_time(:second))
+  def stops_words(nil, _now), do: "No agent there is stopped."
+
+  def stops_words(%{stops: [], stays: stays}, _now) do
+    case length(stays) do
+      0 -> "No agent is running there."
+      1 -> "No agent is stopped: the 1 running there goes on."
+      n -> "No agent is stopped: the #{n} running there go on."
+    end
+  end
+
+  def stops_words(%{stops: stops, stays: stays}, now) do
+    first =
+      case stops do
+        [one] ->
+          "It stops #{stop_words(one, now)}. It carries on after."
+
+        many ->
+          "It stops #{length(many)} agents, which carry on after: #{Enum.map_join(many, "; ", &stop_words(&1, now))}."
+      end
+
+    case length(stays) do
+      0 -> first
+      1 -> first <> " 1 other goes on."
+      n -> first <> " #{n} others go on."
+    end
+  end
+
+  # At most three things of each by name: what matters is that they go.
+  defp stop_words(%{name: name, work: []}, _now), do: name
+
+  defp stop_words(%{name: name, work: work}, now) do
+    {named, more} = Enum.split(work, 3)
+
+    list =
+      Enum.map(named, fn w ->
+        "#{if w.agent, do: "sub-agent", else: "command"} “#{String.slice(w.name, 0, 60)}”" <>
+          ran(w.at, now, ", running for ")
+      end)
+
+    list = if more == [], do: list, else: list ++ ["#{length(more)} more"]
+    "#{name}, with its " <> Enum.join(list, " and ")
+  end
+
+  @doc "What Update all machines asks before it begins: whom it stops on each machine that is behind."
+  def update_all_words(%{machines: standing}, machines, now \\ System.os_time(:second)) do
+    each =
+      for m <- machines,
+          %{look: %{attached: true, behind: [_ | _]}} = entry <- [standing[m.machine.id]],
+          do: "#{m.machine.name}: #{stops_words(entry[:plan], now)}"
+
+    Enum.join(["Update all machines, one at a time?" | each], "\n\n")
+  end
+
+  @doc """
+  The machines behind for a day or longer, each `%{id:, line:}`: what Home
+  says to an owner until they are up to date.
+  """
+  def long(%{machines: standing}, machines, now \\ System.os_time(:second)) do
+    for m <- machines,
+        %{since: at, look: %{behind: [_ | _] = behind}} = entry when is_integer(at) <-
+          [standing[m.machine.id]],
+        now - at >= Loopyard.Updates.day_s() do
+      waits = waits_words(entry[:waits], now)
+
+      %{
+        id: m.machine.id,
+        line:
+          "#{m.machine.name} is behind on #{Enum.join(behind, ", ")}#{for_words(at, now)}" <>
+            if(waits, do: ". #{waits}", else: "")
+      }
+    end
+  end
+
+  attr :machines, :list, required: true, doc: "`long/3`'s"
+
+  @doc "Home's line for each machine that has been behind for a day: a link to its page."
+  def home(assigns) do
+    ~H"""
+    <ul :if={@machines != []} id="home-behind" class="space-y-minor px-mid">
+      <li :for={m <- @machines}>
+        <.link
+          id={"home-behind-" <> m.id}
+          navigate={"/machines/" <> m.id}
+          data-shell="push"
+          class={["focus-ring tap-target text-body hover:underline", tone_class(:warn)]}
+        >
+          {m.line} <span aria-hidden="true">›</span>
+        </.link>
+      </li>
+    </ul>
+    """
   end
 
   defp for_words(since, now) when is_integer(since) do
@@ -234,6 +363,10 @@ defmodule LoopyardWeb.UpdateLine do
   attr :words, :map, required: true, doc: "`words/5`'s"
   attr :owner?, :boolean, required: true
 
+  attr :stops, :string,
+    default: nil,
+    doc: "whom Update stops (`stops_words/2`), while it is offered"
+
   @doc "The line, its detail and its one action, for a machine's own page."
   def block(assigns) do
     ~H"""
@@ -241,6 +374,13 @@ defmodule LoopyardWeb.UpdateLine do
       <p id="machine-update-line" class={["text-body", tone_class(@words.tone)]}>{@words.line}</p>
       <p :if={@words.detail} id="machine-software" class={["text-meta", quiet_class()]}>
         {@words.detail}
+      </p>
+      <p
+        :if={@stops && @owner? && match?({"update", _}, @words.action)}
+        id="machine-update-stops"
+        class={["text-meta", quiet_class()]}
+      >
+        {@stops}
       </p>
       <.button
         :if={@owner? and @words.action}

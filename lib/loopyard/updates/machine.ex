@@ -4,11 +4,11 @@ defmodule Loopyard.Updates.Machine do
   (`Loopyard.Updates`, one machine at a time), and how it stands. Each
   step is small and uses what was already there:
 
-    * **Drain** (`drain/2`, `drained?/1`): every agent there is held still
-      (`Loopyard.Agents.pause/2`): working ones leave a note and stop,
-      ones waiting on a person are left as they are. When only a coding
-      agent's version changes (the runner stays), agents already on it
-      are left alone.
+    * **Drain** (`drain/2`, `drained?/1`): the agents whose own process
+      has to start again (`plan/1`), and only those, are held still
+      (`Loopyard.Agents.pause/3`): working ones leave a note and stop.
+      The rest go on, through a switch of the runner's code too: their
+      keepers carry them. One waiting on a person is left as it is.
     * **Switch** (`switch/2`, `proof/1`): the machine is told to take what
       waits for it now: this server's program on its own machine
       (`Loopyard.LocalRunner`), its bundle over the kernel link
@@ -186,64 +186,193 @@ defmodule Loopyard.Updates.Machine do
   # --- drain ---
 
   @doc """
-  Hold every agent on machine `id` still. `mode` is `:hand` or `:quiet`
-  (never mid-turn). `:ok`, or `{:pass_over, why}`: `"busy"` (`:quiet`,
-  and an agent is mid-turn) or `"waiting"` (the switch would cut what an
-  agent waits on a person for: an approval its runner holds, or a
-  process no keeper holds).
+  What bringing machine `id` up to date now does to its agents:
+
+    * `software`: what its runner would stop for, or nil when it stays;
+    * `stops`: the agents whose own process has to start again, each
+      `%{id:, name:, why:, phase:, waiting:, work:}`: `why` as it reads
+      after "stopped for" ("an update of Claude Code to 2.1.355"), `work`
+      its sub-agents and background commands (`Loopyard.Inference.Tasks.work/1`);
+    * `stays`: the agents running there that go on, each `%{id:, name:,
+      why:}`;
+    * `idle`: the ids of those with no process;
+    * `cut`: how many processes there no keeper would carry (nil while
+      the machine has not said what it runs);
+    * `answer`: the name of an agent waiting on an answer the switch would
+      cut, or nil.
+
+  A process has to start again only when its coding agent's version is
+  older than the one every machine runs, or when the machine's runner
+  stops and nothing would carry the process through it: no keeper holds
+  it, or one the new runner no longer speaks with.
   """
-  # A deploy's runner code, rolled out by itself: nobody is held. The
-  # machine is taken only when its switch would cut nothing (every
-  # process there is held by a keeper, and no agent waits on an answer its
-  # runner holds), and is otherwise left for when that is so.
+  def plan(id) do
+    case look(id) do
+      nil -> plan(id, nil, nil)
+      look -> plan(id, machine(id), look)
+    end
+  end
+
+  defp plan(_id, nil, _look),
+    do: %{software: nil, stops: [], stays: [], idle: [], cut: nil, answer: nil}
+
+  defp plan(id, m, look) do
+    software = look.software && look.software.to
+    rows = rows(m)
+
+    seen =
+      for agent <- agents(id) do
+        status = Agents.status(agent)
+        {agent, status, fate(agent, status, software, rows)}
+      end
+
+    %{
+      software: software,
+      stops:
+        for {agent, status, {:stop, why}} <- seen do
+          %{
+            id: agent.id,
+            name: called(agent),
+            why: why,
+            phase: status.phase,
+            waiting: status.waiting,
+            work: status[:work] || []
+          }
+        end,
+      stays:
+        for({agent, _, {:stay, why}} <- seen, do: %{id: agent.id, name: called(agent), why: why}),
+      idle: for({agent, _, :idle} <- seen, do: agent.id),
+      cut: rows && Enum.count(rows, &(not carried?(&1))),
+      answer:
+        Enum.find_value(seen, fn {agent, status, fate} ->
+          cut? = (status[:proposals] || 0) > 0 or match?({:stop, _}, fate)
+          if software && status.waiting && cut?, do: called(agent)
+        end)
+    }
+  end
+
+  defp called(agent), do: agent.name || "An agent"
+
+  defp fate(agent, status, software, rows) do
+    kind = AgentVersions.kind(Accounts.get(agent.account_id))
+    to = kind in AgentVersions.kinds() && AgentVersions.fleet(kind)
+    older? = is_binary(status[:version]) and is_binary(to) and older?(status.version, to)
+
+    cond do
+      status.phase not in [:starting, :ready, :working] ->
+        :idle
+
+      software && not Enum.any?(rows || [], &(&1["id"] == Agents.proc_id(agent) and carried?(&1))) ->
+        {:stop, "an update of its machine to #{software}, which its process cannot run through"}
+
+      # One coming up is coming up on the version every machine runs.
+      older? and status.phase != :starting and not status.waiting ->
+        {:stop, "an update of #{title(kind)} to #{to}"}
+
+      older? and status.waiting ->
+        {:stay, "it waits for an answer, and is left on #{title(kind)} #{status.version}"}
+
+      software ->
+        {:stay, "its keeper carries it through the switch"}
+
+      true ->
+        {:stay, "nothing it runs on changes"}
+    end
+  end
+
+  defp title(kind),
+    do: Enum.find_value(Installs.providers(), kind, &(&1.kind == kind && &1.cli))
+
+  # What the machine says it runs, or nil while it has not said.
+  defp rows(%{vitals: %{"procs" => rows}}) when is_list(rows),
+    do: Enum.filter(rows, &(is_map(&1) and &1["exited"] != true))
+
+  defp rows(_m), do: nil
+
+  # Held by a keeper the runner this server offers still speaks with. A
+  # runner from before it said which version its keepers speak has the
+  # first.
+  defp carried?(row),
+    do: row["kept"] == true and (row["keeper"] || 1) in LoopyardRunner.Keeper.versions()
+
+  @doc """
+  Bring the agents on machine `id` that have to start again to a stopping
+  place, and only those (`plan/1`). `mode` is `:hand`, `:quiet` (never
+  mid-turn) or `:roll` (nobody is stopped: the machine is taken only when
+  its switch would cut nothing). `:ok`, or `{:pass_over, why}`: `"busy"`
+  (`:quiet`, and one of them is mid-turn) or `"waiting"` (the switch would
+  cut what an agent waits on a person for).
+  """
   def drain(id, :roll), do: if(ready?(id), do: :ok, else: {:pass_over, "waiting"})
 
   def drain(id, mode) do
-    agents = agents(id)
-    statuses = Enum.map(agents, &{&1, Agents.status(&1)})
+    plan = plan(id)
 
     cond do
-      mode == :quiet and
-          Enum.any?(statuses, fn {_, s} -> s.phase == :working and not s.waiting end) ->
-        {:pass_over, "busy"}
+      plan.answer -> {:pass_over, "waiting"}
+      mode == :quiet and mid_turn?(plan) -> {:pass_over, "busy"}
+      true -> hold(plan, mode)
+    end
+  end
 
-      cuts?(id) and Enum.any?(statuses, fn {a, s} -> s.waiting and cut?(id, a, s) end) ->
-        {:pass_over, "waiting"}
+  defp hold(plan, mode) do
+    results = for stop <- plan.stops, do: Agents.pause(stop.id, mode, stop.why)
+
+    # Where a process started now would be cut by the switch, an agent
+    # with none is kept from starting one until it is over.
+    if plan.software && plan.cut != 0, do: Enum.each(plan.idle, &Agents.pause(&1, mode))
+
+    if :busy in results, do: {:pass_over, "busy"}, else: :ok
+  end
+
+  defp mid_turn?(plan),
+    do: Enum.any?(plan.stops, &(&1.phase in [:working, :starting] and not &1.waiting))
+
+  @doc """
+  What machine `id` waits on before it is brought up to date by itself:
+  `{:cut, n}` (n processes no keeper would carry through the switch),
+  `{:answer, name}`, `:unheard` (it has not said what it runs),
+  `:fetching` (a coding agent's version), `{:turn, names}` (agents
+  mid-turn), `{:work, name, work}` (an agent's sub-agent or background
+  command, the longest running) or nil.
+  """
+  def waits_on(id) do
+    plan = plan(id)
+    working = for s <- plan.stops, s.phase in [:working, :starting], do: s.name
+    work = for s <- plan.stops, w <- s.work, do: {s.name, w}
+
+    cond do
+      plan.answer ->
+        {:answer, plan.answer}
+
+      plan.software && plan.cut == nil ->
+        :unheard
+
+      plan.software && plan.cut > 0 ->
+        {:cut, plan.cut}
+
+      plan.software ->
+        nil
+
+      fetching?(id) ->
+        :fetching
+
+      working != [] ->
+        {:turn, working}
+
+      work != [] ->
+        with({name, w} <- Enum.min_by(work, fn {_, w} -> w.at || 0 end), do: {:work, name, w})
 
       true ->
-        # Its runner stays as it is: an agent already on the version every
-        # machine runs has nothing to stop for.
-        moving = if cuts?(id), do: statuses, else: Enum.reject(statuses, &on_named?/1)
-        results = Enum.map(moving, fn {agent, _} -> Agents.pause(agent.id, mode) end)
-        if :busy in results, do: {:pass_over, "busy"}, else: :ok
+        nil
     end
   end
 
-  # Whether the machine's runner stops for this update.
-  defp cuts?(id), do: match?(%{software: %{}}, look(id))
-
-  # The agent's process runs the version named for every machine.
-  defp on_named?({agent, status}) do
-    version = status[:version]
-
-    is_binary(version) and
-      version == AgentVersions.fleet(AgentVersions.kind(Accounts.get(agent.account_id)))
-  end
-
-  # An approval the runner holds for the agent is cut when the runner
-  # stops; so is a process no keeper holds.
-  defp cut?(id, agent, status),
-    do: (status[:proposals] || 0) > 0 or not kept?(id, Agents.proc_id(agent))
-
-  defp kept?(id, proc) do
-    case machine(id) do
-      %{vitals: %{"procs" => rows}} when is_list(rows) ->
-        Enum.any?(rows, &(is_map(&1) and &1["id"] == proc and &1["kept"] == true))
-
-      _ ->
-        false
-    end
-  end
+  @doc """
+  The sub-agents and background commands of the agents on machine `id`
+  that have to start again: what an update by itself waits for.
+  """
+  def work(id), do: for(s <- plan(id).stops, w <- s.work, do: Map.put(w, :agent_name, s.name))
 
   @doc """
   Whether machine `id` can take new runner code now with nothing cut: it
@@ -252,8 +381,8 @@ defmodule Loopyard.Updates.Machine do
   """
   def ready?(id) do
     case machine(id) do
-      %{attached: true, vitals: %{"procs" => rows}} when is_list(rows) ->
-        Enum.all?(rows, &(is_map(&1) and (&1["kept"] == true or &1["exited"] == true))) and
+      %{attached: true, vitals: %{"procs" => rows}} = m when is_list(rows) ->
+        Enum.all?(rows(m), &carried?/1) and
           not Enum.any?(agents(id), &((Agents.status(&1)[:proposals] || 0) > 0))
 
       _ ->
@@ -360,12 +489,27 @@ defmodule Loopyard.Updates.Machine do
   @doc "Whether every agent on machine `id` is held."
   def drained?(id), do: draining(id) == 0
 
-  @doc "Whether no agent on machine `id` is mid-turn (one waiting on a person is not)."
+  @doc """
+  Whether machine `id` can be brought up to date by itself now: no agent
+  that has to start again is mid-turn, and no answer would be cut.
+  """
   def quiet?(id) do
-    Enum.all?(agents(id), fn agent ->
-      status = Agents.status(agent)
-      status.phase not in [:working, :starting, :stopping] or status.waiting
-    end)
+    plan = plan(id)
+    plan.answer == nil and not mid_turn?(plan)
+  end
+
+  @doc """
+  Whether machine `id` has said enough to tell whom its switch would cut:
+  its runner says what it runs a moment after it attaches.
+  """
+  def heard?(id) do
+    plan = plan(id)
+    plan.software == nil or plan.cut != nil or plan.stops == []
+  end
+
+  @doc "How each held agent on machine `id` came to stop: id => `Loopyard.Agents.Pause`'s `how`."
+  def settled(id) do
+    for %{paused: %{"how" => how}} = agent <- agents(id), into: %{}, do: {agent.id, how}
   end
 
   # --- switch ---
