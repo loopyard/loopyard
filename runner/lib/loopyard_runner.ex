@@ -98,6 +98,8 @@ defmodule LoopyardRunner do
 
         # A terminal's shell, for its stream to be opened again.
         LoopyardRunner.Shell.adopt()
+        # What a pack had written when the runner last stopped goes.
+        LoopyardRunner.Pack.sweep()
 
         {:cont, :ok}
 

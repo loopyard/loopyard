@@ -686,6 +686,28 @@ defmodule LoopyardRunner.Link do
       else: send_term(state, {:gone, id})
   end
 
+  # A question about packing a folder or unpacking one here
+  # (`LoopyardRunner.Pack.ask/2`): answered when it is worked out, which
+  # for a big folder takes a while, so not in this process.
+  defp act({:pack, ref, op, params}, state) do
+    link = self()
+
+    Task.start(fn ->
+      answer =
+        try do
+          LoopyardRunner.Pack.ask(op, params)
+        rescue
+          error -> %{"ok" => false, "why" => Exception.message(error)}
+        catch
+          _, _ -> %{"ok" => false, "why" => "It could not be worked out."}
+        end
+
+      GenServer.cast(link, {:push, {:packed, ref, answer}})
+    end)
+
+    state
+  end
+
   # Files a person attached, kept for what runs here to open. Nothing is
   # said back: the mothership sends a file again with any message that
   # speaks of it, until that message is taken.

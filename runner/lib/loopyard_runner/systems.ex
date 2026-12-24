@@ -18,9 +18,12 @@ defmodule LoopyardRunner.Systems do
       Another machine's screen opens in the desktop's own `vnc://`
       handler (`xdg-open`), where there is a desktop. Kept awake by
       `systemd-inhibit` where systemd is (shaped, not run there yet).
+      Packs folders with the same driver as macOS (not run there yet).
     * Windows: nothing yet. A shell there would be ConPTY. Its screen
       would be RDP, another protocol, so another service and viewer, not
-      `"screen"` or `"screen-viewer"` (which are RFB).
+      `"screen"` or `"screen-viewer"` (which are RFB). Packing a folder
+      is shaped and says it is unsupported
+      (`LoopyardRunner.Pack.Driver.Windows` says what differs).
 
   macOS and Linux keep an agent's process and a shell running past the
   runner by `loopyard-keeper` (`keeper/0`, `LoopyardRunner.Keeper`), the
@@ -39,13 +42,18 @@ defmodule LoopyardRunner.Systems do
   The ways this system has, by service name: a module, `{:port, n}`
   for a named port of the machine itself (`LoopyardRunner.MachinePort`),
   `{:viewer, opener}` for showing another machine's screen here
-  (`LoopyardRunner.ScreenViewer`, `LoopyardRunner.Opener`), or
+  (`LoopyardRunner.ScreenViewer`, `LoopyardRunner.Opener`),
   `{:hold, way}` for what the runner holds while it runs
-  (`LoopyardRunner.Awake`).
+  (`LoopyardRunner.Awake`), or `{:pack, driver}` for packing a folder
+  into a stream and unpacking one (`LoopyardRunner.Pack`).
   """
   @callback abilities() :: %{
               optional(String.t()) =>
-                module() | {:port, 1..65_535} | {:viewer, module()} | {:hold, module()}
+                module()
+                | {:port, 1..65_535}
+                | {:viewer, module()}
+                | {:hold, module()}
+                | {:pack, module()}
             }
 
   @doc """
@@ -108,7 +116,8 @@ defmodule LoopyardRunner.Systems do
         "shell" => LoopyardRunner.Shell.Pty,
         "screen" => {:port, 5900},
         "screen-viewer" => {:viewer, LoopyardRunner.Opener.MacOS},
-        "awake" => {:hold, LoopyardRunner.Awake.Caffeinate}
+        "awake" => {:hold, LoopyardRunner.Awake.Caffeinate},
+        "pack" => {:pack, LoopyardRunner.Pack.Driver.Posix}
       }
 
     @impl true
@@ -140,7 +149,8 @@ defmodule LoopyardRunner.Systems do
       do: %{
         "shell" => LoopyardRunner.Shell.Pty,
         "screen-viewer" => {:viewer, LoopyardRunner.Opener.Linux},
-        "awake" => {:hold, LoopyardRunner.Awake.SystemdInhibit}
+        "awake" => {:hold, LoopyardRunner.Awake.SystemdInhibit},
+        "pack" => {:pack, LoopyardRunner.Pack.Driver.Posix}
       }
 
     @impl true
@@ -160,7 +170,7 @@ defmodule LoopyardRunner.Systems do
     @moduledoc "Windows, and any other system: nothing yet."
     @behaviour LoopyardRunner.Systems
     @impl true
-    def abilities, do: %{}
+    def abilities, do: %{"pack" => {:pack, LoopyardRunner.Pack.Driver.Windows}}
     @impl true
     def platform, do: nil
     @impl true
