@@ -71,9 +71,10 @@ defmodule LoopyardWeb.InstallOnStartTest do
 
     on_exit(fn -> Application.delete_env(:loopyard, :harness_releases) end)
 
-    page |> element("#coding-agent-claude button", "Check for updates") |> render_click()
+    {:ok, all, _} = live(conn, ~p"/machines/software")
+    all |> element("#check-harnesses", "Check for updates") |> render_click()
     assert_receive :looked, 2_000
     eventually(fn -> Loopyard.AgentVersions.fleet("claude") == "2.1.5" end)
-    eventually(fn -> has_element?(page, "#coding-agent-claude button", "Check for updates") end)
+    eventually(fn -> has_element?(all, "#check-harnesses", "Check for updates") end)
   end
 end
