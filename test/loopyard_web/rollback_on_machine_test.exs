@@ -160,6 +160,42 @@ defmodule LoopyardWeb.RollbackOnMachineTest do
     assert Tools.find(FakeInstaller.program()) =~ "1.2.0"
   end
 
+  test "a machine that has the named version but cannot run it is not counted as on it",
+       %{
+         conn: conn
+       } = ctx do
+    program = FakeInstaller.program()
+    fleet = AgentVersions.fleet("claude")
+    assert fleet in Loopyard.Installs.versions(Machines.facts(ctx.machine.id), "claude")
+
+    {:ok, index, _} = live(conn, ~p"/machines")
+    assert index |> element("#harness-claude") |> render() =~ "All 1"
+
+    # Its runner asked the version's own command, and it did not answer.
+    says = fn ran ->
+      Machines.learned(ctx.machine.id, fn facts ->
+        put_in(facts, ["acp", "runs"], %{program => %{fleet => ran}})
+      end)
+    end
+
+    says.(false)
+
+    eventually(fn ->
+      html = index |> element("#harness-claude") |> render()
+      html =~ "0 of 1" and html =~ "cannot run it" and not (html =~ "All 1")
+    end)
+
+    {:ok, machine, _} = live(conn, ~p"/machines/#{ctx.machine.id}")
+
+    assert machine |> element("#coding-agent-claude") |> render() =~
+             "Has #{fleet}, which every machine runs, but it does not run here"
+
+    # Put right, and asked again: on it.
+    says.(true)
+    eventually(fn -> index |> element("#harness-claude") |> render() =~ "All 1" end)
+    refute index |> element("#harness-claude") |> render() =~ "cannot run it"
+  end
+
   test "a named version the machine could not fetch is said, and the machine runs its own meanwhile",
        %{conn: conn} = ctx do
     Application.put_env(:loopyard, :harness_releases, fn -> [{"claude", {:ok, "1.3.0"}}] end)

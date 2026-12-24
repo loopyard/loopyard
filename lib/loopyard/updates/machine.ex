@@ -156,21 +156,7 @@ defmodule Loopyard.Updates.Machine do
     end
   end
 
-  # Whether the machine's runner says version `v` of `kind` runs: true,
-  # false, `:unsaid` (it says so for this agent, and has not yet for this
-  # version) or nil when it never says (a runner from before it did, or
-  # an agent with no version command).
-  defp runs(facts, kind, v) do
-    with %{program: program} <- Installs.tool(kind),
-         %{} = versions <- get_in(facts, ["acp", "runs", program]) do
-      case versions[v] do
-        ran when is_boolean(ran) -> ran
-        _ -> :unsaid
-      end
-    else
-      _ -> nil
-    end
-  end
+  defp runs(facts, kind, v), do: Harnesses.runs(facts, kind, v)
 
   # The coding agent and version of each agent running there that is not
   # waiting on a person: `{kind, version}`.

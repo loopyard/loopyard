@@ -88,6 +88,25 @@ defmodule Loopyard.Harnesses do
     end
   end
 
+  @doc """
+  Whether the machine whose facts these are says version `v` of `kind`
+  runs there (its runner's `"runs"` report, `LoopyardRunner.Tools.runs/0`):
+  true, false, `:unsaid` (it says so for this agent, and has not yet for
+  this version) or nil when it never says (a runner from before it did, or
+  an agent with no version command).
+  """
+  def runs(facts, kind, v) do
+    with %{program: program} <- Installs.tool(kind),
+         %{} = versions <- get_in(facts, ["acp", "runs", program]) do
+      case versions[v] do
+        ran when is_boolean(ran) -> ran
+        _ -> :unsaid
+      end
+    else
+      _ -> nil
+    end
+  end
+
   defp last_line(lines) do
     lines
     |> Enum.filter(&is_binary/1)
