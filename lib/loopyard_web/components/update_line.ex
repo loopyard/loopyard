@@ -239,7 +239,7 @@ defmodule LoopyardWeb.UpdateLine do
   @doc "The line, its detail, its one action and what happened lately, for a machine's own page."
   def block(assigns) do
     ~H"""
-    <div id="machine-update" class="max-w-2xl space-y-near px-mid pt-major">
+    <div id="machine-update" class="max-w-2xl space-y-near px-mid pb-mid">
       <p id="machine-update-line" class={["text-body", tone_class(@words.tone)]}>{@words.line}</p>
       <p :if={@words.detail} id="machine-software" class={["text-meta", quiet_class()]}>
         {@words.detail}

@@ -188,6 +188,7 @@ defmodule LoopyardWeb.MachinesLive do
   # The page's title is what its heading says.
   defp title(%{live_action: :new}), do: "Add a machine"
   defp title(%{live_action: :asking}), do: "Asking to join"
+  defp title(%{live_action: :software}), do: "Software"
 
   defp title(%{live_action: :show, id: id, machines: machines}) do
     case Enum.find(machines, &(&1.machine.id == id)) do
@@ -670,6 +671,7 @@ defmodule LoopyardWeb.MachinesLive do
       %{
         name: name,
         title: title,
+        icon: provider[:icon],
         have: have || (tool.fact && is_binary(m.facts[tool.fact]) && :unread),
         phase: install && install.phase,
         line: install && List.last(install.lines),
@@ -699,7 +701,6 @@ defmodule LoopyardWeb.MachinesLive do
 
     here =
       case standing do
-        :on when is_nil(every) -> "Every machine runs #{fleet}"
         :cannot_run -> "Has #{fleet}, which every machine runs, but it does not run here"
         {:fetching, have} -> "Has #{have}; fetching #{fleet}, which every machine runs"
         {:failed, why} -> "Could not fetch #{fleet}" <> if(why, do: ": #{why}", else: "")
@@ -717,7 +718,7 @@ defmodule LoopyardWeb.MachinesLive do
         name = provider.kind
         info = Loopyard.AgentVersions.info(name)
         rows = for m <- machines, m.attached, do: {m, harness_standing(m, name, info.fleet)}
-        harness_row(name, provider.cli, info, rows)
+        name |> harness_row(provider.cli, info, rows) |> Map.put(:icon, provider[:icon])
       end
 
     node = Loopyard.AgentVersions.info("node")
@@ -766,14 +767,15 @@ defmodule LoopyardWeb.MachinesLive do
       pin: info.pin,
       kind?: piece in @kinds,
       line: harness_line(piece, title, info),
-      machines:
-        cond do
-          info.fleet == nil -> nil
-          counted == [] -> if(piece == "node", do: "Not needed", else: "None yet")
-          behind == [] -> "All #{on}"
-          true -> "#{on} of #{length(counted)}"
-        end,
-      behind: behind
+      icon: :package,
+      # Only when a machine is not on it: how many are, and what keeps it.
+      # One fetching it is on its way; one that could not is trouble.
+      trouble?:
+        Enum.any?(counted, fn {_, st} -> st == :cannot_run or match?({:failed, _}, st) end),
+      short:
+        if(info.fleet && behind != [],
+          do: "On #{on} of #{length(counted)} machines: " <> Enum.join(behind, ", ")
+        )
     }
   end
 
@@ -792,11 +794,44 @@ defmodule LoopyardWeb.MachinesLive do
       info.fleet == nil ->
         "Each machine runs its own newest until the server has looked"
 
-      piece == "node" ->
-        "For Codex, on machines without a Node of their own"
-
       true ->
-        nil
+        what_for(piece)
+    end
+  end
+
+  # What each piece of a machine's software is there for, in a few words.
+  defp what_for("loopyard"), do: "Runs the agents"
+  defp what_for("node"), do: "What Codex runs on"
+  defp what_for(_cli), do: "Command line tool"
+
+  # A build as the day it was made ("Dec 24"): its whole name is for a log.
+  defp build_day(
+         <<_year::binary-size(4), month::binary-size(2), day::binary-size(2), "-", _::binary>>
+       ) do
+    with {m, ""} when m in 1..12 <- Integer.parse(month),
+         {d, ""} when d in 1..31 <- Integer.parse(day) do
+      Enum.at(~w(Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec), m - 1) <> " #{d}"
+    else
+      _ -> nil
+    end
+  end
+
+  defp build_day(_build), do: nil
+
+  # Loopyard's own part of a machine: the build it runs, or how it stands
+  # where the build has no day to name.
+  defp own_version(m, updates) do
+    case updates.machines[m.machine.id] do
+      %{look: %{software: %{}}} -> "Behind"
+      _ -> build_day(m.facts["build"]) || "Up to date"
+    end
+  end
+
+  # The Node Loopyard keeps on a machine for its command line tools.
+  defp own_node(m) do
+    case get_in(m.facts, ["acp", "node"]) do
+      [newest | _] -> newest
+      _ -> "Not needed"
     end
   end
 
@@ -1694,13 +1729,58 @@ defmodule LoopyardWeb.MachinesLive do
         processes={@use.processes}
       />
 
-      <LoopyardWeb.UpdateLine.block
-        :if={@m && update_words(@m, @updates, @kernels, @bundle)}
-        id={@m.machine.id}
-        words={update_words(@m, @updates, @kernels, @bundle)}
-        owner?={@owner?}
-        history={LoopyardWeb.SoftwareLine.history(@kernels[@m.machine.id], @bundle)}
-      />
+      <%!-- What Loopyard keeps on this machine so agents run there, each
+      at the version it has, under where it stands as a whole. --%>
+      <.section
+        :if={@m && (@m.attached || update_words(@m, @updates, @kernels, @bundle))}
+        id="machine-coding-agents"
+        label="Software"
+      >
+        <LoopyardWeb.UpdateLine.block
+          :if={update_words(@m, @updates, @kernels, @bundle)}
+          id={@m.machine.id}
+          words={update_words(@m, @updates, @kernels, @bundle)}
+          owner?={@owner?}
+          history={LoopyardWeb.SoftwareLine.history(@kernels[@m.machine.id], @bundle)}
+        />
+        <div :if={@m.attached} class="max-w-2xl">
+          <.rows>
+            <.software_row id="software-loopyard" icon={:server} title="Loopyard">
+              <:line>{what_for("loopyard")}</:line>
+              <:trail>{own_version(@m, @updates)}</:trail>
+            </.software_row>
+            <.software_row
+              :for={a <- coding_agents(@m, @installs)}
+              id={"coding-agent-#{a.name}"}
+              icon={a.icon}
+              title={a.title}
+            >
+              <:line :if={a.phase == :running}>{a.line || "Installing…"}</:line>
+              <:line :if={a.phase == :failed}>{a.line || "The install did not finish."}</:line>
+              <:line :if={a.phase == :done and a.line}>{a.line}</:line>
+              <:line :for={line <- a.standing} :if={a.phase != :running}>{line}</:line>
+              <:line :if={a.standing == [] and !a.phase}>{what_for(a.name)}</:line>
+              <:trail :if={a.phase == :running}>Installing…</:trail>
+              <:trail :if={a.phase != :running and a.have}>
+                {if(a.have == :unread, do: "Installed, version not read", else: a.have)}
+              </:trail>
+              <:trail :if={a.phase != :running and !a.have}>
+                <.button phx-click="install" phx-value-id={@m.machine.id} phx-value-name={a.name}>
+                  {if a.phase == :failed, do: "Try again", else: "Install"}
+                </.button>
+              </:trail>
+            </.software_row>
+            <.software_row id="software-node" icon={:package} title="Node">
+              <:line>{what_for("node")}</:line>
+              <:trail>{own_node(@m)}</:trail>
+            </.software_row>
+            <.row id="to-software" navigate={~p"/machines/software"} data-shell="push" chevron>
+              Software on every machine
+            </.row>
+          </.rows>
+          <.note :for={line <- missing_needs(@m.facts)} small class="px-mid pt-near">{line}</.note>
+        </div>
+      </.section>
 
       <%!-- In the page itself, near its top: the side column is an
       inspector, closed on a phone, and these are what a person comes here
@@ -1855,54 +1935,6 @@ defmodule LoopyardWeb.MachinesLive do
           <.note :if={!machine_folders(@m.machine)} class="px-mid">
             {machine_folders_unknown()}.
           </.note>
-        </div>
-      </.section>
-
-      <.section :if={@m && @m.attached} id="machine-coding-agents" label="Coding agents">
-        <div class="max-w-2xl">
-          <.rows>
-            <.row :for={a <- coding_agents(@m, @installs)} id={"coding-agent-#{a.name}"}>
-              {a.title}
-              <span :if={a.phase == :running} class={["block text-meta", quiet_class()]}>
-                {a.line || "Installing…"}
-              </span>
-              <span :if={a.phase == :failed} class="block text-meta">
-                {a.line || "The install did not finish."}
-              </span>
-              <span
-                :for={line <- a.standing}
-                :if={a.phase != :running}
-                class={["block text-meta", quiet_class()]}
-              >
-                {line}
-              </span>
-              <span :if={a.phase == :done and a.line} class={["block text-meta", quiet_class()]}>
-                {a.line}
-              </span>
-              <:trail>
-                <span :if={a.phase == :running} class={["text-body", quiet_class()]}>Installing…</span>
-                <span :if={a.phase != :running and a.have} class={["text-body", quiet_class()]}>
-                  {if(a.have == :unread, do: "Installed, version not read", else: a.have)}
-                </span>
-                <.button
-                  :if={a.phase != :running and !a.have}
-                  phx-click="install"
-                  phx-value-id={@m.machine.id}
-                  phx-value-name={a.name}
-                >
-                  {if a.phase == :failed, do: "Try again", else: "Install"}
-                </.button>
-                <.button
-                  :if={a.phase != :running and a.have}
-                  phx-click="check_harnesses"
-                  disabled={@checking}
-                >
-                  {if @checking, do: "Checking…", else: "Check for updates"}
-                </.button>
-              </:trail>
-            </.row>
-          </.rows>
-          <.note :for={line <- missing_needs(@m.facts)} small class="px-mid pt-near">{line}</.note>
         </div>
       </.section>
 
@@ -2119,6 +2151,121 @@ defmodule LoopyardWeb.MachinesLive do
     """
   end
 
+  # The software Loopyard keeps on every machine, on the one page where it
+  # is updated everywhere.
+  def render(%{live_action: :software} = assigns) do
+    ~H"""
+    <.shell
+      panes={assigns[:panes] == true}
+      active={:machines}
+      socket={@socket}
+      me={assigns[:person]}
+      flash={@flash}
+      narrow
+      title="Software"
+      back={~p"/machines"}
+      back_label="Machines"
+    >
+      <div id="machines-update" class="space-y-mid px-mid">
+        <p class="text-body">
+          Loopyard installs what agents need to run on a machine, and keeps every machine on the same versions.
+        </p>
+        <div class="flex flex-wrap items-center gap-near">
+          <.button
+            :if={@owner? and LoopyardWeb.UpdateLine.update_all?(@updates)}
+            id="update-all"
+            kind={:primary}
+            phx-click="update_all"
+            data-confirm="Update all machines? One at a time, agents working there are asked to reach a stopping place and note where they are. They carry on after."
+          >
+            Update all machines
+          </.button>
+          <.button
+            :if={@owner? and LoopyardWeb.UpdateLine.stop_now?(@updates)}
+            id="update-stop-now"
+            phx-click="stop_now"
+            data-confirm="Stop now? Agents still finishing their turns are interrupted and asked to note where they are. They carry on after."
+          >
+            Stop now
+          </.button>
+          <.button
+            :if={@owner?}
+            id="check-harnesses"
+            phx-click="check_harnesses"
+            disabled={@checking}
+          >
+            {if @checking, do: "Checking…", else: "Check for updates"}
+          </.button>
+          <.note small quiet>{checked_words(@checking, @harnesses)}</.note>
+        </div>
+        <.note :if={!@owner?} id="machines-owner-only" small quiet>{owner_only()}</.note>
+      </div>
+
+      <.section id="software-machines" label="Machines">
+        <.rows>
+          <.row
+            :for={m <- @machines}
+            id={"software-machine-" <> m.machine.id}
+            navigate={~p"/machines/#{m.machine.id}"}
+            data-shell="push"
+            chevron
+          >
+            <:icon><.line_icon name={:laptop} class={["size-5", quiet_class()]} /></:icon>
+            {m.machine.name}
+            <span class={["block whitespace-normal text-meta", quiet_class()]}>
+              <%= if words = update_words(m, @updates, @kernels, @bundle) do %>
+                <LoopyardWeb.UpdateLine.line words={words} />
+              <% else %>
+                Offline
+              <% end %>
+            </span>
+          </.row>
+        </.rows>
+        <.note small quiet={!@pass_words.tone} class="px-mid pt-near">
+          <span id="machines-pass-line" class={@pass_words.tone && tone_class(@pass_words.tone)}>
+            {@pass_words.line}
+          </span>
+        </.note>
+      </.section>
+
+      <.section id="coding-agent-versions" label="Installed on each">
+        <.rows>
+          <.software_row id="harness-loopyard" icon={:server} title="Loopyard">
+            <:line>{what_for("loopyard")}</:line>
+            <:trail>{build_day(Loopyard.LocalRunner.build())}</:trail>
+          </.software_row>
+          <.software_row
+            :for={h <- @harnesses}
+            id={"harness-" <> h.piece}
+            icon={h.icon}
+            title={h.title}
+          >
+            <:line>{h.line}</:line>
+            <:line :if={h.short}>
+              <span data-short class={h.trouble? && tone_class(:warn)}>{h.short}</span>
+            </:line>
+            <:trail>{h.version || "None yet"}</:trail>
+            <:trail :if={@owner? and h.kind? and h.pin}>
+              <.button phx-click="unpin" phx-value-name={h.piece}>Unpin</.button>
+            </:trail>
+            <:trail :if={@owner? and h.kind? and !h.pin and h.version}>
+              <.button
+                kind={:quiet}
+                phx-click="pin"
+                phx-value-name={h.piece}
+                phx-value-version={h.version}
+                data-confirm={"Keep every machine on #{h.title} #{h.version}? Newer versions wait until you unpin it."}
+              >
+                Pin
+              </.button>
+            </:trail>
+          </.software_row>
+        </.rows>
+      </.section>
+    </.shell>
+    """
+  end
+
   def render(%{live_action: :asking} = assigns) do
     ~H"""
     <.shell
@@ -2208,72 +2355,54 @@ defmodule LoopyardWeb.MachinesLive do
           software={update_words(m, @updates, @kernels, @bundle)}
         />
       </.listing>
-      <div id="machines-update" class="flex flex-wrap items-center gap-near px-mid pt-near">
-        <.button
-          :if={@owner? and LoopyardWeb.UpdateLine.update_all?(@updates)}
-          id="update-all"
-          phx-click="update_all"
-          data-confirm="Update all machines? One at a time, agents working there are asked to reach a stopping place and note where they are. They carry on after."
-        >
-          Update all machines
-        </.button>
-        <.button
-          :if={@owner? and LoopyardWeb.UpdateLine.stop_now?(@updates)}
-          id="update-stop-now"
-          phx-click="stop_now"
-          data-confirm="Stop now? Agents still finishing their turns are interrupted and asked to note where they are. They carry on after."
-        >
-          Stop now
-        </.button>
-        <.note small quiet={!@pass_words.tone}>
-          <span id="machines-pass-line" class={@pass_words.tone && tone_class(@pass_words.tone)}>
-            {@pass_words.line}
-          </span>
-        </.note>
-      </div>
+      <%!-- What Loopyard keeps on them all, on the one page where it is
+      updated everywhere. --%>
+      <.section id="machines-software">
+        <.rows>
+          <.row id="to-software" navigate={~p"/machines/software"} data-shell="push" chevron>
+            <:icon><.line_icon name={:package} class={["size-5", quiet_class()]} /></:icon>
+            Software
+            <span
+              id="machines-pass-line"
+              class={["block whitespace-normal text-meta", tone_class(@pass_words.tone)]}
+            >
+              {@pass_words.line}
+            </span>
+          </.row>
+        </.rows>
+      </.section>
       <.note :if={!@owner?} id="machines-owner-only" class="px-mid pt-major" small quiet>
         {owner_only()}
       </.note>
-      <.section id="coding-agent-versions" label="Coding agents">
-        <.note small quiet class="max-w-2xl px-mid">
-          Every machine runs the same version of each. The server looks for new ones once a day.
-        </.note>
-        <.listing id="harness-versions" lead="Agent" cols={["Version", "Machines", ""]}>
-          <.listing_row :for={h <- @harnesses} id={"harness-" <> h.piece} wrap>
-            <:title>{h.title}</:title>
-            <:sub :if={h.line}>{h.line}</:sub>
-            <:aside :if={h.behind != []}>
-              <span class={tone_class(:warn)}>{Enum.join(h.behind, " · ")}</span>
-            </:aside>
-            <:cell label="Version">{h.version || "None yet"}</:cell>
-            <:cell label="Machines" blank={!h.machines}>{h.machines}</:cell>
-            <:cell end blank={!(@owner? and h.kind? and (h.pin || h.version))}>
-              <.button
-                :if={@owner? and h.kind? and h.pin}
-                phx-click="unpin"
-                phx-value-name={h.piece}
-              >
-                Unpin
-              </.button>
-              <.button
-                :if={@owner? and h.kind? and !h.pin and h.version}
-                phx-click="pin"
-                phx-value-name={h.piece}
-                phx-value-version={h.version}
-              >
-                Pin
-              </.button>
-            </:cell>
-          </.listing_row>
-        </.listing>
-        <div class="flex flex-wrap items-center gap-near px-mid pt-near">
-          <.button :if={@owner?} id="check-harnesses" phx-click="check_harnesses" disabled={@checking}>
-            {if @checking, do: "Checking…", else: "Check for updates"}
-          </.button>
-          <.note small quiet>{checked_words(@checking, @harnesses)}</.note>
-        </div>
-      </.section>
     </.shell>
+    """
+  end
+
+  attr :id, :string, required: true
+  attr :icon, :any, required: true, doc: "a line icon's name, or a provider's own mark"
+  attr :title, :string, required: true
+  slot :line, doc: "a quiet line under its name"
+  slot :trail, doc: "its version, and what can be done about it"
+
+  # A piece of the software Loopyard keeps on a machine: its sign, what it
+  # is for, and its version. The same on a machine's page and for them all.
+  defp software_row(assigns) do
+    ~H"""
+    <.row id={@id}>
+      <:icon>
+        <.line_icon :if={is_atom(@icon)} name={@icon} class={["size-5", quiet_class()]} />
+        <LoopyardWeb.UI.Home.provider_mark :if={is_map(@icon)} icon={@icon} />
+      </:icon>
+      {@title}
+      <span :for={line <- @line} class={["block whitespace-normal text-meta", quiet_class()]}>
+        {render_slot(line)}
+      </span>
+      <:trail>
+        <span class={["flex items-center gap-minor tabular-nums", quiet_class()]}>
+          <span :for={trail <- @trail}>{render_slot(trail)}</span>
+        </span>
+      </:trail>
+    </.row>
     """
   end
 
