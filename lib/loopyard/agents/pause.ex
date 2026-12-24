@@ -5,18 +5,25 @@ defmodule Loopyard.Agents.Pause do
   keeps one in `pause`, says what happened to it here, and carries out the
   effects it answers.
 
-  **Draining** (`begin/2`). What is asked depends on what the agent is at:
+  **Draining** (`begin/2`). Nothing new starts, and what is going is let
+  finish before anything is cut. What is asked depends on what the agent
+  is at:
 
-    * working: interrupted, then asked for a note of where it is
-      (`:interrupting`, `:noting`), then its process is stopped. With a
-      sub-agent or background command going, those are first given a
-      while to finish (`:winding`);
-    * between turns with a background command or sub-agent still going:
-      asked for the same note, which says to wind those down, then
-      stopped;
+    * working: its turn is given a while to finish by itself
+      (`:finishing`, `ms(:finish)`), sub-agents and all. A turn that ends
+      in that time is never interrupted: the agent is stopped between
+      turns, with nothing said to it. Only when the time runs out, or a
+      person presses Stop now (`hurry/2`), is it interrupted, asked for a
+      note of where it is (`:interrupting`, `:noting`) and stopped;
+    * between turns with a background command or sub-agent still going
+      (also when a turn that was let finish left one): those are given a
+      while to finish (`:winding`, `ms(:wind)`), then the agent is asked
+      for the same note, which says to wind them down, and stopped;
     * between turns with nothing going: its process is stopped;
     * waiting on the person (a question, an approval): left exactly as it
-      is (`how: :left`), its process running on;
+      is (`how: :left`), its process running on. One that comes to wait on
+      the person while its turn is let finish is left the same way when
+      the time runs out;
     * no process: nothing to stop (`how: :idle`).
 
   Each wait is bounded (`ms/1`): an agent that has not settled is stopped
@@ -32,20 +39,26 @@ defmodule Loopyard.Agents.Pause do
   picks it up.
 
   Effects, in order: `:interrupt`, `:say_note`, `:stop`, `{:timer, ms}`
-  (a `timeout/1` for this stage), `:recheck` (`recheck/2` in a moment),
+  (a `timeout/2` for this stage), `:recheck` (`recheck/2` in a moment),
   `{:note, text}`, `:keep` (write it with the agent), `:start`,
   `:start_if_waiting`, `:flush`, `{:say_continue, how, interrupted,
   background}`.
   """
 
   @doc """
-  How long a stage may take, in ms: `:wind` (sub-agents and background
-  commands finishing), `:interrupt`, `:drain` (writing the note), `:stop`.
+  How long a stage may take, in ms: `:finish` (a running turn finishing
+  by itself), `:wind` (sub-agents and background commands finishing once
+  no turn runs), `:interrupt`, `:drain` (writing the note), `:stop`.
   """
+  def ms(:finish), do: Application.get_env(:loopyard, :update_finish_ms, 180_000)
   def ms(:wind), do: Application.get_env(:loopyard, :update_wind_ms, 60_000)
   def ms(:interrupt), do: Application.get_env(:loopyard, :update_interrupt_ms, 20_000)
   def ms(:drain), do: Application.get_env(:loopyard, :update_drain_ms, 180_000)
   def ms(:stop), do: Application.get_env(:loopyard, :update_stop_ms, 20_000)
+
+  @doc "The longest a drain may take from its first step to the agent being held, in ms."
+  def longest,
+    do: ms(:finish) + ms(:wind) + ms(:interrupt) + ms(:drain) + ms(:stop)
 
   @doc """
   Begin a drain. `look` is the agent now: `%{proc?, phase, waiting?,
@@ -60,6 +73,8 @@ defmodule Loopyard.Agents.Pause do
       continue: false,
       interrupted: [],
       background: [],
+      # Whether it can be asked for a note (as `begin/2` found it).
+      can_note: look.can_note?,
       # Picked up before it was held: started again as soon as it has ended.
       release: false,
       ref: nil
@@ -75,47 +90,92 @@ defmodule Loopyard.Agents.Pause do
       look.phase == :working and mode == :quiet ->
         :busy
 
+      # A turn that cannot go on (its account is out, its machine not
+      # linked) has nothing to finish, and nobody to write a note.
       look.phase == :working and not look.can_note? ->
         stop(%{base | how: :cut, continue: true})
 
-      look.phase == :working and look.going? ->
-        {%{base | stage: :winding, continue: true}, [{:timer, ms(:wind)}, :recheck]}
-
+      # The turn is let finish by itself first.
       look.phase == :working ->
-        interrupt(%{base | continue: true})
+        {%{base | stage: :finishing, continue: true}, [{:timer, ms(:finish)}]}
 
       look.phase == :ready and look.going? and look.can_note? ->
-        note(%{base | continue: true})
+        wind(%{base | continue: true})
 
       true ->
         stop(%{base | how: :between})
     end
   end
 
-  @doc "A turn of the agent ended."
-  def turn_closed(%{stage: :interrupting} = pause), do: note(pause)
-  def turn_closed(%{stage: :noting} = pause), do: stop(%{pause | how: :noted})
-  # It finished by itself while its work wound down: nothing to carry on.
-  def turn_closed(%{stage: :winding} = pause), do: stop(%{pause | how: :between, continue: false})
-  def turn_closed(pause), do: {pause, []}
+  @doc """
+  A turn of the agent ended. `going?`: a sub-agent or background command
+  still runs.
+  """
+  def turn_closed(pause, going? \\ false)
+  # It finished by itself, in time: nothing was cut and nothing is carried
+  # on. What it left going gets its own while.
+  def turn_closed(%{stage: :finishing} = pause, true), do: wind(pause)
+
+  def turn_closed(%{stage: :finishing} = pause, false),
+    do: stop(%{pause | how: :between, continue: false})
+
+  def turn_closed(%{stage: :interrupting} = pause, _going?), do: note(pause)
+  def turn_closed(%{stage: :noting} = pause, _going?), do: stop(%{pause | how: :noted})
+  def turn_closed(pause, _going?), do: {pause, []}
 
   @doc "Looked at again a moment later: whether work is still `going?`."
   def recheck(%{stage: :winding} = pause, true), do: {pause, [:recheck]}
-  def recheck(%{stage: :winding} = pause, false), do: interrupt(pause)
+  # What was going finished by itself: nothing to carry on.
+  def recheck(%{stage: :winding} = pause, false),
+    do: stop(%{pause | how: :between, continue: false})
+
   def recheck(pause, _going?), do: {pause, []}
+
+  defp wind(pause), do: {%{pause | stage: :winding}, [{:timer, ms(:wind)}, :recheck]}
 
   defp interrupt(pause),
     do: {%{pause | stage: :interrupting}, [:interrupt, {:timer, ms(:interrupt)}]}
 
   defp note(pause), do: {%{pause | stage: :noting}, [:say_note, {:timer, ms(:drain)}]}
 
-  @doc "The stage's time ran out."
-  def timeout(%{stage: stage} = pause) when stage in [:interrupting, :noting],
+  @doc """
+  The stage's time ran out. `leave?`: the agent waits on the person now,
+  for something a stop of its machine's runner would not cut.
+  """
+  def timeout(pause, leave? \\ false)
+
+  def timeout(%{stage: stage} = pause, _leave?) when stage in [:interrupting, :noting],
     do: stop(%{pause | how: :cut})
 
-  # What is still going is cut by the interrupt, and named after.
-  def timeout(%{stage: :winding} = pause), do: interrupt(pause)
-  def timeout(pause), do: {pause, []}
+  # Its turn came to wait on the person meanwhile: left as it is, as one
+  # found waiting is.
+  def timeout(%{stage: :finishing} = pause, true),
+    do: {%{pause | stage: :held, how: :left, continue: false}, [:keep]}
+
+  # The turn did not finish in its time: what is still going is cut by the
+  # interrupt, and named after.
+  def timeout(%{stage: :finishing} = pause, false), do: interrupt(pause)
+
+  # What goes on in the background did not finish: the note says to wind
+  # it down.
+  def timeout(%{stage: :winding, can_note: true} = pause, _leave?), do: note(pause)
+  def timeout(%{stage: :winding} = pause, _leave?), do: stop(%{pause | how: :cut})
+  def timeout(pause, _leave?), do: {pause, []}
+
+  @doc """
+  A person pressed Stop now: the wait for a turn, or for what goes on in
+  the background, is skipped, as if its time had run out.
+  """
+  def hurry(pause, leave? \\ false)
+
+  def hurry(%{stage: stage} = pause, leave?) when stage in [:finishing, :winding],
+    do: timeout(pause, leave?)
+
+  def hurry(pause, _leave?), do: {pause, []}
+
+  @doc "Whether the agent is being let finish: Stop now has something to skip."
+  def waiting?(%{stage: stage}), do: stage in [:finishing, :winding]
+  def waiting?(nil), do: false
 
   @doc "What was running as the stop was asked for, by name: said in the record and after."
   def running(pause, interrupted, background),
@@ -126,7 +186,7 @@ defmodule Loopyard.Agents.Pause do
   the agent is held.
   """
   def ended(%{stage: stage} = pause)
-      when stage in [:interrupting, :noting, :winding, :stopping] do
+      when stage in [:finishing, :interrupting, :noting, :winding, :stopping] do
     pause = %{
       pause
       | stage: :held,
@@ -149,10 +209,13 @@ defmodule Loopyard.Agents.Pause do
   def pick_up(%{stage: :held, how: :left}), do: {nil, [:keep, :flush]}
   def pick_up(%{stage: :held, how: :idle}), do: {nil, [:keep, :start_if_waiting]}
   def pick_up(%{stage: :held} = pause), do: {%{pause | stage: :starting}, [:keep, :start]}
+  # Still being let finish (the update was given up on meanwhile): nothing
+  # was asked of it yet, so it simply goes on, and gets what was written.
+  def pick_up(%{stage: stage}) when stage in [:finishing, :winding], do: {nil, [:keep, :flush]}
   # Not held yet (the update was given up on mid-drain): it finishes
   # settling, and is started again as soon as its process has ended.
   def pick_up(%{stage: stage} = pause)
-      when stage in [:interrupting, :noting, :winding, :stopping],
+      when stage in [:interrupting, :noting, :stopping],
       do: {%{pause | release: true}, []}
 
   def pick_up(pause), do: {pause, []}
@@ -178,7 +241,8 @@ defmodule Loopyard.Agents.Pause do
   defp stop(pause), do: {%{pause | stage: :stopping}, [:stop, {:timer, ms(:stop)}]}
 
   @doc "Whether the agent's process is being brought to a stop, or its end is awaited."
-  def settling?(%{stage: stage}), do: stage in [:interrupting, :noting, :winding, :stopping]
+  def settling?(%{stage: stage}),
+    do: stage in [:finishing, :interrupting, :noting, :winding, :stopping]
 
   def settling?(nil), do: false
 
@@ -241,6 +305,7 @@ defmodule Loopyard.Agents.Pause do
       continue: m["continue"] == true,
       interrupted: names(m["interrupted"]),
       background: names(m["background"]),
+      can_note: true,
       release: false,
       ref: nil
     }

@@ -1257,18 +1257,27 @@ taken through three steps (`Loopyard.Updates.Machine`).
 
 1. **Drain.** Every agent on the machine is held still
    (`Loopyard.Agents.pause/2`, all of it in `Loopyard.Agents.Pause`, which
-   the agent's server only carries out). A working agent is interrupted,
-   asked for a note of where it is (`Handoff.update_drain_prompt/0`: the
-   same agent carries on after, on the same account) and its process is
-   stopped. One with a sub-agent or background command going gives those a
-   minute to finish first (`:update_wind_ms`). One between turns is
-   stopped; one between turns with something in the background is asked
-   for the note, which says to wind it down. One waiting on the person (a
-   question, an approval) is left exactly as it is, process and card. Each
-   wait is bounded (`:update_interrupt_ms` 20 s, `:update_drain_ms` 3 min,
-   `:update_stop_ms` 20 s): an agent that has not settled is stopped as it
-   is, and its record says so. While held no turn starts: what the person
-   writes is kept in the durable queue ("Sent after the update").
+   the agent's server only carries out). Nothing new starts, and what is
+   going is let finish before anything is cut. A working agent's turn is
+   given a while to finish by itself (`:update_finish_ms`, three minutes),
+   sub-agents and all; a turn that ends in that time is never interrupted,
+   and the agent is stopped between turns with nothing said to it. What a
+   turn left going in the background, or what goes on between turns, gets
+   its own while (`:update_wind_ms`, a minute). Only when the time runs
+   out is the agent interrupted, asked for a note of where it is
+   (`Handoff.update_drain_prompt/0`: the same agent carries on after, on
+   the same account) and stopped. **Stop now**, on the Machines page and
+   the machine's own while the row says "Letting 2 agents finish their
+   turns", skips the wait (`Loopyard.Updates.stop_now/0`,
+   `Pause.hurry/2`). One between turns with nothing going is stopped. One
+   waiting on the person (a question, an approval) is left exactly as it
+   is, process and card, also when it came to wait while its turn was let
+   finish. Each wait is bounded (`:update_interrupt_ms` 20 s,
+   `:update_drain_ms` 3 min, `:update_stop_ms` 20 s): an agent that has
+   not settled is stopped as it is, and its record says so. From the
+   first moment no turn starts: what the person writes is kept in the
+   durable queue ("Sent after the update"). An update given up on while a
+   turn is still being let finish leaves that turn alone.
 2. **Switch.** The machine is told to take what waits for it, with the
    mechanisms that were there: its own machine's program
    (`LocalRunner.replace_now/0`), a bundle over the kernel link
@@ -1316,7 +1325,8 @@ started again mid-pass goes on with the same machine at the same step,
 and asks once more what it had asked (each step is safe to ask twice).
 
 **The Machines page** (`LoopyardWeb.UpdateLine`): per machine one line (Up
-to date / Behind: what, for how long / Draining 2 agents / Switching /
+to date / Behind: what, for how long / Letting 2 agents finish their
+turns / Draining 2 agents / Switching /
 Picking up / Went back from what, and why), the software's own line while it is on the
 move, and one line for the pass ("Updating Mac mini, 1 of 3 done",
 "Stopped at Mac mini: why. 1 of 3 up to date; the rest were not touched").

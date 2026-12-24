@@ -8,7 +8,12 @@ defmodule Loopyard.AgentPauseTest do
   alias Loopyard.Agents.Log
 
   setup do
-    for {key, ms} <- [update_wind_ms: 400, update_interrupt_ms: 1_500, update_drain_ms: 4_000] do
+    for {key, ms} <- [
+          update_finish_ms: 400,
+          update_wind_ms: 400,
+          update_interrupt_ms: 1_500,
+          update_drain_ms: 4_000
+        ] do
       Application.put_env(:loopyard, key, ms)
       on_exit(fn -> Application.delete_env(:loopyard, key) end)
     end
@@ -113,6 +118,138 @@ defmodule Loopyard.AgentPauseTest do
 
     assert ["slow build", "first thing", "second thing"] ==
              Enum.map(items(agent.id, :user), & &1.text)
+  end
+
+  describe "the turn is let finish first" do
+    setup do
+      Application.put_env(:loopyard, :update_finish_ms, 20_000)
+      :ok
+    end
+
+    defp interrupts(id),
+      do:
+        for(
+          %{"k" => "in", "m" => m} <- Log.read(id),
+          Jason.encode!(m) =~ ~s("subtype":"interrupt"),
+          do: m
+        )
+
+    defp finishing?(id), do: Agents.status(Agents.get(id))[:finishing] == true
+
+    test "a turn that finishes by itself in time is never interrupted, and no turn starts meanwhile",
+         ctx do
+      agent = agent(ctx)
+      :ok = Agents.send_message(agent.id, "later please")
+      eventually(fn -> phase(agent.id) == :working end, "the turn starting")
+
+      assert {:ok, :draining} = Agents.pause(agent.id)
+      assert finishing?(agent.id)
+      assert phase(agent.id) == :working
+      # What the person writes now starts no turn, and steers none.
+      :ok = Agents.send_message(agent.id, "meanwhile")
+
+      held(agent.id)
+      assert [_once] = answers(agent.id, "later:")
+      assert interrupts(agent.id) == []
+      assert told(agent.id) == []
+      assert Enum.any?(notes(agent.id), &(&1 =~ "Stopped between turns for an update"))
+      refute Enum.any?(notes(agent.id), &(&1 =~ "Asked the agent for a note"))
+      assert Agents.status(Agents.get(agent.id)).queued == 1
+      assert answers(agent.id, "echo:") == []
+
+      :ok = Agents.pick_up(agent.id)
+      eventually(fn -> answers(agent.id, "echo:") != [] end, "what was written, after")
+      # It had finished: nothing to be told to carry on with.
+      assert told(agent.id) == []
+      assert ["later please", "meanwhile"] == Enum.map(items(agent.id, :user), & &1.text)
+    end
+
+    test "Stop now skips the wait: interrupted, asked for the note and held", ctx do
+      agent = working(ctx)
+      assert {:ok, :draining} = Agents.pause(agent.id)
+      Process.sleep(500)
+      # Still being let finish: nothing asked of it yet.
+      assert finishing?(agent.id)
+      assert phase(agent.id) == :working
+      assert interrupts(agent.id) == []
+      assert told(agent.id) == []
+
+      :ok = Agents.hurry(agent.id)
+      held(agent.id)
+      refute finishing?(agent.id)
+      assert [_] = interrupts(agent.id)
+      assert [{"update_drain", _}] = told(agent.id)
+      assert Enum.any?(notes(agent.id), &(&1 =~ "The agent left a note first."))
+      # Pressed again, or for an agent not being let finish: nothing.
+      :ok = Agents.hurry(agent.id)
+      assert update(agent.id) == :held
+    end
+
+    test "the time running out interrupts it and asks for the note", ctx do
+      Application.put_env(:loopyard, :update_finish_ms, 600)
+      agent = working(ctx)
+      assert {:ok, :draining} = Agents.pause(agent.id)
+      Process.sleep(250)
+      assert interrupts(agent.id) == []
+      held(agent.id)
+      assert [_] = interrupts(agent.id)
+      assert [{"update_drain", _}] = told(agent.id)
+    end
+
+    test "given up on while its turn is let finish, it simply goes on", ctx do
+      agent = agent(ctx)
+      :ok = Agents.send_message(agent.id, "later please")
+      eventually(fn -> phase(agent.id) == :working end, "the turn starting")
+      proc = Agents.proc_id(Agents.get(agent.id))
+
+      assert {:ok, :draining} = Agents.pause(agent.id)
+      :ok = Agents.send_message(agent.id, "meanwhile")
+      :ok = Agents.pick_up(agent.id)
+      assert update(agent.id) == nil
+
+      eventually(fn -> answers(agent.id, "later:") != [] end, "its turn finishing")
+      eventually(fn -> answers(agent.id, "echo:") != [] end, "what was written")
+      assert Agents.proc_id(Agents.get(agent.id)) == proc
+      assert Agents.get(agent.id).incarnation == 1
+      assert interrupts(agent.id) == []
+      assert told(agent.id) == []
+    end
+
+    test "the steps, alone: what a turn left going gets its own while, and a question is left" do
+      alias Loopyard.Agents.Pause
+
+      look = %{proc?: true, phase: :working, waiting?: false, going?: false, can_note?: true}
+      assert {%{stage: :finishing} = pause, [{:timer, 20_000}]} = Pause.begin(look, :hand)
+      assert Pause.holds?(pause)
+      assert Pause.waiting?(pause)
+      assert Pause.word(pause) == :draining
+
+      # The turn ended by itself with nothing going: stopped between turns.
+      assert {%{stage: :stopping, how: :between, continue: false}, [:stop, _]} =
+               Pause.turn_closed(pause, false)
+
+      # It left a background command: that gets its while, then the note.
+      assert {%{stage: :winding} = winding, [{:timer, _}, :recheck]} =
+               Pause.turn_closed(pause, true)
+
+      assert {^winding, [:recheck]} = Pause.recheck(winding, true)
+      assert {%{stage: :stopping, how: :between}, _} = Pause.recheck(winding, false)
+      assert {%{stage: :noting}, [:say_note, _]} = Pause.timeout(winding)
+      assert {%{stage: :noting}, [:say_note, _]} = Pause.hurry(winding)
+
+      # Out of time mid-turn: interrupted. Waiting on the person by then: left.
+      assert {%{stage: :interrupting}, [:interrupt, _]} = Pause.timeout(pause)
+      assert {%{stage: :interrupting}, [:interrupt, _]} = Pause.hurry(pause)
+      assert {%{stage: :held, how: :left}, [:keep]} = Pause.timeout(pause, true)
+
+      # Between turns with something going: its while first, not the note at once.
+      assert {%{stage: :winding}, [{:timer, _}, :recheck]} =
+               Pause.begin(%{look | phase: :ready, going?: true}, :hand)
+
+      # Stop now means nothing once it is past the wait.
+      held = %{pause | stage: :held}
+      assert {^held, []} = Pause.hurry(held)
+    end
   end
 
   test "a sub-agent is given a while to finish, then the agent is asked to wind down", ctx do
@@ -253,6 +390,8 @@ defmodule Loopyard.AgentPauseTest do
   test "picked up before it settled, it finishes settling and starts again at once", ctx do
     agent = working(ctx)
     assert {:ok, :draining} = Agents.pause(agent.id)
+    # Past being let finish: interrupted, and on its way to being held.
+    :ok = Agents.hurry(agent.id)
     :ok = Agents.pick_up(agent.id)
 
     eventually(fn -> length(answers(agent.id, "echo:")) == 2 end, "the agent carrying on")

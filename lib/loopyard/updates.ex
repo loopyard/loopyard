@@ -48,11 +48,19 @@ defmodule Loopyard.Updates do
   def update(server \\ __MODULE__, id), do: GenServer.call(server, {:start, [id], :hand})
 
   @doc """
+  Stop now: the machine being drained does not wait for its agents' turns
+  to finish by themselves any longer. They are interrupted, asked for
+  their notes and stopped, as when their time runs out.
+  """
+  def stop_now(server \\ __MODULE__), do: GenServer.call(server, :stop_now)
+
+  @doc """
   Where things stand: `%{pass:, machines:}`. `pass` is the `Loopyard.Pass`
   going on or last finished (or nil); `machines` is, by id, `%{look:,
-  since:, draining:}`: how it stands (`Loopyard.Updates.Machine.look/1`),
-  since when it has been behind (unix seconds, or nil) and how many of its
-  agents are coming to a stopping place.
+  since:, draining:, finishing:}`: how it stands
+  (`Loopyard.Updates.Machine.look/1`), since when it has been behind (unix
+  seconds, or nil), how many of its agents are coming to a stopping place,
+  and how many of those are still being let finish their turn.
   """
   def view(server \\ __MODULE__) do
     GenServer.call(server, :view)
@@ -122,6 +130,18 @@ defmodule Loopyard.Updates do
   end
 
   def handle_call(:look, _from, state), do: {:reply, :ok, advance(state)}
+
+  def handle_call(
+        :stop_now,
+        _from,
+        %{pass: %Pass{state: :going, at: id, step: :draining}} = state
+      )
+      when is_binary(id) do
+    state.steps.hurry(id)
+    {:reply, :ok, soon(state)}
+  end
+
+  def handle_call(:stop_now, _from, state), do: {:reply, :ok, state}
 
   @impl true
   def handle_info(:tick, state), do: {:noreply, advance(%{state | timer: nil})}
@@ -244,7 +264,7 @@ defmodule Loopyard.Updates do
         steps.pick_up(id)
         step(%{state | pass: Pass.pass_over(pass, id, "away")})
 
-      steps.drained?(id) or late?(pass, :update_drain_wait_ms, 300_000) ->
+      steps.drained?(id) or late?(pass, :update_drain_wait_ms, drain_wait_ms()) ->
         state = switch(state, id)
         step(%{state | pass: Pass.switching(pass, id, now())})
 
@@ -334,6 +354,11 @@ defmodule Loopyard.Updates do
       else: state
   end
 
+  # Longer than any one agent's drain may take (its turn let finish, what
+  # it left going, the interrupt, the note, the stop), so the machine is
+  # not switched under an agent still being let finish.
+  defp drain_wait_ms, do: Loopyard.Agents.Pause.longest() + 60_000
+
   defp late?(pass, key, default),
     do: (now() - (pass.since || now())) * 1000 >= env(key, default)
 
@@ -371,12 +396,11 @@ defmodule Loopyard.Updates do
   defp shown(state) do
     machines =
       for {id, look} <- state.looks, into: %{} do
-        draining =
-          if state.pass && state.pass.at == id && state.pass.step == :draining,
-            do: state.steps.draining(id),
-            else: 0
+        draining? = state.pass && state.pass.at == id && state.pass.step == :draining
+        draining = if draining?, do: state.steps.draining(id), else: 0
+        finishing = if draining?, do: state.steps.finishing(id), else: 0
 
-        {id, %{look: look, since: state.since[id], draining: draining}}
+        {id, %{look: look, since: state.since[id], draining: draining, finishing: finishing}}
       end
 
     %{pass: state.pass, machines: machines}

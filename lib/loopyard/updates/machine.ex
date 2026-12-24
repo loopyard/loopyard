@@ -233,6 +233,18 @@ defmodule Loopyard.Updates.Machine do
   def draining(id),
     do: Enum.count(agents(id), &(Agents.status(&1)[:update] == :draining))
 
+  @doc """
+  How many agents on machine `id` are being let finish what they are at
+  before anything is asked of them: what Stop now (`hurry/1`) skips.
+  """
+  def finishing(id), do: Enum.count(agents(id), &(Agents.status(&1)[:finishing] == true))
+
+  @doc "Stop now: the agents on machine `id` being let finish are interrupted and asked for their notes."
+  def hurry(id) do
+    for agent <- agents(id), Agents.status(agent)[:finishing] == true, do: Agents.hurry(agent.id)
+    :ok
+  end
+
   @doc "Whether every agent on machine `id` is held."
   def drained?(id), do: draining(id) == 0
 

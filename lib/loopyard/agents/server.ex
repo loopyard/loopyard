@@ -767,6 +767,12 @@ defmodule Loopyard.Agents.Server do
     end
   end
 
+  # Stop now: the wait for its turn (or what it left going) is skipped.
+  def handle_call(:pause_hurry, _from, %{pause: %{} = pause} = state),
+    do: {:reply, :ok, state |> pause_do(Pause.hurry(pause, pause_leave?(state))) |> publish(true)}
+
+  def handle_call(:pause_hurry, _from, state), do: {:reply, :ok, state}
+
   def handle_call(:pick_up, _from, %{pause: nil} = state), do: {:reply, :ok, state}
 
   def handle_call(:pick_up, _from, state),
@@ -1370,12 +1376,10 @@ defmodule Loopyard.Agents.Server do
     do: {:noreply, state |> gone() |> publish()}
 
   def handle_info({:pause_timeout, ref}, %{pause: %{ref: ref} = pause} = state),
-    do: {:noreply, state |> pause_do(Pause.timeout(pause)) |> publish()}
+    do: {:noreply, state |> pause_do(Pause.timeout(pause, pause_leave?(state))) |> publish()}
 
-  def handle_info({:pause_check, ref}, %{pause: %{ref: ref} = pause} = state) do
-    going? = state.phase == :working and Reader.going(state.reader) != []
-    {:noreply, state |> pause_do(Pause.recheck(pause, going?)) |> publish()}
-  end
+  def handle_info({:pause_check, ref}, %{pause: %{ref: ref} = pause} = state),
+    do: {:noreply, state |> pause_do(Pause.recheck(pause, pause_going?(state))) |> publish()}
 
   def handle_info({:move_timeout, ref, stage}, %{move: %{ref: ref, stage: stage}} = state) do
     state =
@@ -1775,8 +1779,8 @@ defmodule Loopyard.Agents.Server do
     do: stop_for_move(%{state | move: %{move | drained: true}})
 
   defp turn_closed(%{pause: %{stage: stage} = pause} = state)
-       when stage in [:interrupting, :noting, :winding],
-       do: pause_do(state, Pause.turn_closed(pause))
+       when stage in [:finishing, :interrupting, :noting],
+       do: pause_do(state, Pause.turn_closed(pause, pause_going?(state)))
 
   defp turn_closed(state),
     do:
@@ -2548,7 +2552,7 @@ defmodule Loopyard.Agents.Server do
   end
 
   defp exited(%{pause: %{stage: stage}} = state, status, _tail)
-       when stage in [:interrupting, :noting, :winding, :stopping],
+       when stage in [:finishing, :interrupting, :noting, :winding, :stopping],
        do: pause_ended(state, status)
 
   # The process started for a pick up ended before it was up (its version
@@ -2673,7 +2677,7 @@ defmodule Loopyard.Agents.Server do
     do: exited(state, -1, "")
 
   defp gone(%{pause: %{stage: stage}} = state)
-       when stage in [:interrupting, :noting, :winding, :stopping],
+       when stage in [:finishing, :interrupting, :noting, :winding, :stopping],
        do: pause_ended(state, -1)
 
   defp gone(state) do
@@ -2845,6 +2849,16 @@ defmodule Loopyard.Agents.Server do
       can_note?: alive?(state) and not Accounts.out?(Accounts.get(state.agent.account_id))
     }
   end
+
+  # A sub-agent or background command still runs.
+  defp pause_going?(state),
+    do: Reader.going(state.reader) != [] or Reader.background(state.reader) != []
+
+  # It waits on the person for something that stays when its machine's
+  # runner stops (a question or an approval of its own, not a proposal the
+  # runner holds): left as it is rather than interrupted.
+  defp pause_leave?(state),
+    do: alive?(state) and MapSet.size(state.reader.asks) > 0 and state.proposals == %{}
 
   # Carry out what `Pause` answered: the pause as it is now, and its effects.
   defp pause_do(state, {pause, effects}) do
@@ -3049,6 +3063,9 @@ defmodule Loopyard.Agents.Server do
       # Held still for an update of its machine: `:draining`, `:held`,
       # `:starting`, or nil.
       update: Pause.word(state.pause),
+      # Its turn (or what it left going) is being let finish first: Stop
+      # now would skip that.
+      finishing: Pause.waiting?(state.pause),
       # The version its coding agent says it runs, once it has.
       version: state.version_now || state.reader.said_version,
       at: state.at,

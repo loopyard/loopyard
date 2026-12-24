@@ -274,6 +274,7 @@ defmodule LoopyardWeb.MachinesLive do
              "awake",
              "update",
              "update_all",
+             "stop_now",
              "terminal",
              "screen",
              "screen_share",
@@ -423,6 +424,13 @@ defmodule LoopyardWeb.MachinesLive do
   # The same for every machine, one at a time.
   def handle_event("update_all", _params, socket) do
     Loopyard.Updates.update_all()
+    {:noreply, load(socket)}
+  end
+
+  # Stop now: agents whose turns are being let finish before the update
+  # are interrupted and asked for their notes at once.
+  def handle_event("stop_now", _params, socket) do
+    Loopyard.Updates.stop_now()
     {:noreply, load(socket)}
   end
 
@@ -2206,6 +2214,14 @@ defmodule LoopyardWeb.MachinesLive do
           data-confirm="Update all machines? One at a time, agents working there are asked to reach a stopping place and note where they are. They carry on after."
         >
           Update all machines
+        </.button>
+        <.button
+          :if={@owner? and LoopyardWeb.UpdateLine.stop_now?(@updates)}
+          id="update-stop-now"
+          phx-click="stop_now"
+          data-confirm="Stop now? Agents still finishing their turns are interrupted and asked to note where they are. They carry on after."
+        >
+          Stop now
         </.button>
         <.note small quiet={!@pass_words.tone}>
           <span id="machines-pass-line" class={@pass_words.tone && tone_class(@pass_words.tone)}>

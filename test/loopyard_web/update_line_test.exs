@@ -20,7 +20,8 @@ defmodule LoopyardWeb.UpdateLineTest do
         agents: []
       },
       since: opts[:since],
-      draining: Keyword.get(opts, :draining, 0)
+      draining: Keyword.get(opts, :draining, 0),
+      finishing: Keyword.get(opts, :finishing, 0)
     }
   end
 
@@ -75,6 +76,29 @@ defmodule LoopyardWeb.UpdateLineTest do
 
     assert %{line: "Updating to 2.0.9 (45%)", action: nil} =
              words(standing(["Loopyard 2.0.9"]), nil, taking)
+  end
+
+  test "while its agents' turns are let finish: said so, with Stop now to skip the wait" do
+    assert %{line: "Letting 2 agents finish their turns", action: {"stop_now", "Stop now"}} =
+             words(standing(["Loopyard 2.0.9"], draining: 2, finishing: 2), at(:draining))
+
+    assert %{line: "Letting 1 agent finish its turn", action: {"stop_now", "Stop now"}} =
+             words(standing(["Loopyard 2.0.9"], draining: 1, finishing: 1), at(:draining))
+
+    # One still finishing, one already asked for its note.
+    assert %{line: "Draining 2 agents", action: {"stop_now", "Stop now"}, confirm: nil} =
+             words(standing(["Loopyard 2.0.9"], draining: 2, finishing: 1), at(:draining))
+
+    view = fn finishing ->
+      %{
+        pass: at(:draining),
+        machines: %{"a" => standing(["Loopyard 2.0.9"], draining: 2, finishing: finishing)}
+      }
+    end
+
+    assert UpdateLine.stop_now?(view.(1))
+    refute UpdateLine.stop_now?(view.(0))
+    refute UpdateLine.stop_now?(%{pass: nil, machines: %{}})
   end
 
   test "draining, switching, picking up: the machine whose turn it is, and nothing to press" do

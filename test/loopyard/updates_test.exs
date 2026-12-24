@@ -47,6 +47,15 @@ defmodule Loopyard.UpdatesTest do
     end
 
     def draining(id), do: if(get(id)[:drained] == false, do: 2, else: 0)
+
+    def finishing(id),
+      do: if(get(id)[:drained] == false and get(id)[:hurried] != true, do: 2, else: 0)
+
+    def hurry(id) do
+      said({:hurry, id})
+      set(id, %{hurried: true})
+    end
+
     def drained?(id), do: get(id)[:drained] != false
     def quiet?(id), do: not (get(id)[:busy] == true)
 
@@ -143,6 +152,14 @@ defmodule Loopyard.UpdatesTest do
     refute_received {:switch, "a", _}
     assert %{at: "a", step: :draining} = pass(name)
     assert Updates.view(name).machines["a"].draining == 2
+
+    # Stop now reaches the machine being drained, and only while it is.
+    assert Updates.view(name).machines["a"].finishing == 2
+    assert Updates.view(name).machines["b"].finishing == 0
+    :ok = Updates.stop_now(name)
+    assert_receive {:hurry, "a"}
+    assert Updates.view(name).machines["a"].finishing == 0
+    refute_received {:hurry, "b"}
 
     Fake.set("a", %{drained: true})
     assert_receive {:switch, "a", :hand}, 2_000
