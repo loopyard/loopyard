@@ -859,7 +859,14 @@ defmodule Keel.Stack do
 
   # An application of the stack that stopped by itself: on trial, that is
   # the end of the trial; otherwise the node starts again whole.
+  # (A node that is being stopped stops them too: that is not a fall.)
   defp still_there(%{running: id} = s) when is_binary(id) do
+    if match?({:stopping, _}, :init.get_status()), do: s, else: still_there(s, id)
+  end
+
+  defp still_there(s), do: s
+
+  defp still_there(s, _id) do
     started = for {app, _, _} <- Application.started_applications(), do: Atom.to_string(app)
 
     gone =
@@ -880,8 +887,6 @@ defmodule Keel.Stack do
         s
     end
   end
-
-  defp still_there(s), do: s
 
   # In a process of its own, with an end: a layer that never returns from
   # starting does not take the boot layer's clock with it.

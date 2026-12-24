@@ -60,7 +60,13 @@ defmodule Loopyard.Pin do
   arguments when that happens (to say so once, in plain words).
   """
   def held_to(pin, refused \\ nil),
-    do: [verify: :verify_peer, cacerts: [], verify_fun: {&__MODULE__.pinned/3, {pin, refused}}]
+    do: [
+      verify: :verify_peer,
+      cacerts: [],
+      verify_fun: {&__MODULE__.pinned/3, {pin, refused}},
+      # The caller says once what answered there; OTP would at every try.
+      log_level: :error
+    ]
 
   @doc false
   def pinned(_certificate, {:extension, _}, state), do: {:unknown, state}
