@@ -73,8 +73,14 @@ defmodule Loopyard.MixProject do
       # mothership depends on it for `Loopyard.Wire`, the one vocabulary both
       # ends share; with no mothership URL configured it starts idle here.
       {:loopyard_runner, path: "runner"},
-      # Offering bundles to machines' kernels (`Loopyard.KernelLink`).
+      # The boot layer a machine keeps, packed with its layers, and the link
+      # among them (`kernel/`).
+      {:loopyard_kernel, path: "kernel"},
+      {:loopyard_link, path: "kernel/link"},
+      # Offering layers to machines (`Loopyard.KernelLink`).
       {:keel, path: "keel"},
+      {:keel_link, path: "keel/link"},
+      {:keel_mothership, path: "keel/mothership"},
       # Being reached from anywhere through a relay: this server's end of it.
       {:relay, path: "packages/relay", override: true},
       # The runner's link on this machine (`Loopyard.RunnerLink`). Said here as
@@ -119,11 +125,11 @@ defmodule Loopyard.MixProject do
     release
   end
 
-  # A second boot script, `kernel`, beside `start`: only the kernel's
-  # applications (`:loopyard_kernel` and all it needs: the runtime, Tether,
-  # Keel), so `loopyard runner start` boots the machine's kernel and never
-  # this program's own runner or server (`rel/launcher.sh`). The runner it
-  # runs is a bundle (below).
+  # A second boot script, `kernel`, beside `start`: only the boot layer's
+  # applications (`:loopyard_kernel` and all it needs: the runtime and
+  # Keel), so `loopyard runner start` boots the machine's boot layer and
+  # never this program's own runner or server (`rel/launcher.sh`). What it
+  # runs are layers (below).
   defp kernel_boot(release) do
     needs = fn app ->
       case release.applications[app] do
@@ -137,9 +143,7 @@ defmodule Loopyard.MixProject do
 
     kernel = closure([:loopyard_kernel], needs, [])
     start = release.boot_scripts.start
-    # os_mon (and the sasl it needs) loaded beside the kernel, not carried by
-    # it: the runner may start its cpu_sup; a bundle never requires it.
-    script = for {app, mode} <- start, app in kernel or app in [:sasl, :os_mon], do: {app, mode}
+    script = for {app, mode} <- start, app in kernel, do: {app, mode}
     %{release | boot_scripts: Map.put(release.boot_scripts, :kernel, script)}
   end
 
@@ -151,45 +155,57 @@ defmodule Loopyard.MixProject do
       else: closure(needs.(app) ++ rest, needs, [app | seen])
   end
 
-  # The runner as a bundle for machines' kernels, cut from the libraries
-  # this release just assembled, so it always matches this server
-  # (`Loopyard.Bundle`): put in the kernel's own folder, where the server
-  # offers it from and where the packed program's kernel finds it as its
-  # first bundle (`LoopyardKernel.seed/0`).
+  # The layers machines run, cut from the libraries this release just
+  # assembled, so they always match this server (`Loopyard.Bundle`): put in
+  # the kernel's own folder, where the server offers them from and where the
+  # packed program's boot layer finds them as its first stack
+  # (`LoopyardKernel.seed/0`).
   defp bundle(release) do
     lib = fn app ->
       vsn = release.applications[app][:vsn] || Mix.raise("The release has no #{app}.")
       Path.join([release.path, "lib", "#{app}-#{vsn}"])
     end
 
-    file = Path.join(lib.(:loopyard_kernel), "priv/runner.bundle")
+    dir = Path.join(lib.(:loopyard_kernel), "priv/layers")
 
     cut =
-      Loopyard.Bundle.cut(lib, file, name: release.version, erts: to_string(release.erts_version))
+      Loopyard.Bundle.cut(lib, dir, name: release.version, erts: to_string(release.erts_version))
 
     Mix.shell().info(
-      "Cut the runner bundle #{binary_part(cut.hash, 0, 12)} (#{cut.size} bytes) " <>
-        "for kernel #{cut.build}"
+      "Cut the layers for boot layer #{cut.build}, as stack #{binary_part(cut.hash, 0, 12)}:"
     )
+
+    for layer <- cut.layers do
+      hash = binary_part(layer.hash, 0, 12)
+      Mix.shell().info("  #{Path.basename(layer.path)} #{hash} (#{layer.size} bytes)")
+    end
 
     release
   end
 
-  # The release, packed behind `rel/launcher.sh` as one file to run. The
-  # launcher unpacks it on first use; see the comments there.
+  # The release, packed as one file to run: `rel/launcher.sh` with the copy
+  # after it, or on a Mac a signed native program carrying both
+  # (`rel/macos/`). The launcher unpacks it on first use; see the comments
+  # there. Not built for other systems yet: Windows would have a
+  # `rel/windows/` of the same shape, a native program (Authenticode) that
+  # stays in front of the runtime.
   defp pack(release) do
     erts = to_string(release.erts_version)
     carry_libraries(release.path)
     payload = Path.join(Mix.Project.build_path(), "loopyard-payload.tar.gz")
-    folders = ["erts-" <> erts, "lib", "releases"]
+    mac? = match?({:unix, :darwin}, :os.type())
+    if mac?, do: Code.require_file("rel/macos/pack.exs")
+    mac = LoopyardPack.MacOS
+    more = if mac?, do: mac.prepare(release.path, release.version), else: []
+    folders = ["erts-" <> erts, "lib", "releases"] ++ more
     {_, 0} = System.cmd("tar", ["-czf", payload, "-C", release.path | folders])
-    payload = File.read!(payload)
-    digest = :sha256 |> :crypto.hash(payload) |> Base.encode16(case: :lower)
+    digest = :sha256 |> :crypto.hash(File.read!(payload)) |> Base.encode16(case: :lower)
+    id = release.version <> "-" <> binary_part(digest, 0, 12)
 
     launcher =
       "rel/launcher.sh"
       |> File.read!()
-      |> String.replace("@ID@", release.version <> "-" <> binary_part(digest, 0, 12))
+      |> String.replace("@ID@", id)
       |> String.replace("@ERTS@", erts)
       |> String.replace("@VSN@", release.version)
 
@@ -198,7 +214,12 @@ defmodule Loopyard.MixProject do
 
     file = Path.join("dist", "loopyard-" <> platform())
     File.mkdir_p!("dist")
-    File.write!(file, [launcher, payload])
+    File.rm(file)
+
+    if mac?,
+      do: mac.pack(file, launcher, Path.expand(payload), id, release.version),
+      else: File.write!(file, [launcher, File.read!(payload)])
+
     File.chmod!(file, 0o755)
 
     Mix.shell().info(
@@ -292,7 +313,8 @@ defmodule Loopyard.MixProject do
         "assets.deploy",
         "release --overwrite",
         "phx.digest.clean --all",
-        "cmd elixir rel/check_runner.exs dist/loopyard-#{platform()}"
+        "cmd elixir rel/check_runner.exs dist/loopyard-#{platform()} " <>
+          "_build/#{Mix.env()}/rel/loopyard/bin/loopyard"
       ],
       setup: ["deps.get", "cmd --cd runner mix deps.get", "assets.setup", "assets.build"],
       "assets.setup": ["tailwind.install --if-missing", "esbuild.install --if-missing"],

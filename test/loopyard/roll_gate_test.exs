@@ -29,10 +29,9 @@ defmodule Loopyard.RollGateTest do
   describe "a bundle, over the kernel link" do
     setup do
       dir = Path.join(System.tmp_dir!(), "roll-gate-#{System.unique_integer([:positive])}")
-      file = Path.join(dir, "runner.bundle")
       lib = &List.to_string(:code.lib_dir(&1))
-      Bundle.cut(lib, file, name: "after the deploy", apps: [:hpax], start: [])
-      Application.put_env(:loopyard, :bundle, file)
+      Bundle.cut(lib, dir, name: "after the deploy", apps: [:hpax], start: [])
+      Application.put_env(:loopyard, :bundle, dir)
 
       on_exit(fn ->
         Application.delete_env(:loopyard, :bundle)
@@ -57,7 +56,10 @@ defmodule Loopyard.RollGateTest do
       # It runs the bundle before, and says hello as it links after the
       # deploy: told to keep it, and no part of the new one is its to have.
       assert {:ok, :keep} = FakeKernel.hello(peer, before, :good)
-      assert {:ok, :no_such_part} = Tether.call(peer, {:part, hash, 0})
+
+      assert {:ok, :no_such_part} =
+               Tether.call(peer, {:part, hd(Bundle.current().layers).hash, 0})
+
       eventually(fn -> match?(%{running: ^before}, Kernels.get(ctx.machine.id)) end)
 
       # It has not said what runs there yet, so nothing is begun.
@@ -80,7 +82,7 @@ defmodule Loopyard.RollGateTest do
 
       assert {:ok, {:run, offer}} = FakeKernel.hello(peer, before, :good)
       assert offer["hash"] == hash
-      assert Keel.Transfer.sha(FakeKernel.fetch(peer, offer)) == hash
+      assert Keel.stack_id([Keel.Transfer.sha(FakeKernel.fetch(peer, offer))]) == hash
 
       # It runs it, and its runner is attached: proven, and the roll is done.
       assert {:ok, :keep} = FakeKernel.hello(peer, hash, :good)

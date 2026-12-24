@@ -910,6 +910,11 @@ defmodule LoopyardRunner.Link do
               "(the one before is kept as #{LoopyardRunner.Upgrade.previous(state.exe)})"
           )
 
+          # Only now: what this machine would have gone back to until here
+          # was not touched.
+          exe = state.exe
+          Task.start(fn -> LoopyardRunner.Programs.clean(exe) end)
+
           send_term(state, {:update, %{}})
 
         {:error, text} ->

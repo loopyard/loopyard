@@ -1,7 +1,8 @@
 defmodule Loopyard.UpgradeTrialTest do
   # Trying a runner's new program and going back from it, by the real
-  # launcher (`rel/launcher.sh`) packed as `mix package` packs it, around a
-  # stand-in for Erlang: each program's "erl" says which build ran, then
+  # launcher (`rel/launcher.sh`) packed as `mix package` packs it (on a Mac
+  # inside its signed native program, `rel/macos/`), around a stand-in for
+  # Erlang: each program's "erl" says which build ran, then
   # exits at once or keeps running, as its build is told to. launchd's
   # KeepAlive is the test starting the installed program again after it
   # ends, as launchd would; nothing here touches launchd.
@@ -26,8 +27,9 @@ defmodule Loopyard.UpgradeTrialTest do
 
   # A packed program of build `id` whose Erlang does `mode`: "exit" (ends at
   # once, as a program that crashes as it starts) or "run" (keeps going
-  # until it is ended). Its file, like `mix package` writes it.
-  defp packed(ctx, id, mode) do
+  # until it is ended). Its file, like `mix package` writes it: on a Mac the
+  # native program, or with `:script` as every system's was before it.
+  defp packed(ctx, id, mode, how \\ Loopyard.TestProgram.how()) do
     stage = Path.join(ctx.dir, "stage-#{id}")
     File.mkdir_p!(Path.join(stage, "erts-0/bin"))
 
@@ -41,18 +43,7 @@ defmodule Loopyard.UpgradeTrialTest do
     """)
 
     File.chmod!(Path.join(stage, "erts-0/bin/erl"), 0o755)
-    payload = Path.join(ctx.dir, "payload-#{id}.tar.gz")
-    {_, 0} = System.cmd("tar", ["-czf", payload, "-C", stage, "erts-0"])
-
-    launcher =
-      Path.expand("../../rel/launcher.sh", __DIR__)
-      |> File.read!()
-      |> String.replace("@ID@", id)
-      |> String.replace("@ERTS@", "0")
-      |> String.replace("@VSN@", "0")
-
-    lines = launcher |> String.split("\n") |> length()
-    String.replace(launcher, "@PAYLOAD_LINE@", Integer.to_string(lines)) <> File.read!(payload)
+    Loopyard.TestProgram.pack(stage, id, how)
   end
 
   defp install(ctx, bytes) do
@@ -232,6 +223,26 @@ defmodule Loopyard.UpgradeTrialTest do
     System.cmd("kill", ["-9", pid])
     start(ctx)
     wait_until(fn -> builds(ctx) == ["B", "B"] end, "the new program from its place")
+  end
+
+  # The one time a machine goes from the script it has to the native program.
+  test "from a program that is a script to the native one, and back from a bad one", ctx do
+    install(ctx, packed(ctx, "A", "run", :script))
+    staged(ctx, packed(ctx, "B", "exit"), "B", 60)
+    run_through(ctx)
+    a = start(ctx)
+    wait_until(fn -> builds(ctx) == ["B", "A"] end, "the script again")
+    System.cmd("kill", ["-9", a])
+
+    staged(ctx, packed(ctx, "C", "run"), "C", 60)
+    c = start(ctx)
+    wait_until(fn -> builds(ctx) == ["B", "A", "C"] end, "the next one tried")
+    assert :ok = Upgrade.promote(ctx.exe)
+    assert LoopyardRunner.Programs.build_of(ctx.exe) == "C"
+    assert LoopyardRunner.Programs.build_of(Upgrade.previous(ctx.exe)) == "A"
+    System.cmd("kill", ["-9", c])
+    start(ctx)
+    wait_until(fn -> builds(ctx) == ["B", "A", "C", "C"] end, "the native one from its place")
   end
 
   test "acknowledged, the switch cut short: the next start finishes it", ctx do

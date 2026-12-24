@@ -885,7 +885,8 @@ defmodule LoopyardWeb.MachinesLive do
       Flow.name(),
       m.machine.name,
       not stuck_without_ports?(m),
-      m.kept
+      m.kept,
+      if(m.attached, do: (m.vitals || %{})["software"])
     )
   end
 
@@ -1698,6 +1699,7 @@ defmodule LoopyardWeb.MachinesLive do
         id={@m.machine.id}
         words={update_words(@m, @updates, @kernels, @bundle)}
         owner?={@owner?}
+        history={LoopyardWeb.SoftwareLine.history(@kernels[@m.machine.id], @bundle)}
       />
 
       <%!-- In the page itself, near its top: the side column is an

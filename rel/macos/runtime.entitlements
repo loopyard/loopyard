@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <!-- The Erlang runtime compiles its code to the machine's as it loads it. -->
+  <key>com.apple.security.cs.allow-jit</key><true/>
+  <!-- The server colours code with a library that compiles in a way the
+       first key does not cover, and without this one macOS kills the server
+       the first time a page shows code. A machine's runner has no such
+       library; both are one program, so both have the key. -->
+  <key>com.apple.security.cs.allow-unsigned-executable-memory</key><true/>
+  <!-- Libraries it loads that another team signed, or no one: none are in
+       the program, and a layer that brings one is checked by its hash. -->
+  <key>com.apple.security.cs.disable-library-validation</key><true/>
+</dict>
+</plist>

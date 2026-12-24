@@ -1,4 +1,4 @@
-defmodule LoopyardKernel.MachineKey do
+defmodule LoopyardLink.MachineKey do
   @moduledoc """
   This machine's own key, which the server knows it by, as the machine
   knows the server by the server's (`Loopyard.Pin`).
@@ -11,8 +11,8 @@ defmodule LoopyardKernel.MachineKey do
   sent, typed or kept anywhere but here.
 
   The certificate is made with `Tether.Authority` from a root nobody keeps:
-  only the key in it is checked, never who signed it. The kernel owns it;
-  the runner reads and makes it through here (`LoopyardRunner.MachineKey`).
+  only the key in it is checked, never who signed it. The link layer owns
+  it; the runner reads and makes it through here (`LoopyardRunner.MachineKey`).
   """
 
   @file_name "machine.pem"

@@ -56,12 +56,12 @@ defmodule LoopyardWeb.KernelPagesTest do
     {"getting it", nil, :first_boot, [{:fetching, @bundle, 3, 12}],
      "Getting the software, 3 of 12", false},
     {"loading", nil, :first_boot, [{:loading, @bundle}], "Loading", false},
-    {"on trial", nil, :first_boot, [{:trial, @bundle}], "Starting a1a1a1a1", false},
+    {"on trial", nil, :first_boot, [{:trial, @bundle}], "Trying a1a1a1a1", false},
     # At rest and linked: the same words as a machine with no kernel; which
     # software is the quiet line under it.
     {"running", @bundle, :good, [], "Up to date", false},
     {"went back", @before, {:rolled_back, @bundle, "its entry raised: no such module"}, [],
-     "Went back to b2b2b2b2: its entry raised: no such module", true},
+     "Went back from a1a1a1a1 to b2b2b2b2: its entry raised: no such module", true},
     {"refused", @before, :good,
      [{:refused, @bundle, :wrong_runtime, "it was built for OTP 27, and this is OTP 28"}],
      "Did not take a1a1a1a1: it was built for OTP 27, and this is OTP 28", true}
@@ -99,10 +99,9 @@ defmodule LoopyardWeb.KernelPagesTest do
 
   test "a bundle this server serves is named", ctx do
     dir = Path.join(System.tmp_dir!(), "kernel-pages-#{System.unique_integer([:positive])}")
-    file = Path.join(dir, "runner.bundle")
     lib = &List.to_string(:code.lib_dir(&1))
-    cut = Loopyard.Bundle.cut(lib, file, name: "2.0.7", apps: [:hpax], start: [])
-    Application.put_env(:loopyard, :bundle, file)
+    cut = Loopyard.Bundle.cut(lib, dir, name: "2.0.7", apps: [:hpax], start: [])
+    Application.put_env(:loopyard, :bundle, dir)
 
     on_exit(fn ->
       Application.delete_env(:loopyard, :bundle)
@@ -158,6 +157,70 @@ defmodule LoopyardWeb.KernelPagesTest do
     refute button =~ "Update now"
   end
 
+  test "waiting says what would be cut, as the machine says it", ctx do
+    said(ctx, @before, :good, [
+      {:waiting, @bundle},
+      {:waiting, @bundle, "2 agents would be cut off"}
+    ])
+
+    [page: page, list: list] = both(ctx)
+    assert line(page, ctx, :page) =~ "is ready, waiting: 2 agents would be cut off"
+    assert line(list, ctx, :list) =~ "waiting: 2 agents would be cut off"
+    assert has_element?(page, "#machine-update-action")
+  end
+
+  test "a kernel link that is not up says why, as the machine says it over its other link", ctx do
+    said(ctx, @before, :good, [])
+    Process.exit(ctx.kernel, :kill)
+    eventually(fn -> not Kernels.get(ctx.id).connected end)
+    why = "10.0.0.5:4042: no answer; the relay: what answered is not studio.local"
+
+    Machines.vitals(ctx.id, %{
+      "procs" => [],
+      "software" => %{"stack" => nil, "link" => %{"up" => false, "why" => why}}
+    })
+
+    eventually(fn ->
+      page = elem(live(ctx.conn, ~p"/machines/#{ctx.id}"), 1)
+      line(page, ctx, :page) =~ "Waiting to hear from #{LoopyardWeb.Flow.name()} (#{why})"
+    end)
+  end
+
+  test "what happened lately is under the line: tried, changed on disk, put back, gone back from",
+       ctx do
+    said(ctx, @before, :good, [])
+    {:ok, page, _} = live(ctx.conn, ~p"/machines/#{ctx.id}")
+    refute has_element?(page, "#machine-update-history")
+
+    said(ctx, @before, :good, [
+      {:migrated, @bundle, "runner 1 to 2"},
+      {:trial, @bundle},
+      {:undone, @bundle, "runner 1"},
+      {:rolled_back, @bundle, @before, "it stopped"},
+      {:state, "runner 1"}
+    ])
+
+    {:ok, page, _} = live(ctx.conn, ~p"/machines/#{ctx.id}")
+    html = page |> element("#machine-update-history") |> render()
+
+    order =
+      for words <- [
+            "Went back from a1a1a1a1 to b2b2b2b2: it stopped, just now",
+            "Put back what a1a1a1a1 changed on its disk: runner 1",
+            "Tried a1a1a1a1",
+            "Changed what is on its disk for a1a1a1a1: runner 1 to 2"
+          ],
+          do: html |> :binary.match(words) |> elem(0)
+
+    assert order == Enum.sort(order)
+    refute line(page, ctx, :page) =~ "format of what it keeps"
+    Kernels.progress(ctx.id, {:state, "runner 2"})
+
+    eventually(fn ->
+      line(page, ctx, :page) =~ "format of what it keeps: runner 2"
+    end)
+  end
+
   test "a switch its agents run on through says so, and only then", ctx do
     said(ctx, @before, :good, [{:trial, @bundle}])
     row = &%{"id" => &1, "os_pid" => 1, "kept" => true}
@@ -165,7 +228,7 @@ defmodule LoopyardWeb.KernelPagesTest do
 
     eventually(fn ->
       line(elem(live(ctx.conn, ~p"/machines/#{ctx.id}"), 1), ctx, :page) =~
-        "Starting a1a1a1a1, its 2 agents kept running"
+        "Trying a1a1a1a1, its 2 agents kept running"
     end)
 
     Kernels.progress(ctx.id, {:good, @bundle})

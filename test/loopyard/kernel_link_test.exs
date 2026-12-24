@@ -15,21 +15,20 @@ defmodule Loopyard.KernelLinkTest do
   # this build has: castore carries a quarter of a megabyte of certificates.
   setup_all do
     dir = Path.join(System.tmp_dir!(), "kernel-link-#{System.unique_integer([:positive])}")
-    file = Path.join(dir, "runner.bundle")
     lib = &List.to_string(:code.lib_dir(&1))
 
-    Bundle.cut(lib, file,
+    Bundle.cut(lib, dir,
       name: "test build",
       apps: [:castore, :hpax, :mint],
       start: []
     )
 
     on_exit(fn -> File.rm_rf!(dir) end)
-    {:ok, bundle_file: file}
+    {:ok, bundle_dir: dir}
   end
 
   setup ctx do
-    Application.put_env(:loopyard, :bundle, ctx.bundle_file)
+    Application.put_env(:loopyard, :bundle, ctx.bundle_dir)
     on_exit(fn -> Application.delete_env(:loopyard, :bundle) end)
     :ok
   end
@@ -56,12 +55,14 @@ defmodule Loopyard.KernelLinkTest do
     assert {:ok, {:run, offer}} = FakeKernel.hello(peer)
     assert Contract.offer?(offer)
     assert offer["name"] == "test build"
-    assert offer["parts"] > 1
-    assert offer["needs"]["build"] == LoopyardKernel.about()["build"]
+    assert [layer] = offer["layers"]
+    assert layer["parts"] > 1
+    assert layer["needs"]["build"] == LoopyardKernel.about()["build"]
 
     bytes = FakeKernel.fetch(peer, offer)
-    assert byte_size(bytes) == offer["size"]
-    assert Keel.Transfer.sha(bytes) == offer["hash"]
+    assert byte_size(bytes) == layer["size"]
+    assert Keel.Transfer.sha(bytes) == layer["hash"]
+    assert Keel.stack_id([layer["hash"]]) == offer["hash"]
 
     eventually(fn ->
       match?(
@@ -74,13 +75,13 @@ defmodule Loopyard.KernelLinkTest do
   test "keep, for a kernel running this server's bundle or a server with none", ctx do
     peer = kernel(ctx)
     assert FakeKernel.up?(peer)
-    hash = Bundle.current().hash
+    %{hash: hash, layers: [%{hash: layer}]} = Bundle.current()
     assert {:ok, :keep} = FakeKernel.hello(peer, hash, :good)
 
     Application.delete_env(:loopyard, :bundle)
     other = String.duplicate("a", 64)
     assert {:ok, :keep} = FakeKernel.hello(peer, other, :good)
-    assert {:ok, :no_such_part} = Tether.call(peer, {:part, hash, 0})
+    assert {:ok, :no_such_part} = Tether.call(peer, {:part, layer, 0})
   end
 
   test "what is not the contract is not understood, and nothing else is served", ctx do
@@ -101,8 +102,13 @@ defmodule Loopyard.KernelLinkTest do
 
     # Parts of another bundle, past the end, or not numbered.
     assert {:ok, :no_such_part} = Tether.call(peer, {:part, String.duplicate("b", 64), 0})
-    assert {:ok, :no_such_part} = Tether.call(peer, {:part, hash, 1_000})
-    assert {:error, :not_understood} = Tether.call(peer, {:part, hash, -1})
+
+    assert {:ok, :no_such_part} =
+             Tether.call(peer, {:part, hd(Bundle.current().layers).hash, 1_000})
+
+    assert {:error, :not_understood} =
+             Tether.call(peer, {:part, hd(Bundle.current().layers).hash, -1})
+
     assert {:error, :not_understood} = Tether.call(peer, {:delete, "everything"})
 
     # A step out of bounds is dropped; the link stays.
@@ -237,14 +243,14 @@ defmodule Loopyard.KernelLinkTest do
       do:
         kernel(ctx,
           at: ctx.relay,
-          socket: [alpn_advertised_protocols: [LoopyardKernel.protocol()]]
+          socket: [alpn_advertised_protocols: [LoopyardLink.protocol()]]
         )
 
     test "a kernel is served through the relay as directly", ctx do
       peer = relayed(ctx)
       assert FakeKernel.up?(peer)
       assert {:ok, {:run, offer}} = FakeKernel.hello(peer)
-      assert {:ok, {:part, 0, _}} = Tether.call(peer, {:part, offer["hash"], 0})
+      assert {:ok, {:part, 0, _}} = Tether.call(peer, {:part, hd(offer["layers"])["hash"], 0})
       eventually(fn -> match?(%{via: :relayed}, Kernels.get(ctx.machine.id)) end)
     end
 
@@ -259,7 +265,9 @@ defmodule Loopyard.KernelLinkTest do
       peer = relayed(ctx)
       assert FakeKernel.up?(peer)
       assert {:ok, {:refused, "remote access is off"}} = FakeKernel.hello(peer)
-      assert {:ok, :no_such_part} = Tether.call(peer, {:part, Bundle.current().hash, 0})
+
+      assert {:ok, :no_such_part} =
+               Tether.call(peer, {:part, hd(Bundle.current().layers).hash, 0})
     end
   end
 end

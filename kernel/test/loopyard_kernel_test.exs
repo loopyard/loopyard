@@ -1,284 +1,53 @@
 defmodule LoopyardKernelTest do
-  # Loopyard's choices for Keel: where the kernel's files are, what it reads
-  # of the runner's command line, and the ways it dials. Keel itself is
-  # tested standing alone (`keel/test`); the kernel against the server's
-  # real listeners is `Loopyard.KernelLinkSecurityTest`.
+  # Loopyard's choices for Keel's boot layer: where its files are, what it
+  # reads of the command line, and what is in it. Keel itself is tested
+  # standing alone (`keel/test`, `keel/mothership/test`), the link in `link/test`.
   use LoopyardKernel.Case, async: true
 
-  @pin "sha256//" <> Base.encode64(:binary.copy(<<7>>, 32))
-
-  test "it reads where the server is and its key from the runner's own command line", %{
-    home: home
-  } do
-    args = [
-      "--url",
-      "https://studio.local:4040",
-      "--key",
-      @pin,
-      "--link",
-      "10.0.0.5:4042",
-      "--relay",
-      "abc.loopyard.link:443",
-      "--path",
-      "/tmp",
-      "--home",
-      home,
-      "--name",
-      "m"
-    ]
-
-    set = LoopyardKernel.settings(args)
-    assert set.home == home
-    assert {:ok, set.pin} == Loopyard.Pin.parse(@pin)
-    assert set.link == {"10.0.0.5", 4042}
-    assert set.relay == {"abc.loopyard.link", 443}
-    assert set.server == "studio.local"
-    refute set.local
-  end
-
-  # The join script says `--name="$name" … --join="$code"` so a name or a
-  # code that begins with a dash is a value, not a flag. The kernel reads
-  # the same line before the runner does, and must take it the same way.
-  test "the join line, with a name and a code that begin with a dash", %{home: home} do
-    args = [
-      "--url",
-      "https://10.0.0.5:4040",
-      "--key",
-      @pin,
-      "--link",
-      "10.0.0.5:4042",
-      "--name=-mini",
-      "--path",
-      "/tmp",
-      "--join=-Ab_c9",
-      "--home",
-      home
-    ]
-
-    set = LoopyardKernel.settings(args)
-    assert set.link == {"10.0.0.5", 4042}
-    assert set.home == home
-    assert set.pin
-    assert LoopyardKernel.node_options(args)[:context].(nil).args == args
-    # Still asking: no key, so no way yet.
-    assert LoopyardKernel.ways(set, self()) == []
-  end
-
-  test "what the runner kept, when the line does not say it", %{home: home} do
-    File.write!(Path.join(home, "server-key"), @pin <> "\n")
-    File.write!(Path.join(home, "relay"), "abc.loopyard.link:443\n")
-    set = LoopyardKernel.settings(["--home", home, "--path", "/tmp"])
-    assert set.pin
-    assert set.relay == {"abc.loopyard.link", 443}
-    assert set.link == nil
-  end
-
-  test "a kept file that is a link, or too large, is not read", %{home: home} do
-    other = Path.join(home, "elsewhere")
-    File.write!(other, @pin)
-    File.ln_s!(other, Path.join(home, "server-key"))
-    File.write!(Path.join(home, "relay"), String.duplicate("x", 10_000))
-    set = LoopyardKernel.settings(["--home", home])
-    assert set.pin == nil
-    assert set.relay == nil
-  end
-
-  test "the ways: the kernel link beside the machine link, then the relay by its ALPN name", %{
-    home: home
-  } do
-    set =
-      LoopyardKernel.settings([
-        "--home",
-        home,
-        "--key",
-        @pin,
-        "--link",
-        "10.0.0.5:4042",
-        "--relay",
-        "r.example:443"
-      ])
-
-    # The runner makes the machine's key; the kernel only reads it.
-    LoopyardKernel.MachineKey.ensure(home)
-    [direct: direct, relayed: relayed] = LoopyardKernel.ways(set, self())
-    assert direct[:transport] == :tls and relayed[:transport] == :tls
-    assert {direct[:host], direct[:port]} == {"10.0.0.5", 4043}
-    assert {relayed[:host], relayed[:port]} == {"r.example", 443}
-    assert relayed[:socket][:alpn_advertised_protocols] == ["loopyard.kernel"]
-    refute Keyword.has_key?(direct[:socket], :alpn_advertised_protocols)
-  end
-
-  test "every address the runner kept of the server is a way, the one that last worked first", %{
-    home: home
-  } do
-    args = ["--home", home, "--key", @pin, "--link", "10.0.0.5:4042", "--relay", "r.example:443"]
-    set = LoopyardKernel.settings(args)
-    LoopyardKernel.MachineKey.ensure(home)
-    at = fn ways -> for {name, way} <- ways, do: {name, way[:host], way[:port]} end
-
-    # As the runner writes them (`LoopyardRunner.LinkAt`): read before
-    # each dial, so a server that moved is found without a restart.
-    File.write!(
-      Path.join(home, "links"),
-      "studio.tail.ts.net:4042\n10.0.0.5:4042\n[fe80::1]:4042\n"
-    )
-
-    assert at.(LoopyardKernel.ways(set, self())) == [
-             {:direct, "studio.tail.ts.net", 4043},
-             {:direct_2, "10.0.0.5", 4043},
-             {:direct_3, "fe80::1", 4043},
-             {:relayed, "r.example", 443}
-           ]
-
-    # The command line's is still tried, after those; what cannot be read
-    # is left out; a file that is a link is not read.
-    File.write!(Path.join(home, "links"), "192.168.1.9:5000\nnot an address\n")
-
-    assert at.(LoopyardKernel.ways(set, self())) == [
-             {:direct, "192.168.1.9", 5001},
-             {:direct_2, "10.0.0.5", 4043},
-             {:relayed, "r.example", 443}
-           ]
-
-    File.write!(
-      Path.join(home, "links"),
-      Enum.map_join(1..20, &"10.1.1.#{&1}:4042\n")
-    )
-
-    assert length(LoopyardKernel.ways(set, self())) == 9
-    File.rm!(Path.join(home, "links"))
-    File.ln_s!("/etc/hosts", Path.join(home, "links"))
-
-    assert at.(LoopyardKernel.ways(set, self())) == [
-             {:direct, "10.0.0.5", 4043},
-             {:relayed, "r.example", 443}
-           ]
-
-    # With no command line address at all, the kept ones are the ways.
-    File.rm!(Path.join(home, "links"))
-    File.write!(Path.join(home, "links"), "192.168.1.9:5000\n")
-    bare = LoopyardKernel.settings(["--home", home, "--key", @pin])
-    assert at.(LoopyardKernel.ways(bare, self())) == [{:direct, "192.168.1.9", 5001}]
-  end
-
-  test "before it is a machine it dials nothing, and makes no key", %{home: home} do
-    set = LoopyardKernel.settings(["--home", home, "--key", @pin, "--link", "h:1"])
-
-    # No key yet: none is made here (one turned away must leave none).
-    assert LoopyardKernel.ways(set, self()) == []
-    refute File.exists?(Path.join(home, "machine.pem"))
-
-    # Still asking to join: the server would turn the key away.
-    LoopyardKernel.MachineKey.ensure(home)
-    File.write!(Path.join(home, "asking.json"), "{}")
-    assert LoopyardKernel.ways(set, self()) == []
-
-    # Allowed: it dials.
-    File.rm!(Path.join(home, "asking.json"))
-    assert [direct: _] = LoopyardKernel.ways(set, self())
-  end
-
-  # The join line's runner makes the key, then asks over https, and writes
-  # `asking.json` only once the server answers: in between, a kernel that
-  # dialled would be turned away (seen on the first packed join of the
-  # kernel and streams together). With `--join` it waits until the runner
-  # keeps the server's name, which it does once allowed.
-  test "started to join, it dials only once the runner says it was allowed", %{home: home} do
-    set =
-      LoopyardKernel.settings(["--home", home, "--key", @pin, "--link", "h:1", "--join=-Ab_c9"])
-
-    LoopyardKernel.MachineKey.ensure(home)
-    assert LoopyardKernel.ways(set, self()) == []
-
-    File.write!(Path.join(home, "server-name"), "Studio")
-    assert [direct: _] = LoopyardKernel.ways(set, self())
-  end
-
-  test "the runner the server starts on its own machine dials nothing; nor one with no key", %{
-    home: home
-  } do
-    assert LoopyardKernel.ways(
-             LoopyardKernel.settings([
-               "--home",
-               home,
-               "--socket",
-               "/tmp/s",
-               "--key",
-               @pin,
-               "--link",
-               "h:1"
-             ]),
-             self()
-           ) == []
-
-    assert LoopyardKernel.ways(LoopyardKernel.settings(["--home", home, "--link", "h:1"]), self()) ==
-             []
-  end
-
   # Its program is the server's, replaced at every deploy, and it is
-  # offered no bundle: the one the program carries is the newest, so it
-  # runs first, never an older one kept from the build before.
-  test "the server's own runner runs the bundle in its program first; a machine its last good",
+  # offered nothing: what the program carries is the newest, so it runs
+  # first, never an older stack kept from the build before.
+  test "the server's own runner runs its program's stack first; a machine its last good",
        %{home: home} do
-    assert LoopyardKernel.node_options(["--home", home, "--socket", "/tmp/s"])[:seed_first]
-
-    refute LoopyardKernel.node_options(["--home", home, "--link", "h:1", "--key", @pin])[
-             :seed_first
-           ]
+    assert LoopyardKernel.stack_options(["--home", home, "--socket", "/tmp/s"])[:seed_first]
+    refute LoopyardKernel.stack_options(["--home", home, "--link", "h:1"])[:seed_first]
   end
 
-  test "the bundle is given the command line and nothing it must keep", %{home: home} do
-    args = ["--home", home, "--key", @pin, "--link", "h:4042", "--path", "/tmp"]
-    opts = LoopyardKernel.node_options(args)
-    assert opts[:store] == Path.join(home, "kernel")
-    assert opts[:protocol] == "loopyard.kernel"
-    context = opts[:context].("hash")
-    assert context == %{args: args, home: home}
-    refute inspect(opts[:context].("h")) =~ "PRIVATE"
+  test "the layers are given the command line and nothing they must keep", %{home: home} do
+    args = ["--home", home, "--link", "h:4042", "--path", "/tmp"]
+    opts = LoopyardKernel.stack_options(args)
+    assert opts[:store] == Path.join(home, "layers")
+    assert opts[:state_dir] == home
+    assert opts[:context].("hash") == %{args: args, home: home}
   end
 
-  # Keel waits out a key the server does not know (`unknown_ms:`, five
-  # minutes by default); the kernel gives it the runner's words for it.
-  test "a key the server does not know is said in the runner's words, asked again every five minutes",
-       %{home: home} do
-    args = ["--home", home, "--url", "https://studio.local:4040", "--key", @pin, "--link", "h:1"]
-    opts = LoopyardKernel.node_options(args)
-    refute Keyword.has_key?(opts, :unknown_ms)
-    said = opts[:not_known].(5 * 60_000)
-
-    assert said ==
-             "The Loopyard at studio.local does not know this Mac's key, so it is not let in: " <>
-               "it was removed there, or that Loopyard was set up again. Asking again every " <>
-               "5 minutes. To join it again, run the command from its Add a machine page on this Mac."
-
-    # Once joined, by the name the runner kept for the server.
-    File.write!(Path.join(home, "server-name"), "Studio\n")
-    assert LoopyardKernel.node_options(args)[:not_known].(5 * 60_000) =~ ~r/^Studio does not know/
+  test "its folder, however the flag is written, and never from another program's arguments", %{
+    home: home
+  } do
+    assert LoopyardKernel.home(["--url", "x", "--home", home]) == home
+    assert LoopyardKernel.home(["--name=-m", "--home=" <> home]) == home
+    default = Path.join(System.user_home!(), ".loopyard-runner")
+    assert LoopyardKernel.home([]) == default
+    assert LoopyardKernel.home(["--cwd", "/", "--", "tool", "--home", home]) == default
   end
 
-  test "its build is the build a bundle cut from this checkout is for" do
-    lib = fn app -> List.to_string(:code.lib_dir(app)) end
+  # What is in the boot layer is what a machine takes a new program for.
+  # Anything added here is a thing that can never change without one:
+  # nothing that opens a connection, and nothing of the runner's.
+  test "the boot layer is the runtime, Elixir and Keel, and no more" do
+    carried = LoopyardKernel.carried()
 
-    needs = fn app ->
-      case :file.consult(~c"#{:code.lib_dir(app)}/ebin/#{app}.app") do
-        {:ok, [{:application, ^app, spec}]} -> Keyword.get(spec, :applications, [])
-        _ -> :missing
-      end
-    end
+    assert for(
+             {app, mods} <- carried.exact,
+             do: {app, mods |> Enum.map(&elem(&1, 0)) |> Enum.sort()}
+           ) ==
+             [
+               loopyard_kernel: [LoopyardKernel, LoopyardKernel.Application, LoopyardKernel.Case],
+               keel: [Keel, Keel.Loader, Keel.Local, Keel.Stack, Keel.State, Keel.Store]
+             ]
 
-    kernel = Keel.closure([:loopyard_kernel], needs)
-
-    assert Keel.Bundle.build(lib, kernel, LoopyardKernel.exact()) ==
-             LoopyardKernel.about()["build"]
-  end
-
-  test "two making the machine's key at once hold the same one", %{home: home} do
-    keys =
-      1..6
-      |> Enum.map(fn _ -> Task.async(fn -> LoopyardKernel.MachineKey.ensure(home) end) end)
-      |> Enum.map(&Task.await/1)
-
-    assert keys |> Enum.uniq() |> length() == 1
-    assert {:ok, hd(keys)} == LoopyardKernel.MachineKey.read(home)
+    own = for {app, _} <- carried.versions, app not in LoopyardKernel.lent(), do: app
+    assert Enum.sort(own) == [:compiler, :crypto, :elixir, :kernel, :logger, :stdlib]
+    assert Enum.all?(LoopyardKernel.lent(), &(carried.versions[&1] != "missing"))
   end
 end

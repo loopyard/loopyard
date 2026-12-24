@@ -83,7 +83,7 @@ defmodule Loopyard.KernelLink do
           transport: :tls,
           ip: {127, 0, 0, 1},
           port: 0,
-          socket: keys(certfile) ++ [alpn_preferred_protocols: [LoopyardKernel.protocol()]],
+          socket: keys(certfile) ++ [alpn_preferred_protocols: [LoopyardLink.protocol()]],
           anyone: true,
           max_peers: @relayed_peers,
           handshake_timeout: @handshake_ms
@@ -105,7 +105,7 @@ defmodule Loopyard.KernelLink do
 
   defp keel(via) do
     [
-      protocol: LoopyardKernel.protocol(),
+      protocol: LoopyardLink.protocol(),
       book: Kernels,
       authenticate: fn _hello, identity -> by_key(identity, via) end,
       # Only once the pass over the machines has reached this one
