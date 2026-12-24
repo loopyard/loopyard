@@ -80,6 +80,12 @@ const nudge = {
     el.scrollTop -= 30
     touch("touchend")
   }),
+  // The top asked for in the app, as Hyperkit does it: told, then a glide.
+  top: page => page.evaluate(() => {
+    const el = document.getElementById("conversation")
+    el.dispatchEvent(new CustomEvent("shell:top", {bubbles: true, cancelable: true}))
+    el.scrollBy({top: -60, behavior: "smooth"})
+  }),
   // A scrollbar dragged: no event but the scroll itself.
   bar: page => page.evaluate(() => { document.getElementById("conversation").scrollTop -= 6 }),
   key: async page => {
@@ -92,7 +98,7 @@ const nudge = {
 }
 
 try {
-  for (const [width, touch, hands] of [[1280, false, ["wheel", "bar", "key"]], [390, true, ["touch", "bar"]]]) {
+  for (const [width, touch, hands] of [[1280, false, ["wheel", "bar", "key"]], [390, true, ["touch", "bar", "top"]]]) {
     const context = await browser.newContext({
       hasTouch: touch, isMobile: touch, viewport: {width, height: 844}
     })

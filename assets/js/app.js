@@ -250,6 +250,9 @@ Hooks.Scroll = {
       if (["ArrowUp", "PageUp", "Home"].includes(e.key) || (e.key === " " && e.shiftKey)) release()
     }
     document.addEventListener("keydown", this.keyed)
+    // The top asked for in the app (the status bar tapped, the bar tapped
+    // twice): let go before it moves, or output arriving takes it back.
+    el.addEventListener("shell:top", release)
     let scrolled = false
     const onScroll = () => {
       scrolled = false

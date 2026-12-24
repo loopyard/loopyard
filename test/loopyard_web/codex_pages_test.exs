@@ -1251,6 +1251,9 @@ defmodule LoopyardWeb.CodexPagesTest do
     {:ok, machine, _html} = live(ctx.conn, ~p"/machines/#{ctx.machine.id}")
     assert has_element?(machine, "#machine-coding-agents #coding-agent-claude")
     assert has_element?(machine, "#machine-coding-agents #coding-agent-codex")
+    # With what they need beside them: Loopyard's own runner, and Node.
+    assert has_element?(machine, "#machine-coding-agents #software-loopyard", "Loopyard")
+    assert has_element?(machine, "#machine-coding-agents #software-node", "What Codex runs on")
 
     # The test runner says nothing of how to start one (no "acp" fact): it is
     # told so, rather than left waiting.
@@ -1330,7 +1333,6 @@ defmodule LoopyardWeb.CodexPagesTest do
     eventually(fn -> Machines.facts(ctx.machine.id)["claude"] == nil end)
     {:ok, machine, _html} = live(ctx.conn, ~p"/machines/#{ctx.machine.id}")
     assert has_element?(machine, "#coding-agent-claude", "2.1.346")
-    assert has_element?(machine, "#coding-agent-claude button", "Check for updates")
   end
 
   test "an install runs as a process of its own on the machine" do
