@@ -250,6 +250,7 @@ defmodule Loopyard.Inference.Reader do
 
   defdelegate background(r), to: Tasks
   defdelegate going(r), to: Tasks
+  defdelegate work(r), to: Tasks
   defdelegate part_of?(item, tool, task), to: Tasks
 
   # --- what Loopyard wrote to the agent ---

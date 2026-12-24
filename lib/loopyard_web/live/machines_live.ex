@@ -141,6 +141,7 @@ defmodule LoopyardWeb.MachinesLive do
       assign(socket,
         address: address,
         id: params["id"],
+        past_updates: past_updates(params["id"]),
         page: {socket.assigns.live_action, params["id"]}
       )
 
@@ -214,6 +215,7 @@ defmodule LoopyardWeb.MachinesLive do
       pass_words: nil,
       checking: Loopyard.Harnesses.checking?(),
       updates: Loopyard.Updates.view(),
+      past_updates: past_updates(socket.assigns[:id]),
       due: false
     )
     |> asking()
@@ -224,6 +226,10 @@ defmodule LoopyardWeb.MachinesLive do
       )
     )
   end
+
+  # The last updates of the machine whose page this is.
+  defp past_updates(nil), do: []
+  defp past_updates(id), do: Loopyard.Updates.history(id, 5)
 
   # The machines asking to join, as cards that keep their place and their
   # wait while the page is read again. Looked at again when the first of
@@ -416,7 +422,7 @@ defmodule LoopyardWeb.MachinesLive do
   # to date the one way there is (`Loopyard.Updates`): its working agents
   # reach a stopping place, it takes what waits for it, they carry on.
   def handle_event("update", %{"id" => id}, socket) do
-    case Loopyard.Updates.update(id) do
+    case Loopyard.Updates.update(Loopyard.Updates, id, socket.assigns.person.name) do
       :ok -> {:noreply, load(socket)}
       :going -> {:noreply, put_flash(socket, :error, "An update is already going on.")}
     end
@@ -424,7 +430,7 @@ defmodule LoopyardWeb.MachinesLive do
 
   # The same for every machine, one at a time.
   def handle_event("update_all", _params, socket) do
-    Loopyard.Updates.update_all()
+    Loopyard.Updates.update_all(Loopyard.Updates, socket.assigns.person.name)
     {:noreply, load(socket)}
   end
 
@@ -1740,6 +1746,11 @@ defmodule LoopyardWeb.MachinesLive do
           id={@m.machine.id}
           words={update_words(@m, @updates, @kernels, @bundle)}
           owner?={@owner?}
+          stops={
+            with %{plan: %{} = plan} <- @updates.machines[@m.machine.id],
+                 do: LoopyardWeb.UpdateLine.stops_words(plan),
+                 else: (_ -> nil)
+          }
         />
         <div :if={@m.attached} class="max-w-2xl">
           <.rows>
@@ -1871,6 +1882,8 @@ defmodule LoopyardWeb.MachinesLive do
       <.section :if={@m && @m.attached && @vitals} id="machine-users" label="What is using it">
         <.users machine={@vitals} agents={@agent_vitals} series={@series} />
       </.section>
+
+      <LoopyardWeb.UpdateHistory.updates :if={@m} passes={@past_updates} />
 
       <.section :if={@m} id="machine-wire" label="Wire">
         {live_render(@socket, LoopyardWeb.MachineWireLive,
@@ -2187,7 +2200,7 @@ defmodule LoopyardWeb.MachinesLive do
             id="update-all"
             kind={:primary}
             phx-click="update_all"
-            data-confirm="Update all machines? One at a time, agents working there are asked to reach a stopping place and note where they are. They carry on after."
+            data-confirm={LoopyardWeb.UpdateLine.update_all_words(@updates, @machines)}
           >
             Update all machines
           </.button>
@@ -2437,6 +2450,10 @@ defmodule LoopyardWeb.MachinesLive do
     """
   end
 
+  # "2 ready", and "1 with 2 sub-agents" where the state is a count itself.
+  defp counted_state(n, <<d, _::binary>> = word) when d in ?0..?9, do: "#{n} with #{word}"
+  defp counted_state(n, word), do: "#{n} #{word}"
+
   attr :m, :map, required: true, doc: "a machine, as `Loopyard.Fleet.snapshot/0` gives it"
   attr :use, :map, required: true, doc: "`Loopyard.Fleet.machine/2`"
   attr :ports, :integer, required: true, doc: "how many ports its agents have open"
@@ -2452,7 +2469,7 @@ defmodule LoopyardWeb.MachinesLive do
       |> Enum.map(&elem(status_words(&1.status), 0))
       |> Enum.frequencies()
       |> Enum.sort_by(fn {_, n} -> -n end)
-      |> Enum.map_join(" · ", fn {word, n} -> "#{n} #{String.downcase(word)}" end)
+      |> Enum.map_join(" · ", fn {word, n} -> counted_state(n, String.downcase(word)) end)
 
     assigns = assign(assigns, states: states, n: length(assigns.use.agents))
 

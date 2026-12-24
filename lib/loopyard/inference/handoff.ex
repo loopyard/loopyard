@@ -126,8 +126,10 @@ defmodule Loopyard.Inference.Handoff do
   What the agent is told once it is running again after the update. `how`:
   `:noted` (it left a note), `:cut` (stopped as it was, no note) or
   `:between` (between turns, with work still going in the background).
+  `resume` is how its stopped sub-agents go on, in its coding agent's own
+  words (`Loopyard.Inference.Tasks.resume_words/2`), or nil.
   """
-  def update_continue_prompt(how, interrupted, background) do
+  def update_continue_prompt(how, interrupted, background, resume \\ nil) do
     cut =
       case interrupted do
         [] ->
@@ -146,6 +148,8 @@ defmodule Loopyard.Inference.Handoff do
           " These were running in the background and were stopped: " <>
             Enum.join(names, "; ") <> ". Start them again if the work still needs them."
       end
+
+    lost = if resume, do: lost <> " " <> resume, else: lost
 
     case how do
       :noted ->

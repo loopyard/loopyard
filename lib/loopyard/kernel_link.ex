@@ -167,13 +167,22 @@ defmodule Loopyard.KernelLink do
   def offer_again(machine_id), do: Keel.Mothership.ask_again(Kernels, machine_id)
 
   @doc """
-  Tell a machine's kernel waiting for its agents to finish to switch to
-  this server's bundle now (Update now): the agents running there stop.
+  Have a machine's kernel run this server's bundle now, cutting what no
+  keeper holds. One that has fetched it and waits is told to switch; one
+  that has not is offered it first (a kernel does nothing with "now" for a
+  bundle it does not have), and is told again once it waits
+  (`Loopyard.Updates` looks).
   """
   def now(machine_id) do
-    case Bundle.current() do
-      %{hash: hash} -> Keel.Mothership.now(Kernels, machine_id, hash)
-      _ -> {:error, :no_bundle}
+    case {Bundle.current(), Kernels.get(machine_id)} do
+      {%{hash: hash}, %{step: {:waiting, hash}}} ->
+        Keel.Mothership.now(Kernels, machine_id, hash)
+
+      {%{}, _} ->
+        offer_again(machine_id)
+
+      _ ->
+        {:error, :no_bundle}
     end
   end
 end

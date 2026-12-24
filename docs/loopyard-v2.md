@@ -1271,10 +1271,11 @@ agents never pause, and no way to say "bring everything up to date now".
 (`Loopyard.Pass`, a small pure state machine), one machine at a time, each
 taken through three steps (`Loopyard.Updates.Machine`).
 
-1. **Drain.** Every agent on the machine is held still
-   (`Loopyard.Agents.pause/2`, all of it in `Loopyard.Agents.Pause`, which
-   the agent's server only carries out). Nothing new starts, and what is
-   going is let finish before anything is cut. A working agent's turn is
+1. **Drain.** Only the agents that must start again are held still
+   (`Machine.plan/1`; "Whom it stops", below; `Loopyard.Agents.pause/3`,
+   all of it in `Loopyard.Agents.Pause`, which the agent's server only
+   carries out). Nothing new starts in them, and what is going is let
+   finish before anything is cut. A working agent's turn is
    given a while to finish by itself (`:update_finish_ms`, three minutes),
    sub-agents and all; a turn that ends in that time is never interrupted,
    and the agent is stopped between turns with nothing said to it. What a
@@ -1307,8 +1308,46 @@ taken through three steps (`Loopyard.Updates.Machine`).
    Bounded (`:update_switch_ms`, 10 min).
 3. **Pick up.** Each held agent starts again resuming its session, on the
    version every machine runs, is told in one line that the update is done
-   (`Handoff.update_continue_prompt/3`), and then gets what the person
-   wrote meanwhile, in order.
+   (`Handoff.update_continue_prompt/4`), with what was stopped in its
+   background and how to have it go on where its kind can, and then gets
+   what the person wrote meanwhile, in order.
+
+**Whom it stops (2026-12-24, #154).** An agent is stopped when its coding
+agent's version changes, or when the switch would end its process: the
+runner's software changes and no keeper holds the process, or the keeper
+holding it speaks a version the new runner does not. Every other agent
+goes on, in its turn, with its process. A vitals row says which keeper
+holds a process (`"keeper"`, its version; additive, runner code). So a
+new bundle or program stops nobody, and Update all machines on machines
+that are up to date does nothing. Before this a press stopped every agent
+on a machine that was behind on anything, and that is most likely what
+stopped an agent on 2026-12-23 some minutes after a roll that had cut
+nothing: nothing was recorded, so it could not be proved. The question
+asked before an update names each agent it stops and what goes with it
+("It stops api, with its sub-agent "Look around", running for 2 min. It
+carries on after. 2 others go on."), and so does the machine's page.
+
+**Work in the background.** An update that begins by itself waits for the
+sub-agents and commands of the agents it would stop, for up to
+`:update_work_ms` (30 min) since it first waited for that machine. By
+hand it does not wait that long: the question said what it stops. What
+was cut is told to the agent as it is picked up, and a kind that can have
+a sub-agent go on says how (`resume/1` of `Loopyard.Inference.Tasks`;
+Claude Code by SendMessage to the agent's id, Codex has no way).
+
+**What was done** (`Loopyard.Updates.History`, `updates-history.json`,
+the last 50 passes): who or what began each pass, and per machine each
+step with its times, its result and, of a drain, every agent, stopped or
+not, and why. One info line in the server's log per step. The last five
+are on the machine's page, under Updates. The line in a stopped agent's
+conversation says what for ("Stopped for an update of Claude Code to
+2.1.357.").
+
+**Behind** says since when and what it waits on ("Behind: Claude Code
+2.1.357, for 25 hours. Waiting for a sub-agent of api, running for 2
+min"). A machine behind for a day is said once in the log, and to owners
+on Home, a line that opens the machine, until it is up to date. There is
+no push notification for it: Loopyard has none of its own to send yet.
 
 The pass takes this server's own machine first, then the others as they
 joined. A machine already up to date is not touched. One not linked is
@@ -1322,7 +1361,7 @@ already moved stay, the rest are never drained, and the Machines page says
 where it stopped and why. Whatever happens, no agent is left held
 (`Machine.release/1` when a pass ends and when the server starts).
 
-**When.** By hand: Update all machines on the Machines page, and Update
+**When.** By hand: Update all machines on the Software page (from Machines), and Update
 (Try again after it went back) on a machine's own page: the one action,
 which replaced Update now. By itself: a machine behind for longer than
 `:update_after_ms` (a day) is taken at the next moment none of its agents

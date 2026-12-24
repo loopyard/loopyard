@@ -397,6 +397,15 @@ defmodule LoopyardRunner.ProcTest do
     assert Enum.all?(cores, &(is_integer(&1) and &1 in 0..100))
 
     assert Loopyard.Wire.Shapes.plain?(report)
+
+    # Held by a keeper, it says which version of one: the server tells by
+    # it whether another runner's code can carry it on.
+    row = Enum.find(report["procs"], &(&1["os_pid"] == os_pid))
+    assert row["kept"] == LoopyardRunner.Keeper.carried?()
+
+    if row["kept"],
+      do: assert(row["keeper"] in LoopyardRunner.Keeper.versions()),
+      else: refute(Map.has_key?(row, "keeper"))
   end
 
   test "what the runner says about its machine is plain data the wire accepts" do

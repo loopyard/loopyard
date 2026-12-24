@@ -55,7 +55,83 @@ defmodule LoopyardWeb.UpdateLineTest do
     assert words(standing(["Codex 0.9.4"], since: @now - 2 * 86_400)).line ==
              "Behind: Codex 0.9.4, for 2 days"
 
-    assert words(standing(["Codex 0.9.4"])).confirm =~ "asked to reach a stopping place"
+    assert words(standing(["Codex 0.9.4"])).confirm ==
+             "Update Mac mini? No agent there is stopped."
+  end
+
+  defp stop(name, work \\ []),
+    do: %{id: name, name: name, why: "w", phase: :ready, waiting: false, work: work}
+
+  test "before it is confirmed: whom it stops, what they have running and for how long" do
+    going = [
+      %{name: "Look around", agent: true, at: (@now - 720) * 1000},
+      %{name: "npm run dev", agent: false, at: (@now - 7_200) * 1000}
+    ]
+
+    plan = %{
+      software: nil,
+      cut: 0,
+      stops: [stop("api", going)],
+      stays: [stop("docs"), stop("web")]
+    }
+
+    entry = Map.put(standing(["Claude Code 2.1.355"]), :plan, plan)
+
+    assert words(entry).confirm ==
+             "Update Mac mini? It stops api, with its sub-agent “Look around”, running for 12 min " <>
+               "and command “npm run dev”, running for 2 h. It carries on after. 2 others go on."
+
+    assert UpdateLine.stops_words(%{stops: [], stays: [stop("a")]}, @now) ==
+             "No agent is stopped: the 1 running there goes on."
+
+    assert UpdateLine.stops_words(
+             %{software: nil, cut: 0, stops: [stop("a"), stop("b")], stays: []},
+             @now
+           ) == "It stops 2 agents, which carry on after: a; b."
+
+    # A machine that has just linked has not said which its keepers hold.
+    unheard = %{software: "Loopyard 2", cut: nil, stops: [stop("a")], stays: []}
+
+    assert UpdateLine.stops_words(unheard, @now) =~
+             "It has not said yet which of its agents go on"
+
+    all = %{machines: %{"a" => entry, "b" => standing()}}
+    said = UpdateLine.update_all_words(all, [m(), m("b", "Laptop")], @now)
+    assert said =~ "Update all machines, one at a time?\n\nMac mini: It stops api"
+    refute said =~ "Laptop"
+  end
+
+  test "behind: what it waits on, in words, and Home's line after a day" do
+    line = fn waits ->
+      entry = Map.put(standing(["Loopyard 2.0.9"], since: @now - 3 * 3_600), :waits, waits)
+      words(entry).line
+    end
+
+    behind = "Behind: Loopyard 2.0.9, for 3 hours"
+    assert line.(nil) == behind
+    assert line.({:cut, 2}) == behind <> ". 2 agents would be cut off"
+    assert line.({:cut, 1}) == behind <> ". 1 agent would be cut off"
+    assert line.({:after, "Mac mini"}) == behind <> ". Waiting for its turn after Mac mini"
+    assert line.({:answer, "api"}) == behind <> ". api waits for an answer first"
+    assert line.({:turn, ["api"]}) == behind <> ". Waiting for api to finish its turn"
+
+    work = %{agent: true, at: (@now - 720) * 1000}
+
+    assert line.({:work, "api", work}) ==
+             behind <> ". Waiting for a sub-agent of api, running for 12 min"
+
+    entry = &Map.put(standing(["Loopyard 2.0.9"], since: @now - &1), :waits, {:cut, 2})
+    long = &UpdateLine.long(%{machines: %{"a" => entry.(&1)}}, [m()], @now)
+    assert long.(86_000) == []
+
+    assert [
+             %{
+               id: "a",
+               line:
+                 "Mac mini is behind on Loopyard 2.0.9, for 24 hours. 2 agents would be cut off"
+             }
+           ] =
+             long.(86_400)
   end
 
   test "the software's own waiting line becomes Behind, with the one Update" do

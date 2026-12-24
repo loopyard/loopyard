@@ -48,7 +48,31 @@ defmodule LoopyardWeb.MachineUpdatePageTest do
     attach(ctx, nil)
     view = page(ctx.conn, ctx)
     assert render(view) =~ "run-A"
-    assert line(view) == "Behind: Loopyard srv-B"
+    assert line(view) == "Behind: Loopyard srv-B. Waiting to hear what it runs"
+  end
+
+  test "behind for a day, it is a line on an owner's Home, and on no member's", ctx do
+    Application.put_env(:loopyard, :update_after_ms, 1_000)
+    on_exit(fn -> Application.delete_env(:loopyard, :update_after_ms) end)
+    attach(ctx, nil)
+    {:ok, home, _} = live(ctx.conn, "/home")
+    mine = "#home-behind-" <> ctx.mac.id
+
+    eventually(
+      fn ->
+        Loopyard.Updates.look()
+        has_element?(home, mine, "#{ctx.mac.name} is behind on Loopyard srv-B")
+      end,
+      "Home's line",
+      400
+    )
+
+    assert has_element?(home, ~s|#{mine}[href="/machines/#{ctx.mac.id}"]|)
+
+    {:ok, member, _} =
+      live(Loopyard.TestSession.conn(build_conn(), "Ana", "member"), "/home")
+
+    refute has_element?(member, "#home-behind")
   end
 
   test "taking it, and switching, are one calm line", ctx do
@@ -95,12 +119,12 @@ defmodule LoopyardWeb.MachineUpdatePageTest do
   test "waiting for agents: behind, with one Update that says what happens to them", ctx do
     attach(ctx, %{"state" => "waiting", "build" => "srv-B", "agents" => 2})
     view = page(ctx.conn, ctx)
-    assert line(view) == "Behind: Loopyard srv-B"
+    assert line(view) == "Behind: Loopyard srv-B. Waiting to hear what it runs"
 
     button = view |> element("#machine-update-action") |> render()
     assert button =~ "Update"
     refute button =~ "Update now"
-    assert button =~ "asked to reach a stopping place"
+    assert button =~ "Update #{ctx.mac.name}? No agent is running there."
 
     # With no agent of its own to stop, it is told to switch at once.
     view |> element("#machine-update-action") |> render_click()
@@ -178,7 +202,7 @@ defmodule LoopyardWeb.MachineUpdatePageTest do
     attach(ctx, %{"state" => "waiting", "build" => "srv-B", "agents" => 2})
     member = Loopyard.TestSession.conn(build_conn(), "Ana", "member")
     view = page(member, ctx)
-    assert line(view) == "Behind: Loopyard srv-B"
+    assert line(view) == "Behind: Loopyard srv-B. Waiting to hear what it runs"
     refute has_element?(view, "#machine-update-action")
 
     render_hook(view, "update", %{"id" => ctx.mac.id})

@@ -164,6 +164,27 @@ defmodule Loopyard.KernelLinkTest do
     assert {:ok, {:run, _}} = FakeKernel.hello(peer, before, :good)
   end
 
+  # Found with a real machine: pressed before its turn in the roll had come,
+  # it was told to switch to a bundle it had never been offered, did
+  # nothing, and the pass waited ten minutes for it.
+  test "to switch now, one that has not fetched the bundle is offered it; one that waits is told to",
+       ctx do
+    peer = kernel(ctx)
+    assert FakeKernel.up?(peer)
+    hash = Bundle.current().hash
+    assert {:ok, _} = FakeKernel.hello(peer, String.duplicate("c", 64), :good)
+    eventually(fn -> Kernels.get(ctx.machine.id).connected end)
+
+    assert :ok = KernelLink.now(ctx.machine.id)
+    assert_receive {:kernel, :ask_again}, 5_000
+    refute_received {:kernel, {:now, _}}
+
+    :ok = Tether.cast(peer, {:progress, {:waiting, hash}})
+    eventually(fn -> Kernels.get(ctx.machine.id).step == {:waiting, hash} end)
+    assert :ok = KernelLink.now(ctx.machine.id)
+    assert_receive {:kernel, {:now, ^hash}}, 5_000
+  end
+
   test "a kernel gone is shown as away", ctx do
     peer = kernel(ctx)
     assert FakeKernel.up?(peer)
