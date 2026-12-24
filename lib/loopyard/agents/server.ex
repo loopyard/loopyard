@@ -37,6 +37,7 @@ defmodule Loopyard.Agents.Server do
     Inference.IntegrationHealth,
     Inference.Protocol,
     Inference.Handoff,
+    Inference.Listed,
     Inference.Session,
     Machines,
     Store,
@@ -179,6 +180,7 @@ defmodule Loopyard.Agents.Server do
 
     schedule_minute()
     Recovery.restore(state)
+    heard_before(state)
     # A model's own limit read back from the record, still holding: the
     # account keeps it (one said before Loopyard kept them, too).
     with {family, resets} <- state.reader.model_out,
@@ -638,7 +640,7 @@ defmodule Loopyard.Agents.Server do
     snapshot = Session.snapshot(state)
 
     if snapshot.token == token and not snapshot.draining and is_nil(snapshot.pending) and
-         ((key == :model and Session.selectable?(state, value)) or
+         ((key == :model and Session.selectable?(%{state | models: offered(state)}, value)) or
             (key == :effort and value in snapshot.efforts)) do
       handle_call(change, from, state)
     else
@@ -925,7 +927,7 @@ defmodule Loopyard.Agents.Server do
            {:ok,
             Loopyard.Actions.describe(
               action_agent(state),
-              Session.available_models(state.kind, state.models)
+              Session.available_models(state.kind, offered(state))
             )}}
         )
 
@@ -939,7 +941,7 @@ defmodule Loopyard.Agents.Server do
         case Loopyard.Actions.plan(
                action_agent(state),
                request,
-               Session.available_models(state.kind, state.models)
+               Session.available_models(state.kind, offered(state))
              ) do
           _ when is_integer(deadline) and deadline <= now ->
             {:noreply, expire_proposal(state, proc, ref)}
@@ -1474,6 +1476,7 @@ defmodule Loopyard.Agents.Server do
           | models: Reader.models(reader),
             effort_now: reader.capabilities["effort"]
         }
+        |> heard_models()
       else
         state
       end
@@ -2753,6 +2756,49 @@ defmodule Loopyard.Agents.Server do
 
   defp moved_and_started(state), do: state
 
+  # What its process listed, kept for the agents that are not running
+  # (`Loopyard.Inference.Listed`), under the version it runs: the one it
+  # said, else the one its start asked for.
+  defp heard_models(state) do
+    version = state.reader.capabilities["version"] || state.trying
+
+    Listed.keep(
+      state.kind,
+      state.agent.account_id,
+      version,
+      Capabilities.models(state.reader.capabilities)
+    )
+
+    state
+  end
+
+  # As the record has it: from the process still running, else the last one.
+  defp heard_before(%{reader: reader} = state) do
+    {kind, models, version} =
+      case {reader.capabilities, reader.last_models} do
+        {%{"models" => [_ | _]} = caps, _} -> {reader.provider, caps["models"], caps["version"]}
+        {_, {kind, models}} -> {kind, models, reader.said_version}
+        _ -> {reader.provider, [], nil}
+      end
+
+    if kind == state.kind,
+      do:
+        Listed.keep(
+          kind,
+          state.agent.account_id,
+          version,
+          Capabilities.models(%{"models" => models})
+        )
+  end
+
+  # The models to choose from: its process's own list while it has said one,
+  # else what the version its next start runs listed for any agent.
+  defp offered(state) do
+    with [] <- Capabilities.models(state.reader.capabilities),
+         [] <- Listed.models(state.kind, state.agent.account_id),
+         do: state.models
+  end
+
   # --- telling the screens ---
 
   defp summary(state),
@@ -2761,7 +2807,7 @@ defmodule Loopyard.Agents.Server do
       session: Session.snapshot(state),
       status: status(state),
       meter: state.meter,
-      models: state.models,
+      models: offered(state),
       model_now: state.model_now,
       effort_now: state.effort_now,
       # What each finished turn cost, newest first (`Loopyard.Inference.Reader`).

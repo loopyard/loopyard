@@ -69,6 +69,8 @@ defmodule Loopyard.Case do
   end
 
   setup do
+    # What another test's agents listed is not this one's.
+    :ets.delete_all_objects(Loopyard.Inference.Listed)
     {machine, link} = joined("test-machine-#{System.unique_integer([:positive])}")
     start_supervised!({LoopyardRunner.Link, link})
     eventually(fn -> Machines.attached?(machine.id) end)
