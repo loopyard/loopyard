@@ -217,6 +217,13 @@ defmodule LoopyardWeb.UpdateLineTest do
 
       # By hand again is there to press.
       assert UpdateLine.update_all?(view(pass, ~w(b c)))
+
+      # Brought up to date another way since, or removed: no longer news.
+      assert %{line: "1 of 3 machines is behind", tone: nil} =
+               UpdateLine.pass_words(view(pass, ~w(c)), machines())
+
+      assert %{line: "All 2 machines are up to date", tone: nil} =
+               UpdateLine.pass_words(view(pass, []), [m("a", "Studio"), m("c", "Laptop")])
     end
   end
 end

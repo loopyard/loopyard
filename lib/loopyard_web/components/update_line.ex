@@ -30,7 +30,10 @@ defmodule LoopyardWeb.UpdateLine do
     look = machine && machine.look
     going? = pass != nil and Pass.going?(pass)
     behind = (look && look.attached && look.behind) || []
-    back = (pass && pass.state == :stopped && pass.back[id]) || (look && look.back)
+    # Why the pass stopped here, while the machine is still behind on it.
+    back =
+      (pass && pass.state == :stopped && behind != [] && pass.back[id]) || (look && look.back)
+
     detail = software && software[:detail]
 
     words =
@@ -136,9 +139,9 @@ defmodule LoopyardWeb.UpdateLine do
       pass && Pass.going?(pass) && pass.at ->
         say("Updating #{name.(pass.at)}, #{length(pass.moved)} of #{length(pass.order)} done")
 
-      # Of a machine that is still here: one removed since is nobody's news.
-      pass && pass.state == :stopped &&
-          Enum.any?(machines, &(&1.machine.id == pass.stopped.machine)) ->
+      # While that machine is still here and still behind: one removed
+      # since, or brought up to date another way, is nobody's news.
+      pass && pass.state == :stopped && still_behind?(pass.stopped.machine, machines, standing) ->
         %{machine: id, why: why} = pass.stopped
         rest = length(pass.order) - length(pass.moved) - 1
 
@@ -160,6 +163,11 @@ defmodule LoopyardWeb.UpdateLine do
       true ->
         say("All #{total} machines are up to date")
     end
+  end
+
+  defp still_behind?(id, machines, standing) do
+    Enum.any?(machines, &(&1.machine.id == id)) and
+      match?(%{look: %{behind: [_ | _]}}, standing[id])
   end
 
   defp rest_words(0), do: ""
