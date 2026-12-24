@@ -238,11 +238,9 @@ try {
     await shot(page, "5-row-lit-" + tag)
     await drag(rowA, "dragleave", ["x.png"])
     assert.equal(await page.locator(rowA).getAttribute("data-over"), null)
-    // Dropped on A's row twice, and on B's (the page open) between.
-    await drag(rowA, "drop", names([1]))
+    // Dropped on B's, the page open: it stays.
     await drag(rowB, "drop", names([1], "bee"))
-    await drag(rowA, "drop", names([2]))
-    await until("A's tray", () => trayOf(id), names([0, 1, 2]))
+    await page.waitForTimeout(300)
     assert.equal(page.url(), at)
     assert.equal(await page.locator(rowA).getAttribute("data-over"), null)
     // B's page is open: its box took its file, not A's.
@@ -255,10 +253,16 @@ try {
     assert.equal((await drag("body", "drop", ["x.png"])).prevented, true)
     assert.equal(page.url(), at)
 
-    // Open A from its row: the box holds all three. In the app the row is
-    // in a pane of its own, and files dropped there come over the bus to
-    // this page; these land while the box is still asking the tray.
-    await page.locator(rowA).first().evaluate(a => a.click())
+    // Dropped on A's row, twice in a row: its page opens, once, and the box
+    // holds both and what the tray had (2026-12-23: "it attached, but it
+    // didn't switch"). In the app the row is in a pane of its own, and more
+    // files dropped there come over the bus to this page; these land while
+    // the box is still asking the tray.
+    const depth = await page.evaluate(() => history.length)
+    await drag(rowA, "drop", names([1]))
+    await drag(rowA, "drop", names([2]))
+    await page.waitForURL(site + "/agents/" + id)
+    assert.equal(await page.evaluate(() => history.length), depth + 1)
     await page.waitForSelector(`#composer[data-agent="${id}"]`, {state: "attached"})
     await within(page.evaluate(([agent, names, png]) => {
       const bytes = Uint8Array.from(atob(png), c => c.charCodeAt(0))

@@ -536,7 +536,7 @@ defmodule LoopyardWeb.UI.Rail do
       ]}
     >
       <%!-- Files dropped on the row go to this agent's message box, and
-      the page stays where it is (`data-drop-agent`, in app.js). --%>
+      its page opens (`data-drop-agent`, in app.js). --%>
       <% {doing, tone} = status_words(@status) %>
       <%!-- The mark holds the icons' column, so the names fall on one line down the page. --%>
       <.agent_mark tone={tone} />

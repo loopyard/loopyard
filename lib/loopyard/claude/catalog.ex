@@ -3,8 +3,8 @@ defmodule Loopyard.Claude.Catalog do
   @behaviour Loopyard.Inference.Catalog
 
   @models [
-    %{value: "opus", title: "Opus 5.5", line: "Best for everyday, complex tasks"},
-    %{value: "sonnet", title: "Sonnet 5.5", line: "Efficient for routine tasks"},
+    %{value: "opus", title: "Opus 5.6", line: "Best for everyday, complex tasks"},
+    %{value: "sonnet", title: "Sonnet 5.6", line: "Efficient for routine tasks"},
     %{
       value: "claude-fable-5-2[1m]",
       title: "Fable 5.2",
@@ -15,6 +15,9 @@ defmodule Loopyard.Claude.Catalog do
 
   @impl true
   def fallback, do: @models
+
+  @impl true
+  def by_version?, do: true
 
   @impl true
   def preferred?(model),

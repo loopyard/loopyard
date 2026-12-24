@@ -285,6 +285,7 @@ defmodule Loopyard.Application do
          :ok <- free(ip, port),
          :ok <- if(CLI.exposed?(ip), do: free(loopback(ip), port), else: :ok),
          :ok <- Links.sweep() do
+      Loopyard.Inference.Listed.open()
       Application.put_env(:loopyard, :port, port)
       # For `loopyard server link`, run beside it without --port.
       Loopyard.write_private!(Loopyard.path("port"), Integer.to_string(port))

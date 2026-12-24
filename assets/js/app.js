@@ -434,20 +434,21 @@ for (const kind of ["dragenter", "dragover", "drop"])
   }, true)
 
 // FILES DROPPED ON AN AGENT in the left column go into that agent's message
-// box, and the page stays where it is: drop on one agent, then another,
-// and each keeps its own. Into the box itself where it is on this page;
-// otherwise into the agent's tray (below), added to what it holds, and its
-// box starts from the tray when it is opened. Before (2026-12-22, "sidebar
-// drag and drop is still broken"): a drop took the page to the agent and
-// the files were carried in a page variable, so a second drop before the
-// page got there replaced the first, one that came in while the box was
-// being set up was written over, and a drop on the agent already open
-// loaded its page again under the files on their way.
+// box, and its page opens. Into the box itself where it is on this page;
+// otherwise into the agent's tray (below), added to what it holds, and only
+// once they are in it does the page go there, as a press on the row does:
+// the box starts from the tray. (2026-12-22: the page went at once with the
+// files in a page variable, so a second drop replaced the first. Then it
+// stayed where it was: "it attached, but it didn't switch to Bugs",
+// 2026-12-23.)
 const toAgent = (agent, files) => {
   const here = document.querySelector(`#composer[data-agent="${CSS.escape(agent)}"]`)
   if (here) here.dispatchEvent(new CustomEvent("loopyard:files", {detail: files}))
   else return tray.add(agent, files)
 }
+// The agent the last drop opened, so more on its row before it is up
+// does not open it again.
+let went = {agent: null, at: 0}
 const dropRow = e => e.target.closest?.("[data-drop-agent]")
 const withFiles = e => [...(e.dataTransfer?.types || [])].includes("Files")
 // A file let go anywhere that does not take one is nothing: the browser,
@@ -476,12 +477,24 @@ addEventListener("drop", e => {
   if (!row) return
   const files = [...e.dataTransfer.files], agent = row.dataset.dropAgent
   if (!files.length) return
-  // The app's sidebar is a page of its own beside the main one: the files
-  // go to the main one over the app's bus, which has the agent's box if it
-  // is open there. Too big for the bus: into the tray from here.
-  if (document.documentElement.classList.contains("shell-pane-sidebar") && window.shellBus)
-    window.shellBus.post("main", "files", {agent, files}).catch(() => tray.add(agent, files))
-  else toAgent(agent, files)
+  // The app's sidebar is a page of its own beside the main one, sharing its
+  // tray. An agent open there, or on its way, may have its box up already:
+  // the files go to the main page over the app's bus. Too big for the bus:
+  // into the tray from here.
+  const beside = document.documentElement.classList.contains("shell-pane-sidebar") && window.shellBus
+  const open = row.hasAttribute("aria-current")
+  const going = went.agent === agent && Date.now() - went.at < 5000
+  if (beside && (open || going))
+    return window.shellBus.post("main", "files", {agent, files}).catch(() => tray.add(agent, files))
+  const kept = beside ? tray.add(agent, files) : toAgent(agent, files)
+  if (open || going) return
+  went = {agent, at: Date.now()}
+  // The row may have been drawn again meanwhile.
+  Promise.resolve(kept).then(() => {
+    const now = row.isConnected ? row : document.querySelector(`[data-drop-agent="${CSS.escape(agent)}"]`)
+    // Dropped on another agent since: that one is where the page goes.
+    if (went.agent === agent) now?.click()
+  })
 })
 // Files dropped on a row in the sidebar beside this page (above).
 onMessage("files", detail => {
@@ -547,11 +560,21 @@ const tray = {
   async read(agent) {
     try {
       const db = await this.open()
-      return await new Promise(ok => {
+      const kept = await new Promise(ok => {
         const r = db.transaction("files").objectStore("files").get(agent)
         r.onsuccess = () => ok(r.result || [])
         r.onerror = () => ok([])
       })
+      // Copies with their bytes in memory, made before anything else is
+      // written: WebKit cannot read a file it gave back once the entry it
+      // came from is written again, so one more file dropped as the box
+      // started made every one before it "cannot be read", and it was left
+      // out. One that cannot be read now is given back as it is, for the box
+      // to say so.
+      return await Promise.all(kept.map(async f => {
+        const bytes = await canRead(f)
+        return bytes ? new File([bytes], f.name, {type: f.type, lastModified: f.lastModified}) : f
+      }))
     } catch (_) { return [] }
   }
 }
