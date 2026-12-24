@@ -85,6 +85,10 @@ defmodule Loopyard.Updates do
       # What was asked of the machine being moved is asked once more after
       # a start: this server may have stopped before it was done.
       again: true,
+      # After Try again, what the machine says of having gone back is from
+      # before, until it has tried: not taken as a failure until then
+      # (unix seconds).
+      grace: nil,
       timer: nil,
       told: nil
     }
@@ -241,7 +245,7 @@ defmodule Loopyard.Updates do
         step(%{state | pass: Pass.pass_over(pass, id, "away")})
 
       steps.drained?(id) or late?(pass, :update_drain_wait_ms, 300_000) ->
-        steps.switch(id, pass.by)
+        state = switch(state, id)
         step(%{state | pass: Pass.switching(pass, id, now())})
 
       true ->
@@ -251,9 +255,18 @@ defmodule Loopyard.Updates do
 
   defp step(%{pass: %Pass{state: :going, at: id, step: :switching} = pass} = state) do
     steps = state.steps
-    if state.again, do: steps.switch(id, pass.by)
+    state = if state.again, do: switch(%{state | again: false}, id), else: state
 
-    case steps.proof(id) do
+    proof =
+      case steps.proof(id) do
+        {:failed, _} = failed ->
+          if state.grace && now() < state.grace, do: :waiting, else: failed
+
+        other ->
+          other
+      end
+
+    case proof do
       :proven ->
         steps.pick_up(id)
         step(%{state | pass: Pass.proved(pass, id, now())})
@@ -289,6 +302,13 @@ defmodule Loopyard.Updates do
   end
 
   defp step(state), do: state
+
+  defp switch(state, id) do
+    case state.steps.switch(id, state.pass.by) do
+      :retried -> %{state | grace: now() + div(env(:update_retry_grace_ms, 20_000), 1000)}
+      _ -> %{state | grace: nil}
+    end
+  end
 
   defp drain(%{pass: pass} = state, id) do
     mode = if pass.by == :itself, do: :quiet, else: :hand

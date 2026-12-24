@@ -245,14 +245,16 @@ defmodule Loopyard.Updates.Machine do
 
   @doc """
   Tell machine `id` to take what waits for it now. `by` `:hand` also
-  offers again what it went back from (Try again).
+  offers again what it went back from (Try again): `:retried` then, since
+  what it says of having gone back is from before, until it has tried.
+  Else `:ok`.
   """
   def switch(id, by) do
     case look(id) do
       %{attached: attached, software: software} ->
-        if software, do: take(id, software, by)
+        result = if software, do: take(id, software, by), else: :ok
         if attached, do: Harnesses.attached(id)
-        :ok
+        result
 
       nil ->
         :ok
@@ -261,11 +263,10 @@ defmodule Loopyard.Updates.Machine do
 
   defp take(id, software, by) do
     local? = match?(%{local: true}, Machines.get(id))
-
-    if is_binary(software.back) and by == :hand and not local?,
-      do: Machines.offer_build(id, :retry)
-
+    retry? = is_binary(software.back) and by == :hand and not local?
+    if retry?, do: Machines.offer_build(id, :retry)
     Machines.offer_build(id, :now)
+    if retry?, do: :retried, else: :ok
   end
 
   @doc """

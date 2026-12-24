@@ -57,6 +57,8 @@ defmodule Loopyard.UpdatesTest do
         nil -> set(id, %{behind: []})
         _ -> :ok
       end
+
+      if get(id)[:retried], do: :retried, else: :ok
     end
 
     def proof(id), do: get(id)[:proof] || if(get(id).behind == [], do: :proven, else: :waiting)
@@ -191,6 +193,27 @@ defmodule Loopyard.UpdatesTest do
     :ok = Updates.update_all(name)
     until(fn -> pass(name).state == :done end, "the second pass being done")
     assert pass(name).moved == ~w(a b c)
+  end
+
+  test "after Try again, having gone back before is not a failure until it has tried", ctx do
+    Application.put_env(:loopyard, :update_retry_grace_ms, 2_000)
+    on_exit(fn -> Application.delete_env(:loopyard, :update_retry_grace_ms) end)
+    went_back = {:failed, "It went back from 2: it did not start."}
+    name = start(ctx, %{"a" => Map.merge(machine(), %{proof: went_back, retried: true})})
+
+    :ok = Updates.update(name, "a")
+    assert_receive {:switch, "a", :hand}, 2_000
+    Process.sleep(300)
+    assert %{state: :going, step: :switching} = pass(name)
+
+    # It tried, and this time it took.
+    Fake.set("a", %{proof: nil, behind: []})
+    until(fn -> pass(name).state == :done end, "the pass being done")
+
+    # One that goes back again after its time is a failure.
+    Fake.set("a", %{proof: went_back, behind: ["Loopyard 2"]})
+    :ok = Updates.update(name, "a")
+    until(fn -> pass(name).state == :stopped end, "the pass stopping", 400)
   end
 
   test "a machine that does not come back in time stops the pass", ctx do
