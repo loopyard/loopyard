@@ -123,6 +123,7 @@ defmodule LoopyardRunner.ProgramsTest do
     assert Procs.waits(1, 1) == "1 agent would be cut off"
     assert Procs.waits(2, 2) == "2 agents would be cut off"
     assert Procs.waits(0, 1) == "1 request would lose the answer waited for"
+    assert Procs.waits(0, 0, 1) == "1 move of a folder would be cut off"
 
     assert Procs.waits(2, 5) ==
              "2 agents would be cut off and 3 requests would lose the answer waited for"

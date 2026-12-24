@@ -123,6 +123,18 @@ defmodule Loopyard.Deploy.RecordTest do
     assert text =~ "This one needs a restart: this server was not started from a packed build."
   end
 
+  test "one asked for while another is taken is told so, every time" do
+    was = :sys.get_state(Loopyard.Deploy)
+    on_exit(fn -> :sys.replace_state(Loopyard.Deploy, fn _ -> was end) end)
+    :sys.replace_state(Loopyard.Deploy, &%{&1 | taking: make_ref()})
+    me = self()
+
+    for _ <- 1..20 do
+      assert Loopyard.Deploy.Client.run(&send(me, {:said, &1})) == 11
+      assert_receive {:said, "Another build is being taken now."}
+    end
+  end
+
   test "a loop told of new code goes round to it" do
     me = self()
 

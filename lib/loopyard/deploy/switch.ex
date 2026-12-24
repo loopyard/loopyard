@@ -362,7 +362,7 @@ defmodule Loopyard.Deploy.Switch do
 
     {:cont, :ok}
   catch
-    :exit, _ -> {:halt, {:error, "#{inspect(k.module)} did not take its state back."}}
+    :exit, _ -> {:halt, {:error, "#{inspect(k.module)} did not take its state back"}}
   end
 
   defp change(pid, module, version, extra) do

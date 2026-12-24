@@ -642,6 +642,53 @@ defmodule Loopyard.MovesTest do
     )
   end
 
+  test "new runner code waits for a move, on either machine: it would cut the folder off", ctx do
+    alias Loopyard.Updates.Machine
+    File.write!(Path.join(ctx.from, "big"), :crypto.strong_rand_bytes(60_000_000))
+    agent = moving_agent(ctx)
+    :ok = Agents.send_message(agent.id, "slow ignore once")
+    eventually(fn -> match?([%{status: :running}], items(agent.id, :tool)) end, "a running tool")
+
+    # This server has another program for both of them.
+    name = LoopyardRunner.Update.build_name()
+    served = Path.join(Loopyard.path("downloads"), name)
+    File.mkdir_p!(Path.dirname(served))
+    File.write!(served, "#!/bin/sh\nid=\"srv-B\"\nexit 0\n")
+    on_exit(fn -> File.rm(served) end)
+    row = %{"id" => Agents.proc_id(Agents.get(agent.id)), "kept" => true}
+
+    for {id, rows} <- [{ctx.machine.id, [row]}, {ctx.second.id, []}] do
+      Machines.learned(id, &Map.merge(&1, %{"build" => "run-A", "program" => name}))
+      Machines.vitals(id, %{"procs" => rows})
+      eventually(fn -> match?(%{software: %{}}, Machine.look(id)) end, "being behind")
+      eventually(fn -> Machine.ready?(id) end, "its vitals")
+      assert Machine.drained?(id) and Machine.waits_on(id) == nil
+    end
+
+    assert :ok = Agents.move_machine(agent.id, plan(agent, ctx), :drain)
+
+    for id <- [ctx.machine.id, ctx.second.id] do
+      refute Machine.ready?(id)
+      refute Machine.drained?(id)
+      assert Machine.waits_on(id) == {:move, "shop"}
+      assert Machine.drain(id, :roll) == {:pass_over, "waiting"}
+    end
+
+    # And a runner told to restart once nothing would be cut counts it.
+    assert LoopyardRunner.Pack.under_way() == 0
+    assert :ok = Agents.hurry(agent.id)
+    eventually(fn -> LoopyardRunner.Pack.under_way() > 0 end, "the folder on its way", 4_000)
+    assert LoopyardRunner.Procs.waits() =~ "of a folder would be cut off"
+    eventually(fn -> Agents.get(agent.id).machine_id == ctx.second.id end, "the move", 4_000)
+    eventually(fn -> LoopyardRunner.Pack.under_way() == 0 end, "nothing on its way")
+    eventually(fn -> Machine.drained?(ctx.machine.id) end, "the machine free")
+
+    eventually(
+      fn -> not match?({:move, _}, Machine.waits_on(ctx.second.id)) end,
+      "the other free"
+    )
+  end
+
   test "a move that had put everything in place when the server stopped is finished as it comes back",
        ctx do
     agent = moving_agent(ctx)

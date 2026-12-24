@@ -69,6 +69,7 @@ defmodule LoopyardRunner.Pack do
     with {:ok, driver} <- driver?(), {:ok, sources} <- sources(unit) do
       {:accept,
        fn stream ->
+         carrying()
          note = fn progress -> GenServer.cast(link, {:push, {:packed, id, progress}}) end
          out = fn bytes -> Tether.Stream.send(stream, bytes, :infinity) end
 
@@ -89,6 +90,7 @@ defmodule LoopyardRunner.Pack do
     with {:ok, driver} <- driver?(), {:ok, place} <- place(unit) do
       {:accept,
        fn stream ->
+         carrying()
          # Told to stop while it writes (the link going down around it),
          # it still takes away what it wrote: the read then fails, and
          # that is where it clears up.
@@ -114,6 +116,19 @@ defmodule LoopyardRunner.Pack do
   end
 
   def accept(_id, _params, _link), do: {:refuse, :not_understood}
+
+  # Seen by `under_way/0` for as long as this process carries it.
+  defp carrying do
+    {:ok, _} = Registry.register(LoopyardRunner.Registry, {:pack, self()}, nil)
+    :ok
+  end
+
+  @doc "How many packs this runner sends or takes now: each would be cut if it stopped."
+  def under_way do
+    LoopyardRunner.Registry
+    |> Registry.select([{{{:pack, :_}, :_, :_}, [], [true]}])
+    |> length()
+  end
 
   defp driver? do
     case driver() do

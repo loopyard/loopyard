@@ -1844,6 +1844,12 @@ started with, on links that are not cut. A second deploy that changes that
 code while the same move still sends waits half a minute for it and then
 restarts, and a restart puts the move back, as it always did.
 
+New runner code would cut a move off as well, so a machine does not take it
+while an agent is on its way to or from it: the server does not give it its
+turn (`Loopyard.Updates.Machine`, "Waiting for the move of shop"), and a
+runner that was told already counts a pack it carries
+(`LoopyardRunner.Pack.under_way/0`) as something it would cut.
+
 **Copies on disk** are tidied ten minutes after a build was taken, hot or
 at a start (`LoopyardRunner.Programs`). The copy this VM was started from
 stays as long as it runs, though the server is another build by then.

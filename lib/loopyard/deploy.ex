@@ -77,7 +77,7 @@ defmodule Loopyard.Deploy do
         Logger.warning("new code cannot be taken as it runs: #{inspect(reason)}")
     end
 
-    {:ok, %{manifest: manifest, taking: nil, tidy: nil}, {:continue, :started}}
+    {:ok, %{manifest: manifest, taking: nil, tidy: nil, clearing: nil}, {:continue, :started}}
   end
 
   @impl true
@@ -107,17 +107,33 @@ defmodule Loopyard.Deploy do
 
   def handle_info({:take, caller}, %{taking: nil} = state) do
     me = self()
+    # The new one waits for what it needs gone itself.
+    if state.clearing, do: Process.exit(state.clearing, :kill)
     {pid, ref} = spawn_monitor(fn -> receive(do: (:go -> serve(caller, me, state.manifest))) end)
     :gen_tcp.controlling_process(caller, pid)
     send(pid, :go)
-    {:noreply, %{state | taking: ref}}
+    {:noreply, %{state | taking: ref, clearing: nil}}
   end
 
   def handle_info({:take, caller}, state) do
-    say(caller, %{"done" => "busy", "why" => ["Another build is being taken now."]})
-    :gen_tcp.close(caller)
+    # Said once it has asked: closed before that, it would never read it.
+    pid =
+      spawn(fn ->
+        receive(do: (:go -> :gen_tcp.recv(caller, 0, 5_000)))
+        say(caller, %{"done" => "busy", "why" => ["Another build is being taken now."]})
+        :gen_tcp.close(caller)
+      end)
+
+    :gen_tcp.controlling_process(caller, pid)
+    send(pid, :go)
     {:noreply, state}
   end
+
+  # What still runs the code that was left moves on, so none of it is there
+  # for the next. A move may hold some for long: the next does not wait for
+  # this.
+  def handle_info({:clear, modules}, state),
+    do: {:noreply, %{state | clearing: spawn(fn -> Switch.free(modules, 60_000) end)}}
 
   def handle_info({:now, manifest}, state),
     do: {:noreply, tidy_later(%{state | manifest: manifest})}
@@ -185,10 +201,8 @@ defmodule Loopyard.Deploy do
 
       :gen_tcp.close(caller)
 
-      # What still runs the code that was left moves on, so none of it is
-      # there for the next.
       if done in ["taken", "back"],
-        do: Switch.free(Enum.uniq(ours(manifest) ++ ours(Manifest.read(root))), 60_000)
+        do: send(server, {:clear, Enum.uniq(ours(manifest) ++ ours(Manifest.read(root)))})
     end
   end
 

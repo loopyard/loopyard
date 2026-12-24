@@ -108,6 +108,11 @@ defmodule LoopyardWeb.SoftwareLine do
     %{say("Update ready, waiting for #{asks} on #{name}") | action: {"now", "Update"}}
   end
 
+  # A folder on its way to or from it, which stopping now would cut.
+  defp program(%{"state" => "waiting", "moves" => n}, name, _kept)
+       when is_integer(n) and n > 0,
+       do: say("Update ready, waiting for an agent's move on #{name}")
+
   defp program(%{"state" => "ready"}, name, _kept),
     do: say("Update ready. #{name} takes it the next time its runner is started.")
 

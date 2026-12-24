@@ -1116,14 +1116,21 @@ defmodule LoopyardRunner.Link do
   # (`Procs.waits_for/0`); else once those are done, or at once after
   # Update now.
   defp gate(%{upgrade: %{phase: :staged} = upgrade} = state) do
-    running = Procs.waits_for()
+    moves = LoopyardRunner.Pack.under_way()
+    running = Procs.waits_for() - moves
 
-    if upgrade.now or running == 0 do
+    if upgrade.now or running + moves == 0 do
       switch(state)
     else
       send_term(
         %{state | counted: now()},
-        {:update, %{"state" => "waiting", "build" => upgrade.build, "agents" => running}}
+        {:update,
+         %{
+           "state" => "waiting",
+           "build" => upgrade.build,
+           "agents" => running,
+           "moves" => moves
+         }}
       )
     end
   end
@@ -1143,9 +1150,10 @@ defmodule LoopyardRunner.Link do
 
   defp replace_gate(%{replacing: replacing} = state) do
     unkept = Procs.unkept()
-    asking = Procs.waits_for() - unkept
+    moves = LoopyardRunner.Pack.under_way()
+    asking = Procs.waits_for() - unkept - moves
 
-    if replacing.now or unkept + asking == 0 do
+    if replacing.now or unkept + asking + moves == 0 do
       kept = Procs.running() - unkept
 
       Logger.warning(
@@ -1167,7 +1175,8 @@ defmodule LoopyardRunner.Link do
            "state" => "waiting",
            "build" => replacing.build,
            "agents" => unkept,
-           "asking" => asking
+           "asking" => asking,
+           "moves" => moves
          }}
       )
     end

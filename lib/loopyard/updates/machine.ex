@@ -311,6 +311,7 @@ defmodule Loopyard.Updates.Machine do
     cond do
       plan.answer -> {:pass_over, "waiting"}
       mode == :quiet and mid_turn?(plan) -> {:pass_over, "busy"}
+      mode == :quiet and plan.software != nil and moving(id) != nil -> {:pass_over, "busy"}
       true -> hold(plan, mode)
     end
   end
@@ -331,7 +332,7 @@ defmodule Loopyard.Updates.Machine do
   @doc """
   What machine `id` waits on before it is brought up to date by itself:
   `{:cut, n}` (n processes no keeper would carry through the switch),
-  `{:answer, name}`, `:unheard` (it has not said what it runs),
+  `{:answer, name}`, `{:move, name}` (an agent on its way to or from it), `:unheard` (it has not said what it runs),
   `:fetching` (a coding agent's version), `{:turn, names}` (agents
   mid-turn), `{:work, name, work}` (an agent's sub-agent or background
   command, the longest running) or nil.
@@ -344,6 +345,9 @@ defmodule Loopyard.Updates.Machine do
     cond do
       plan.answer ->
         {:answer, plan.answer}
+
+      name = plan.software && moving(id) ->
+        {:move, name}
 
       plan.software && plan.cut == nil ->
         :unheard
@@ -377,13 +381,15 @@ defmodule Loopyard.Updates.Machine do
   @doc """
   Whether machine `id` can take new runner code now with nothing cut: it
   has said what it runs (its vitals), every process there is held by a
-  keeper, and no agent waits on an answer its runner holds.
+  keeper, no agent waits on an answer its runner holds, and none is on
+  its way to or from it.
   """
   def ready?(id) do
     case machine(id) do
       %{attached: true, vitals: %{"procs" => rows}} = m when is_list(rows) ->
         Enum.all?(rows(m), &carried?/1) and
-          not Enum.any?(agents(id), &((Agents.status(&1)[:proposals] || 0) > 0))
+          not Enum.any?(agents(id), &((Agents.status(&1)[:proposals] || 0) > 0)) and
+          moving(id) == nil
 
       _ ->
         false
@@ -486,8 +492,20 @@ defmodule Loopyard.Updates.Machine do
     :ok
   end
 
-  @doc "Whether every agent on machine `id` is held."
-  def drained?(id), do: draining(id) == 0
+  @doc """
+  Whether every agent on machine `id` is held, and none is on its way to or
+  from it, whose folder new runner code would cut off as it is sent.
+  """
+  def drained?(id), do: draining(id) == 0 and (moving(id) == nil or look(id)[:software] == nil)
+
+  # The name of an agent being moved to or from the machine and not yet
+  # there, or nil.
+  defp moving(id) do
+    Enum.find_value(Agents.list(), fn agent ->
+      to = Agents.status(agent)[:moving_machine]
+      if to not in [nil, agent.machine_id] and id in [to, agent.machine_id], do: called(agent)
+    end)
+  end
 
   @doc """
   Whether machine `id` can be brought up to date by itself now: no agent
@@ -495,7 +513,7 @@ defmodule Loopyard.Updates.Machine do
   """
   def quiet?(id) do
     plan = plan(id)
-    plan.answer == nil and not mid_turn?(plan)
+    plan.answer == nil and not mid_turn?(plan) and (plan.software == nil or moving(id) == nil)
   end
 
   @doc "Whether a plan rests on what the machine said it runs, not on its having said nothing yet."

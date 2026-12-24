@@ -160,6 +160,7 @@ defmodule LoopyardWeb.UpdateLine do
   def waits_words({:cut, 1}, _now), do: "1 agent would be cut off"
   def waits_words({:cut, n}, _now), do: "#{n} agents would be cut off"
   def waits_words({:answer, name}, _now), do: "#{name} waits for an answer first"
+  def waits_words({:move, name}, _now), do: "Waiting for the move of #{name}"
   def waits_words(:unheard, _now), do: "Waiting to hear what it runs"
   def waits_words(:fetching, _now), do: "Waiting for it to be fetched"
   def waits_words({:turn, [name]}, _now), do: "Waiting for #{name} to finish its turn"

@@ -83,8 +83,9 @@ defmodule LoopyardRunner.Procs do
 
   @doc """
   What a switch that stops this runner waits for: every process no
-  keeper holds (`unkept/0`), and every proposal a process waits on an
-  answer to (`LoopyardRunner.Ports`), whose asker the stop would cut. At
+  keeper holds (`unkept/0`), every proposal a process waits on an answer
+  to (`LoopyardRunner.Ports`), whose asker the stop would cut, and every
+  folder on its way to or from here (`LoopyardRunner.Pack.under_way/0`). At
   0 a switch happens at once, and the processes run on through it.
   """
   def waits_for do
@@ -95,24 +96,28 @@ defmodule LoopyardRunner.Procs do
         :exit, _ -> 0
       end
 
-    unkept() + proposals
+    unkept() + proposals + LoopyardRunner.Pack.under_way()
   end
 
   @doc """
   What a switch that stops this runner would cut now, in words ("2 agents
   would be cut off"), or nil when nothing: `waits_for/0`, said.
   """
-  def waits, do: waits(unkept(), waits_for())
+  def waits do
+    moves = LoopyardRunner.Pack.under_way()
+    waits(unkept(), waits_for() - moves, moves)
+  end
 
   @doc false
-  def waits(unkept, all) do
+  def waits(unkept, all, moves \\ 0) do
     asking = max(all - unkept, 0)
 
     [
       if(unkept > 0, do: count(unkept, "agent", "agents") <> " would be cut off"),
       if(asking > 0,
         do: count(asking, "request", "requests") <> " would lose the answer waited for"
-      )
+      ),
+      if(moves > 0, do: count(moves, "move", "moves") <> " of a folder would be cut off")
     ]
     |> Enum.reject(&is_nil/1)
     |> case do
