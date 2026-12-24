@@ -297,7 +297,11 @@ defmodule Chaos.World do
 
     File.write!(dir("#{name}/boot.exs"), boot)
 
-    spawn_os(name, Path.join(@here, "runner"), base_env(home), [
+    # The runner as it is here; or, for a machine that has not been
+    # updated, as it was before it could pack (`older_runner/0`).
+    from = :persistent_term.get({:chaos_runner, name}, Path.join(@here, "runner"))
+
+    spawn_os(name, from, base_env(home), [
       "elixir",
       "--sname",
       "lychaos#{name}#{port()}",
@@ -339,6 +343,55 @@ defmodule Chaos.World do
   end
 
   def machine(name), do: :persistent_term.get({:chaos_machine, name})
+
+  # The last commit before a runner could pack: what a machine that has
+  # not had its update runs.
+  @before "1defdee2a00e8ce655ca87117f12dc344cc90d40"
+
+  @doc """
+  A third machine, "old", whose runner is the code of the commit before
+  moves existed, built in this run's folder (read out of the repository
+  with `git archive`; nothing is written there). Joined once.
+  """
+  def older do
+    case :persistent_term.get({:chaos_machine, "old"}, nil) do
+      nil ->
+        to = dir("older")
+        File.mkdir_p!(to)
+
+        {_, 0} =
+          System.cmd(
+            "/bin/sh",
+            [
+              "-c",
+              "git -C \"$0\" archive #{@before} runner kernel keel | tar -x -C \"$1\"",
+              @here,
+              to
+            ],
+            stderr_to_stdout: true
+          )
+
+        {_, 0} =
+          System.cmd("cp", ["-R", Path.join(@here, "runner/deps"), Path.join(to, "runner/deps")])
+
+        {out, code} =
+          System.cmd("mix", ["compile"],
+            cd: Path.join(to, "runner"),
+            env: [{"MIX_ENV", "test"}],
+            stderr_to_stdout: true
+          )
+
+        if code != 0, do: throw({:older_runner, String.slice(out, -400, 400)})
+        :persistent_term.put({:chaos_runner, "old"}, Path.join(to, "runner"))
+        link = m(Loopyard.RunnerLink, :link_port)
+        Chaos.Proxy.start("old", port() + 13, link)
+        :persistent_term.put({:chaos_proxy, "old"}, port() + 13)
+        join("old")
+
+      machine ->
+        machine
+    end
+  end
 
   def owner do
     Enum.find(m(Loopyard.People, :list), &(&1.name == "Chaos owner")) ||
@@ -389,7 +442,7 @@ defmodule Chaos.World do
       end
     end
 
-    for name <- ["one", "two", "m"], do: kill(name, "TERM")
+    for name <- ["one", "two", "old", "m"], do: kill(name, "TERM")
     Process.sleep(500)
     # Whatever of ours outlived them (keepers are made to): named by this
     # run's folder, so never anyone else's.
@@ -987,6 +1040,10 @@ defmodule Chaos.Cases do
       {"mid-turn: finishes up, stops, moves, starts there", %{moves: true},
        fn -> go(scene("t#{n()}", :repo, state: :working)) end},
 
+      # ---- a machine that has not had its update
+      {"a machine whose runner is from before moves (built from the commit before): not offered, and says why",
+       %{moves: false, refused: true}, &older_machine/0},
+
       # ---- 1. the link, on each side
       {"old machine's link cut while sending, back after 5 s", %{moves: :either},
        fn -> cut("one", :down, 5_000) end},
@@ -1085,6 +1142,25 @@ defmodule Chaos.Cases do
       {"old machine removed from Loopyard after the move", %{moves: true, no_rerun: true},
        &source_removed/0}
     ]
+  end
+
+  defp older_machine do
+    old = older()
+    scene = scene("o#{n()}", :plain)
+    # It is attached and says what it can do; packing is not among it.
+    true = attached?("old")
+    true = m(Loopyard.Moves, :offered?, [old.id]) == false
+    plan = m(@agents, :move_plan, [scene.id, old.id, %{}], 120_000)
+    true = plan["ok"] == false
+    true = plan["problem"] =~ "old cannot take it: It needs its update first."
+    {:error, _} = m(@agents, :move_machine, [scene.id, plan])
+    # The batch says the same for it, and begins nothing.
+    batch = m(Loopyard.Moves.Queue, :plan, [[scene.id], old.id, nil], 120_000)
+    true = batch["ok"] == false
+    # Nothing was asked of it, and nothing is on it.
+    true = attached?("old")
+    true = Path.wildcard(dir("old/work/*"), match_dot: true) == []
+    {scene, %{said: plan["problem"]}}
   end
 
   defp archived do
