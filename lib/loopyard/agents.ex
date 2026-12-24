@@ -45,7 +45,10 @@ defmodule Loopyard.Agent do
     # Set when it arrives on another machine with nothing running: what its
     # coding agent is told with the next message (where it is now, and
     # that tools and paths may differ). Cleared once said.
-    arrival_note: nil
+    arrival_note: nil,
+    # Held still while its machine is brought up to date
+    # (`Loopyard.Agents.Pause.dump/1`), until it is picked up: nil otherwise.
+    paused: nil
   ]
 end
 
@@ -366,6 +369,16 @@ defmodule Loopyard.Agents do
   did (files, commands) is not undone. Not while a turn is running.
   """
   def rewind(id, n) when is_integer(n), do: call(id, {:rewind, n})
+
+  @doc """
+  Hold an agent still for an update of its machine (`Loopyard.Agents.Pause`):
+  `{:ok, word}` (`:draining`, `:held`), `:busy` (`:quiet`, and a turn is
+  running) or `{:error, why}`.
+  """
+  def pause(id, mode \\ :hand) when mode in [:hand, :quiet], do: call(id, {:pause, mode})
+
+  @doc "Let an agent held for an update carry on."
+  def pick_up(id), do: call(id, :pick_up)
 
   @doc "Stop waiting for a limit to reset: the agent will not go on by itself."
   def dont_wait(id), do: call(id, :dont_wait)

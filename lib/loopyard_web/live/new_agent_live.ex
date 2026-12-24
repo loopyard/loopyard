@@ -5,7 +5,7 @@ defmodule LoopyardWeb.NewAgentLive do
   import LoopyardWeb.UI.Home
 
   alias Loopyard.{Accounts, Agents, Folders, Machines}
-  alias Loopyard.Inference.{Catalog, Providers}
+  alias Loopyard.Inference.{Catalog, Listed, Providers}
   alias LoopyardWeb.Models
 
   @impl true
@@ -161,6 +161,8 @@ defmodule LoopyardWeb.NewAgentLive do
         end
       end)
 
+    # None of its agents is running: what the version a new one runs listed.
+    listed = if listed == [], do: Listed.models(provider.kind, account_id), else: listed
     {options, first} = Catalog.initial(provider, listed)
     options = Enum.map(options, &Map.put(&1, :limit, Models.limit(account, &1.title)))
     preferred = Enum.find(options, &(&1.value == first.value && !&1.limit))

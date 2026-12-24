@@ -8,6 +8,10 @@ defmodule Loopyard.Inference.Catalog do
   @callback fallback() :: [map()]
   @callback preferred?(map()) :: boolean()
   @callback name(binary()) :: binary() | nil
+  # Whether what a process lists follows its version, the same for every
+  # account; without it, one account's list says nothing of another's.
+  @callback by_version?() :: boolean()
+  @optional_callbacks by_version?: 0
 
   def available(provider, reported) do
     reported

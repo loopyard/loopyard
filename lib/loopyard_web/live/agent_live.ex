@@ -1980,6 +1980,7 @@ defmodule LoopyardWeb.AgentLive do
           <p class={["placard min-w-0", quiet_class()]}>
             {cond do
               item[:sending] -> "Sending to current turn…"
+              @status[:update] -> "Sent after the update"
               next_turn -> "Queued until this turn ends"
               true -> "Queued"
             end}
@@ -2010,6 +2011,7 @@ defmodule LoopyardWeb.AgentLive do
       <div
         :if={
           @queued != [] and not Enum.any?(@queued, & &1[:sending]) and is_nil(@status[:moving]) and
+            is_nil(@status[:update]) and
             (not @working or @status[:steering] == true or
                (next_turn and @status[:online] == true and is_integer(@since)))
         }

@@ -44,11 +44,11 @@ defmodule LoopyardWeb.MachineUpdatePageTest do
       |> String.split()
       |> Enum.join(" ")
 
-  test "its build is in what it is, and nothing more while there is nothing to say", ctx do
+  test "its build is in what it is, and it is behind on this server's", ctx do
     attach(ctx, nil)
     view = page(ctx.conn, ctx)
     assert render(view) =~ "run-A"
-    refute has_element?(view, "#machine-update")
+    assert line(view) == "Behind: Loopyard srv-B"
   end
 
   test "taking it, and switching, are one calm line", ctx do
@@ -92,26 +92,23 @@ defmodule LoopyardWeb.MachineUpdatePageTest do
     eventually(fn -> line(page(ctx.conn, ctx)) == "Updating to srv-B" end)
   end
 
-  test "waiting for agents: Update now, saying they will be stopped", ctx do
+  test "waiting for agents: behind, with one Update that says what happens to them", ctx do
     attach(ctx, %{"state" => "waiting", "build" => "srv-B", "agents" => 2})
     view = page(ctx.conn, ctx)
-    assert line(view) == "Update ready, waiting for 2 agents"
+    assert line(view) == "Behind: Loopyard srv-B"
 
     button = view |> element("#machine-update-action") |> render()
-    assert button =~ "Update now"
-    assert button =~ "The 2 agents running on #{ctx.mac.name} will be stopped."
+    assert button =~ "Update"
+    refute button =~ "Update now"
+    assert button =~ "asked to reach a stopping place"
 
+    # With no agent of its own to stop, it is told to switch at once.
     view |> element("#machine-update-action") |> render_click()
     assert_receive {:send, {:run_build, "srv-B", sha, size, :now}}
     assert is_binary(sha) and is_integer(size)
     eventually(fn -> line(view) == "Updating to srv-B" end, "the page saying it is updating")
-
-    attach(ctx, %{"state" => "waiting", "build" => "srv-B", "agents" => 1})
-    view = page(ctx.conn, ctx)
-    assert line(view) == "Update ready, waiting for 1 agent"
-
-    assert view |> element("#machine-update-action") |> render() =~
-             "The agent running on #{ctx.mac.name} will be stopped. It keeps its conversation"
+    # Nothing to press while it is on its way.
+    refute has_element?(view, "#machine-update-action")
   end
 
   test "away while it switches: Updating, not Offline, until the new build attaches", ctx do
@@ -181,10 +178,10 @@ defmodule LoopyardWeb.MachineUpdatePageTest do
     attach(ctx, %{"state" => "waiting", "build" => "srv-B", "agents" => 2})
     member = Loopyard.TestSession.conn(build_conn(), "Ana", "member")
     view = page(member, ctx)
-    assert line(view) == "Update ready, waiting for 2 agents"
+    assert line(view) == "Behind: Loopyard srv-B"
     refute has_element?(view, "#machine-update-action")
 
-    render_hook(view, "update", %{"id" => ctx.mac.id, "how" => "now"})
+    render_hook(view, "update", %{"id" => ctx.mac.id})
     refute_receive {:send, {:run_build, _, _, _, :now}}, 300
   end
 end

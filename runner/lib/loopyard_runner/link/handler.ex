@@ -95,6 +95,17 @@ defmodule LoopyardRunner.Link.Handler do
 
   def handle_cast({:relay_at, nil} = m, peer), do: take(m, peer, true)
 
+  # A hint like `relay_at`, so a short list of plain addresses, each read
+  # as the command reads `--link`; anything else and the list is dropped.
+  def handle_cast({:link_at, addresses} = m, peer) when list(addresses, 16),
+    do:
+      take(
+        m,
+        peer,
+        strings?(addresses, 300) and
+          Enum.all?(addresses, &match?({:ok, _}, LoopyardRunner.CLI.address(&1)))
+      )
+
   def handle_cast({:relay_at, address} = m, peer) when bytes(address, 300),
     do: take(m, peer, utf8?([address]) and match?({:ok, _}, LoopyardRunner.CLI.address(address)))
 

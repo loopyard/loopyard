@@ -55,6 +55,15 @@ How Claude Code 2.1.346 matches rules. This was probed with a fake Messages API 
 
 Going back from a version is one mechanism for every harness (`Loopyard.AgentVersions`, `did_not_work/4` in the agent server; the failure table is in `docs/loopyard-v2.md`). A new harness keeps it by: answering the first request only once really up; ending 77 when it cannot sign in and 69 (`Tools.unavailable/0`) when its program cannot be had; saying "Running PROGRAM VERSION." first on stderr. Tests stage each way with stand-ins (`test/support/fake_claude_*`, `fake_codex_*`; a codex-acp bridge with its own tools folder in `agent_versions_test.exs`). Traps: `function_exported?/3` is false for a module not yet loaded (`Code.ensure_loaded?` first); an `elixir` bridge given its own `PATH` still needs `erl` on it; tests must set `:tools_dir` and `:claude_versions_dir` (both configs do) or they write into the real `~/.local/share`.
 
+## When a machine is updated under its agents
+
+A machine brought up to date holds its agents still first (`Loopyard.Updates`, `Loopyard.Updates.Machine`, and per agent the pure `Loopyard.Agents.Pause`, whose effects the agent server carries out; the record is in `docs/loopyard-v2.md`, "Update all machines", the real run in `docs/testing-machine-links.md`, I). A new harness keeps it by: answering an interrupt by closing the turn; resuming its session on a fresh process; and having a version command the runner can ask (`runs?/1` on its installer), which is the proof that a named version is not only on disk. What each of these cost to find:
+
+- A version being there says nothing of whether it runs, and what a runner said of the version before says nothing of this one: the proof waits for the runner's word on this version (`"runs"` in its tools report names every program it can ask, with nothing under it until asked).
+- A process started for the pick up can end before it is up. The hold must end with it, or the agent says "Updating" until the pick up times out.
+- An agent waiting on a person is never paused: its process, request and card stay. A machine whose runner must stop while such an answer would be cut is passed over.
+- The coordinator is the last child of the supervisor. Under `rest_for_one`, a crash in it anywhere earlier restarts the endpoint.
+
 ## Prove the result
 
 Run [the verification checklist](../../../plans/inference-composition.md#regression-checks) from this worktree. Start with the registry and headless provider, then the adapters, then a real runner and two viewers. Use a fresh test home on an unused port. Never redeem a live owner link, read production credentials or browse the live service for a test.

@@ -113,10 +113,11 @@ defmodule LoopyardWeb.KernelPagesTest do
     assert line(list, ctx, :list) =~ "Running 2.0.7"
   end
 
-  test "a machine with no kernel has no line, as today", ctx do
+  test "a machine with no kernel, linked and with nothing waiting for it, is up to date", ctx do
     [page: page, list: list] = both(ctx)
-    refute has_element?(page, "#machine-update")
-    refute has_element?(list, "#machine-software-#{ctx.id}")
+    assert line(page, ctx, :page) =~ "Up to date"
+    assert line(list, ctx, :list) =~ "Up to date"
+    refute has_element?(page, "#machine-update-action")
   end
 
   # A forwarded port of a machine whose runner cannot carry ports sends
@@ -144,13 +145,13 @@ defmodule LoopyardWeb.KernelPagesTest do
     assert render(page) =~ "Show the command"
   end
 
-  test "waiting for its agents: one Update now, which tells the kernel to switch", ctx do
+  test "waiting for its agents: one Update to press", ctx do
     said(ctx, @before, :good, [{:waiting, @bundle}])
     [page: page, list: _] = both(ctx)
     assert line(page, ctx, :page) =~ "is ready, waiting for its agents to finish"
     button = page |> element("#machine-update-action") |> render()
-    assert button =~ "Update now"
-    assert button =~ "will be stopped"
+    assert button =~ "Update"
+    refute button =~ "Update now"
   end
 
   test "a switch its agents run on through says so, and only then", ctx do

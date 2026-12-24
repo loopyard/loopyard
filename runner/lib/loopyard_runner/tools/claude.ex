@@ -123,6 +123,10 @@ defmodule LoopyardRunner.Tools.Claude do
   defp curl_reason(22), do: "Anthropic's release server does not have it"
   defp curl_reason(status), do: "the download stopped (curl #{status})"
 
+  @doc "Whether the Claude Code at `path` runs here: `claude --version` answers."
+  def runs?(path),
+    do: match?({:ok, {_out, 0}}, LoopyardRunner.OS.Probe.run(path, ["--version"], 15_000))
+
   @doc """
   Each build Claude Code's updater keeps is linked into Loopyard's own
   folder (a hard link: the same file, no copy, where both are on one

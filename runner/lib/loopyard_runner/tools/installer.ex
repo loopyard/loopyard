@@ -24,5 +24,11 @@ defmodule LoopyardRunner.Tools.Installer do
   @callback keep() :: :ok
   @doc "What to add to the environment of a process that runs the tool."
   @callback run_env() :: [{binary(), binary()}]
-  @optional_callbacks latest: 0, release: 0, refresh: 1, keep: 0, run_env: 0
+  @doc """
+  Whether the program at `path` runs here: its version command answers.
+  What a machine brought up to date shows of a version the mothership
+  names (`LoopyardRunner.Tools.runs/0`). Without it, nothing is said.
+  """
+  @callback runs?(binary()) :: boolean()
+  @optional_callbacks latest: 0, release: 0, refresh: 1, keep: 0, run_env: 0, runs?: 1
 end

@@ -26,6 +26,7 @@ while [ $# -gt 0 ]; do
     --resume) sid="$2"; shift ;;
     --resume-session-at) at="$2"; shift ;;
     --fork-session) fork=1 ;;
+    --version) echo "${FAKE_CLAUDE_VERSION:-1.0.0} (Claude Code)"; exit 0 ;;
   esac
   shift
 done

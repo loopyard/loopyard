@@ -258,8 +258,10 @@ defmodule LoopyardRunner.Tools do
   (program => version => path), "bad" (program => versions) and "checked"
   (program => unix seconds); "follows" (true: it takes `{:harness, …}`
   and fetches what it names), "failed" (program => `%{"version",
-  "reason"}`, a named version it could not fetch) and "node" (the Node
-  versions Loopyard fetched for its own use, newest first). Said in `acp`
+  "reason"}`, a named version it could not fetch), "runs" (program =>
+  version => whether the version the mothership names answered its
+  version command here, `runs/0`) and "node" (the Node versions Loopyard
+  fetched for its own use, newest first). Said in `acp`
   at hello, and as `tools` after anything changes it.
   """
   def report do
@@ -271,6 +273,7 @@ defmodule LoopyardRunner.Tools do
       "checked" => for(p <- programs, at = checked(p), into: %{}, do: {p, at}),
       "follows" => true,
       "failed" => failed(),
+      "runs" => runs(),
       "node" => for({v, _name} <- node_dirs(Path.join(dir(), "node")), do: "v" <> v)
     }
   end
@@ -296,6 +299,7 @@ defmodule LoopyardRunner.Tools do
     tmp = fleet_file() <> ".#{System.unique_integer([:positive])}"
     File.write!(tmp, JSON.encode!(%{"at" => System.os_time(:second), "versions" => versions}))
     File.rename!(tmp, fleet_file())
+    ask_again()
     :ok
   rescue
     _ -> :error
@@ -326,6 +330,96 @@ defmodule LoopyardRunner.Tools do
   def named(name), do: (fleet() || %{})[name]
 
   defp fleet_version(name), do: named(name)
+
+  defp runs_file, do: Path.join(dir(), ".runs.json")
+  # How long a version that did not answer is taken as not running before
+  # it is asked again.
+  @runs_again_s 600
+
+  @doc """
+  Whether each version the mothership names (`fleet/0`) runs here:
+  program => version => boolean, for the versions that are here and the
+  tools whose installer can ask (`runs?/1`: its version command). The
+  proof a machine brought up to date gives that the version is not only
+  on its disk. Asked once for a version that answered, and kept; one that
+  did not is asked again after ten minutes, or as soon as the mothership
+  names its versions again (`follow/1`).
+  """
+  def runs do
+    named = fleet() || %{}
+    now = System.os_time(:second)
+
+    kept =
+      with {:ok, text} <- File.read(runs_file()),
+           {:ok, %{} = kept} <- JSON.decode(text),
+           do: kept,
+           else: (_ -> %{})
+
+    results =
+      for %{program: program, installer: installer} <- registry(),
+          v = named[program],
+          is_binary(v),
+          path = find(program, v),
+          is_binary(path),
+          exported?(installer, :runs?, 1) do
+        key = Enum.join([program, v, path], "@")
+
+        mark =
+          case kept[key] do
+            true -> true
+            at when is_integer(at) and now - at < @runs_again_s -> at
+            _ -> if ran?(installer, path), do: true, else: now
+          end
+
+        {program, v, key, mark}
+      end
+
+    new = Map.new(results, fn {_, _, key, mark} -> {key, mark} end)
+
+    if new != kept do
+      File.mkdir_p!(dir())
+      File.write!(runs_file(), JSON.encode!(new))
+    end
+
+    # Every program that can be asked is named, with nothing under it until
+    # its named version is here: so the mothership can tell "not asked yet"
+    # from a tool that is never asked.
+    asked =
+      for %{program: program, installer: installer} <- registry(),
+          exported?(installer, :runs?, 1),
+          into: %{},
+          do: {program, %{}}
+
+    Enum.reduce(results, asked, fn {program, v, _key, mark}, acc ->
+      Map.put(acc, program, %{v => mark == true})
+    end)
+  rescue
+    _ -> %{}
+  end
+
+  # The mothership named its versions (again): one that did not answer is
+  # asked afresh for the next report rather than after ten minutes, so
+  # Try again on a machine put right does not wait.
+  defp ask_again do
+    with {:ok, text} <- File.read(runs_file()),
+         {:ok, %{} = kept} <- JSON.decode(text),
+         answered = Map.filter(kept, fn {_, mark} -> mark == true end),
+         true <- answered != kept do
+      File.write!(runs_file(), JSON.encode!(answered))
+    end
+
+    :ok
+  rescue
+    _ -> :ok
+  end
+
+  defp ran?(installer, path) do
+    installer.runs?(path) == true
+  rescue
+    _ -> false
+  catch
+    _, _ -> false
+  end
 
   defp failed_file, do: Path.join(dir(), ".failed.json")
 

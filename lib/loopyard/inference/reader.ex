@@ -345,6 +345,8 @@ defmodule Loopyard.Inference.Reader do
   defp ly("reconnect"), do: "Asked the agent to reconnect its tools."
   defp ly("drain"), do: "Asked the agent for a note of where it is, before moving."
   defp ly("continue"), do: "Asked the agent to continue."
+  defp ly("update_drain"), do: "Asked the agent for a note of where it is, before the update."
+  defp ly("update_continue"), do: "Told the agent the update is done, and to carry on."
   defp ly("resume"), do: "The limit reset. Asked the agent to go on."
   defp ly("rebuild"), do: "Gave the agent the record of this conversation to continue from."
 
@@ -956,6 +958,10 @@ defmodule Loopyard.Inference.Reader do
 
   # About the coding agent's CLI on its machine, said calmly: a version
   # that could not be fetched there, an install that did not finish.
+  # Stopped for an update of its machine (`Loopyard.Agents.Pause`).
+  defp note(r, %{"e" => "update"} = entry),
+    do: {r, [{:put, note_item("n:#{entry["n"]}", :info, entry["text"], nil, entry)}]}
+
   defp note(r, %{"e" => "harness"} = entry),
     do:
       {r,

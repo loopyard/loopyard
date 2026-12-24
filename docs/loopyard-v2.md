@@ -313,7 +313,17 @@ dials the machine link again every minute beside the link it has, moving over
 only once that is up (`LoopyardRunner.Link`). The mothership tells every
 runner elsewhere where its relay is as it attaches and whenever that changes
 (`relay_at`); the runner keeps it (`LoopyardRunner.RelayAt`), so one that
-joined at home finds the mothership away. Told `refused`, it says why once,
+joined at home finds the mothership away. It tells them every address its
+machine link listens at the same way (`link_at`; looked at every half
+minute), and the runner keeps those too (`LoopyardRunner.LinkAt`) beside the
+`--link` it joined with: it dials each in turn, the one that last worked
+first, each for its share of the 15 seconds and at least five, so a
+mothership with a new lease, a cable instead of Wi-Fi or a second card is
+found again directly, from the relay too. With more than three addresses
+the relay comes five seconds later for each; at most eight are tried (40 s).
+Each address is a hint: what answers is held to the pin before anything is
+said. The kernel's own link does not read them yet: it dials `--link` only.
+Told `refused`, it says why once,
 leaves the relay alone for a minute, and goes on trying directly. The
 WebSocket runners used to dial through the relay, and join tokens for any
 machine but the mothership's own, are gone.
@@ -336,6 +346,7 @@ each hello, so paying lets the next one in.
 | to runner | `unwelcome` | said to a runner from another version, with the version the mothership speaks, just before the link is closed |
 | to runner | `refused` | said to a runner that came through the relay while remote access is not paid for (`:needs_remote_access`), just before the link is closed |
 | to runner | `relay_at` | where the mothership is reached through the relay (`host:port`), or nil: said as a runner elsewhere attaches, and whenever it changes |
+| to runner | `link_at` | every address the machine link listens at now (`["host:port", ...]`, best first, at most 16 read): said as a runner elsewhere attaches, and whenever they change; never empty |
 | to runner | `set_login` | an owner turned start at login on or off on the machine's page: enable or disable the runner's launchd agent, and keep running |
 | to runner | `set_awake` | whether the runner keeps its machine awake (Stay awake on its page): said as a runner offering it attaches, and when an owner changes it |
 | to runner | `run_build` | the server runs another build than the runner's: its build, the program's SHA-256 and size, and `:idle`, `:now` (Update now) or `:retry` (Try again) |
@@ -427,11 +438,11 @@ file, or nothing is changed. The pinned https download is kept only for
 
 `~/.local/bin/loopyard`, the path launchd starts, is always the last
 program that proved itself on that Mac: it is never replaced by one that
-has not. The runner switches when no process runs there (an idle agent's
-process counts: stopping it is what Update now is for), counting every
-few seconds while it waits ("Update ready, waiting for N agents" with
-Update now, an owner's, which says that the N agents on that Mac will be
-stopped). It writes `loopyard.trial` (from, to, hash, a 180 s deadline) and
+has not. The runner switches when no process runs there that no keeper
+holds, counting every few seconds while it waits; the page then says the
+machine is behind, with Update, an owner's, which drains its agents first
+(Update all machines, below; `:now` on the wire is what it sends once
+they are held). It writes `loopyard.trial` (from, to, hash, a 180 s deadline) and
 stops; a runner started by hand does not stop itself, and the trial waits
 for its next start ("Update ready. … takes it the next time its runner is
 started"). Stopping is what a restart has always done to agents: the
@@ -1233,6 +1244,101 @@ agents kept running", and says the second half only while a switch goes on
 and only for processes a keeper holds (the runner's count as it stops, then
 its vitals' `kept`). The first switch onto a bundle with keepers still
 waits: the agents running then were started without them.
+
+### Update all machines: drain, switch, pick up (2026-12-23, #153)
+
+A machine that takes a bundle or a coding agent version by itself when
+nothing would be cut still does (keepers, `Loopyard.Harnesses`, the
+between-turns move of an agent). What that left behind was a machine whose
+agents never pause, and no way to say "bring everything up to date now".
+`Loopyard.Updates` is that way: one pass over the machines
+(`Loopyard.Pass`, a small pure state machine), one machine at a time, each
+taken through three steps (`Loopyard.Updates.Machine`).
+
+1. **Drain.** Every agent on the machine is held still
+   (`Loopyard.Agents.pause/2`, all of it in `Loopyard.Agents.Pause`, which
+   the agent's server only carries out). A working agent is interrupted,
+   asked for a note of where it is (`Handoff.update_drain_prompt/0`: the
+   same agent carries on after, on the same account) and its process is
+   stopped. One with a sub-agent or background command going gives those a
+   minute to finish first (`:update_wind_ms`). One between turns is
+   stopped; one between turns with something in the background is asked
+   for the note, which says to wind it down. One waiting on the person (a
+   question, an approval) is left exactly as it is, process and card. Each
+   wait is bounded (`:update_interrupt_ms` 20 s, `:update_drain_ms` 3 min,
+   `:update_stop_ms` 20 s): an agent that has not settled is stopped as it
+   is, and its record says so. While held no turn starts: what the person
+   writes is kept in the durable queue ("Sent after the update").
+2. **Switch.** The machine is told to take what waits for it, with the
+   mechanisms that were there: its own machine's program
+   (`LocalRunner.replace_now/0`), a bundle over the kernel link
+   (`KernelLink.now/1`), a program over the machine link (`run_build`
+   `:now`; `:retry` first after it went back, by hand only), and the
+   named coding agent versions (`Harnesses.attached/1`). **Proven** once
+   its runner is attached on what this server offers and each named
+   coding agent version is there and answers its version command (the
+   runner's `"runs"` in its tools report, `LoopyardRunner.Tools.runs/0`;
+   a runner from before it says nothing, and being there is the proof).
+   Bounded (`:update_switch_ms`, 10 min).
+3. **Pick up.** Each held agent starts again resuming its session, on the
+   version every machine runs, is told in one line that the update is done
+   (`Handoff.update_continue_prompt/3`), and then gets what the person
+   wrote meanwhile, in order.
+
+The pass takes this server's own machine first, then the others as they
+joined. A machine already up to date is not touched. One not linked is
+passed over and catches up when it links, also after the pass is done. One
+where the switch would cut what an agent waits on a person for (an
+approval its runner holds, or a process no keeper holds) is passed over
+untouched and says so. A machine that goes back, does not come back in
+time, or has a named version that could not be fetched or does not run,
+**stops the pass**: its agents are picked up where they are, machines
+already moved stay, the rest are never drained, and the Machines page says
+where it stopped and why. Whatever happens, no agent is left held
+(`Machine.release/1` when a pass ends and when the server starts).
+
+**When.** By hand: Update all machines on the Machines page, and Update
+(Try again after it went back) on a machine's own page: the one action,
+which replaced Update now. By itself: a machine behind for longer than
+`:update_after_ms` (a day) is taken at the next moment none of its agents
+is mid-turn; never mid-turn without the hand, not for a machine that went
+back, and not for a day after a pass that began by itself stopped.
+
+When only a coding agent's version changes (the runner stays), agents
+already on it are left alone. A process started for the pick up that ends
+before it is up (the version does not run there) ends the hold all the
+same: what ends an agent is as ever, and what it was to be told waits for
+its next start.
+
+**Kept on disk** (`updates.json`: the pass, and since when each machine
+has been behind; a held agent in its own record, `paused`): a server
+started again mid-pass goes on with the same machine at the same step,
+and asks once more what it had asked (each step is safe to ask twice).
+
+**The Machines page** (`LoopyardWeb.UpdateLine`): per machine one line (Up
+to date / Behind: what, for how long / Draining 2 agents / Switching /
+Picking up / Went back from what, and why), the software's own line while it is on the
+move, and one line for the pass ("Updating Mac mini, 1 of 3 done",
+"Stopped at Mac mini: why. 1 of 3 up to date; the rest were not touched").
+
+**On the wire.** Nothing new is sent. A runner's tools report gains
+`"runs"` (additive: a map key a server from before ignores, and a runner
+from before does not send): program => version => whether it answered its
+version command, with every program that can be asked named even with
+nothing under it, so a version that is there and not yet spoken for is
+waited on rather than taken as proven (found in the real run: what a
+runner said of the version before is no proof of the next). A version
+that did not answer is asked again after ten minutes, or as soon as the
+server names its versions again, which Try again does, waiting
+`:update_retry_grace_ms` for the fresh answer. The real run is
+`docs/testing-machine-links.md`, I. It is runner code, so it travels as a bundle:
+no new program, no change to the kernel, Keel or Tether.
+
+Not done here: the pass does not hold a machine back from taking a bundle
+by itself (so a broken bundle is still met, and gone back from, by each
+idle machine on its own); an approval a runner holds is still cut by a
+runner stop, which is why such a machine is passed over rather than
+switched (#151); Codex's bridge has no version command asked.
 
 ### Not built yet
 

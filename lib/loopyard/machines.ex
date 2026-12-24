@@ -148,6 +148,9 @@ defmodule Loopyard.Machines do
   # How long an answered or run-out request is kept, for a runner that was
   # away to hear what became of it.
   @kept_ms 24 * 60 * 60_000
+  # How often this server's own addresses are looked at, for runners
+  # elsewhere to hear when they change (`handle_info({:addresses, _}, _)`).
+  @addresses_ms 30_000
 
   def start_link(_opts), do: GenServer.start_link(__MODULE__, nil, name: __MODULE__)
   def subscribe, do: Loopyard.subscribe(@topic)
@@ -702,7 +705,7 @@ defmodule Loopyard.Machines do
           Map.put(
             facts,
             "acp",
-            Map.merge(acp, Map.take(report, ~w(versions bad checked follows failed node)))
+            Map.merge(acp, Map.take(report, ~w(versions bad checked follows failed node runs)))
           )
 
         _ ->
@@ -783,7 +786,11 @@ defmodule Loopyard.Machines do
     end
   end
 
-  defp kernel_here?(id) do
+  @doc """
+  Whether machine `id`'s kernel is this server's, and linked: it takes
+  runner code as bundles over the kernel link.
+  """
+  def kernel_here?(id) do
     match?(
       %{connected: true, about: %{"build" => build}} when is_binary(build),
       Loopyard.Kernels.get(id)
@@ -887,8 +894,15 @@ defmodule Loopyard.Machines do
   def init(nil) do
     :ets.new(@live, [:named_table, :set, :protected, read_concurrency: true])
     Loopyard.Remote.subscribe()
-    {:ok, %{relay: Loopyard.Remote.address()}}
+    Process.send_after(self(), {:addresses, :again}, @addresses_ms)
+    {:ok, %{relay: Loopyard.Remote.address(), links: Loopyard.RunnerLink.addresses()}}
   end
+
+  @doc """
+  Look at this server's addresses now, rather than at the next look
+  (every half minute), and tell every runner elsewhere if they changed.
+  """
+  def look_at_addresses, do: send(__MODULE__, {:addresses, :now})
 
   @impl true
   # A machine removed while its runner was on its way in is let go, not
@@ -1084,6 +1098,31 @@ defmodule Loopyard.Machines do
     end
   end
 
+  # The addresses the machine link can be reached at, looked at now and
+  # then (a new lease, a cable, Wi-Fi, a second card): when they change,
+  # every runner elsewhere hears them, so one that cannot reach the address
+  # it knows finds the new one, through the relay if need be.
+  def handle_info({:addresses, why}, state) do
+    if why == :again, do: Process.send_after(self(), {:addresses, :again}, @addresses_ms)
+
+    case Loopyard.RunnerLink.addresses() do
+      same when same == state.links ->
+        {:noreply, state}
+
+      links ->
+        if links != [],
+          do:
+            for(
+              {id, %{pid: pid, via: via}} <- :ets.tab2list(@live),
+              is_binary(id),
+              via != :local,
+              do: send(pid, {:send, {:link_at, links}})
+            )
+
+        {:noreply, %{state | links: links}}
+    end
+  end
+
   def handle_info({:DOWN, ref, :process, _pid, _reason}, state) do
     case :ets.match_object(@live, {:_, %{ref: ref}}) do
       [{id, _}] ->
@@ -1131,6 +1170,11 @@ defmodule Loopyard.Machines do
     # A runner elsewhere is told where it finds this server through the
     # relay, to fall back to when it cannot reach it directly.
     if via != :local, do: send(pid, {:send, {:relay_at, state.relay}})
+    # And every address it reaches it at directly, to try in turn when the
+    # one it knows does not answer (`LoopyardRunner.LinkAt`).
+    if via != :local and state.links != [],
+      do: send(pid, {:send, {:link_at, state.links}})
+
     # Whether to keep the machine awake, as an owner last set it.
     with %Machine{awake: on} <- get(id),
          true <- awake_offered?(facts),

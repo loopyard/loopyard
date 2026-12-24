@@ -33,6 +33,21 @@ defmodule LoopyardRunner.Link do
   where its relay is as it attaches (`{:relay_at, address}`,
   `LoopyardRunner.RelayAt`), so a runner that joined at home finds it away.
 
+  The machine link may be at more than one address: the server says every
+  one it listens at as the runner attaches and whenever they change
+  (`{:link_at, addresses}`, `LoopyardRunner.LinkAt`), and the address given
+  at join (`link:`) is kept beside them. The runner dials them in turn, the
+  one that last worked first, each for its share of the 15 seconds and at
+  least five (`slice/1`), and falls back to the relay once none has come
+  up; from the relay each minute's try goes through them the same way. So
+  a server that moved to another address, or has two, is found again
+  directly by itself. The relay is still tried after 15 seconds with up to
+  three addresses, five more for each past the third: at most eight are
+  tried (the one that last worked, six the server said, the one given at
+  join), so 40 seconds at worst. Each is only a hint: what answers there is
+  held to the server's key before anything is said, and one that takes the
+  connection and never answers holds it for its share of the time only.
+
   Over Tether, what arrives is checked by `LoopyardRunner.Link.Handler`
   against `Loopyard.Wire.Shapes`, and Tether keeps each connection up
   (heartbeats, reconnects); this module chooses the way and acts on what
@@ -70,12 +85,14 @@ defmodule LoopyardRunner.Link do
   alias Loopyard.Wire
   alias Loopyard.Wire.Shapes
   alias LoopyardRunner.Link.Handler
-  alias LoopyardRunner.{Files, OS, Peek, Ports, Proc, Procs, RelayAt}
+  alias LoopyardRunner.{Files, LinkAt, OS, Peek, Ports, Proc, Procs, RelayAt}
 
   @backoff_min 500
   @backoff_max 10_000
   # How long the machine link has to come up before the relay is tried.
   @direct_ms 15_000
+  # Each of its addresses has a share of that, and at least this long.
+  @address_ms 5_000
   # How often the machine link is tried again while on the relay.
   @return_ms 60_000
   # How often the way is looked at.
@@ -116,11 +133,19 @@ defmodule LoopyardRunner.Link do
       pin: Keyword.get(opts, :pin),
       machine: Keyword.fetch!(opts, :machine),
       socket: Keyword.get(opts, :socket),
-      link: Keyword.get(opts, :link),
+      # The machine link's address given at join, never forgotten, and the
+      # ones the server said, the one that last worked first
+      # (`LoopyardRunner.LinkAt`). `link` is the one in use or being
+      # dialled; `left`, the others still to try before the relay.
+      seed: Keyword.get(opts, :link),
+      links: Keyword.get(opts, :links, []),
+      link: nil,
+      left: [],
       relay: Keyword.get(opts, :relay),
       # How long the machine link has, and how often it is tried again from
       # the relay (`@direct_ms`, `@return_ms`; shorter in tests).
       direct_ms: Keyword.get(opts, :direct_ms, @direct_ms),
+      address_ms: Keyword.get(opts, :address_ms, @address_ms),
       return_ms: Keyword.get(opts, :return_ms, @return_ms),
       unknown_ms: Keyword.get(opts, :unknown_ms, @unknown_ms),
       # What the server is called, for the lines a person reads; its
@@ -176,8 +201,10 @@ defmodule LoopyardRunner.Link do
       up: false,
       # Since when it has been dialling the way it is on without being up.
       since: now(),
-      # A dial of the machine link while on the relay: `{peer, watch, since}`.
+      # A dial of the machine link while on the relay: `{peer, watch, since,
+      # address}`, and the addresses still to try this time.
       trial: nil,
+      trial_left: [],
       next_trial: now() + Keyword.get(opts, :return_ms, @return_ms),
       # Not before then is the relay dialled again (the server said no).
       relay_again: 0,
@@ -189,6 +216,12 @@ defmodule LoopyardRunner.Link do
       # up, so an outage is a line or two in the log, not one every second.
       said: MapSet.new()
     }
+
+    state =
+      case candidates(state) do
+        [first | rest] -> %{state | link: first, left: rest}
+        [] -> state
+      end
 
     send(self(), :connect)
     Process.send_after(self(), :tick, @tick_ms)
@@ -272,10 +305,21 @@ defmodule LoopyardRunner.Link do
     do: {:noreply, attached(%{state | up: true, unknown: false})}
 
   # The machine link came up while on the relay: it is the link from now.
-  def handle_info({:tether, ref, :up}, %{trial: {peer, ref, _since}} = state) do
-    Logger.info("runner: #{where(state.link)} answers directly again; leaving the relay")
+  def handle_info({:tether, ref, :up}, %{trial: {peer, ref, _since, address}} = state) do
+    Logger.info("runner: #{where(address)} answers directly again; leaving the relay")
     state = stop(state)
-    {:noreply, attached(%{state | peer: peer, watch: ref, on: :direct, up: true, trial: nil})}
+
+    {:noreply,
+     attached(%{
+       state
+       | peer: peer,
+         watch: ref,
+         on: :direct,
+         up: true,
+         trial: nil,
+         trial_left: [],
+         link: address
+     })}
   end
 
   def handle_info({:tether, ref, :down}, %{watch: ref, up: true} = state) do
@@ -435,39 +479,68 @@ defmodule LoopyardRunner.Link do
     end
   end
 
-  # The machine link has not come up for long enough: the relay, if there
-  # is one.
-  defp fall_back(%{on: :direct, up: false, relay: relay, unknown: false} = state)
-       when relay != nil do
-    if now() - state.since > state.direct_ms do
-      Logger.warning(
-        "runner: cannot reach #{where(state.link)} directly; linking through the relay at " <>
-          where(relay)
-      )
+  # The machine link has not come up at this address for its share of the
+  # time: the next address; after the last, the relay if there is one, or
+  # round again from the first.
+  defp fall_back(%{on: :direct, up: false, unknown: false, removed: false} = state) do
+    cond do
+      now() - state.since <= slice(state) ->
+        state
 
-      state |> stop() |> dial(:relayed)
-    else
-      state
+      state.left != [] ->
+        [next | rest] = state.left
+        Logger.info("runner: no answer at #{where(state.link)}; trying #{where(next)}")
+        state |> stop() |> Map.merge(%{link: next, left: rest}) |> dial(:direct)
+
+      state.relay != nil ->
+        Logger.warning(
+          "runner: cannot reach #{tried(state)} directly; linking through the relay at " <>
+            where(state.relay)
+        )
+
+        state |> stop() |> dial(:relayed)
+
+      length(candidates(state)) > 1 ->
+        [first | rest] = candidates(state)
+        state = say(state, "no answer directly at #{tried(state)}; trying each again in turn")
+        state |> stop() |> Map.merge(%{link: first, left: rest}) |> dial(:direct)
+
+      # One address and no relay: Tether goes on dialling it.
+      true ->
+        state
     end
   end
 
   defp fall_back(state), do: state
 
-  # On the relay, the machine link is dialled now and then beside it.
-  defp try_direct(%{on: :relayed, link: link, trial: nil, unknown: false, removed: false} = state)
-       when link != nil do
-    if now() >= state.next_trial do
-      {:ok, peer} = connect(state, :direct, [])
-      %{state | trial: {peer, Tether.watch(peer), now()}, next_trial: now() + state.return_ms}
-    else
-      state
+  # On the relay, the machine link is dialled now and then beside it: each
+  # of its addresses in turn, then not again until the next minute.
+  defp try_direct(%{on: :relayed, trial: nil, unknown: false, removed: false} = state) do
+    cond do
+      state.trial_left != [] ->
+        [next | rest] = state.trial_left
+        trial(state, next, rest)
+
+      now() >= state.next_trial ->
+        case candidates(state) do
+          [first | rest] -> trial(%{state | next_trial: now() + state.return_ms}, first, rest)
+          [] -> state
+        end
+
+      true ->
+        state
     end
   end
 
   defp try_direct(state), do: state
 
-  defp end_trial(%{trial: {peer, ref, since}} = state) do
-    if now() - since > state.direct_ms do
+  defp trial(state, address, rest) do
+    {:ok, peer} = connect(%{state | link: address}, :direct, [])
+    %{state | trial: {peer, Tether.watch(peer), now(), address}, trial_left: rest}
+  end
+
+  defp end_trial(%{trial: {peer, ref, since, _address}} = state) do
+    if now() - since > slice(state) do
       Tether.unwatch(ref)
       quit(peer)
       %{state | trial: nil}
@@ -478,13 +551,38 @@ defmodule LoopyardRunner.Link do
 
   defp end_trial(state), do: state
 
-  defp end_trial(%{trial: {peer, ref, _since}} = state, :now) do
+  defp end_trial(%{trial: {peer, ref, _since, _address}} = state, :now) do
     Tether.unwatch(ref)
     quit(peer)
-    %{state | trial: nil}
+    %{state | trial: nil, trial_left: []}
   end
 
   defp end_trial(state, :now), do: state
+
+  # The machine link's addresses in the order they are tried: those the
+  # server said, the one that last worked first, then the one given at
+  # join.
+  defp candidates(state),
+    do: Enum.uniq(Enum.reject(state.links ++ [state.seed], &is_nil/1))
+
+  # How long each address has to come up: its share of `direct_ms`, and at
+  # least `address_ms`. One address has all of it, as before there were
+  # more; the relay is tried after `max(direct_ms, address_ms * n)`.
+  defp slice(state) do
+    n = max(length(candidates(state)), 1)
+    max(div(state.direct_ms, n), min(state.address_ms, state.direct_ms))
+  end
+
+  defp tried(state), do: state |> candidates() |> Enum.map_join(", ", &where/1)
+
+  # The machine link came up at `address`: it is tried first from now, and
+  # the others after it, in their order.
+  defp worked(state, address) do
+    links = Enum.take(Enum.uniq([address | state.links]), LinkAt.most() + 1)
+    if links != state.links, do: LinkAt.keep(links)
+    state = %{state | links: links}
+    %{state | left: candidates(state) -- [address]}
+  end
 
   defp relay_again(
          %{on: :relayed, peer: nil, relay: relay, unknown: false, removed: false} = state
@@ -605,18 +703,26 @@ defmodule LoopyardRunner.Link do
     end
   end
 
+  # Linked directly: that address is tried first from now on.
+  defp attached(state), do: state |> direct_worked() |> greet()
+
   # Asking through the relay again after being turned away: the server's
   # answer says whether it is in (`{:relay_at, _}` when let in), so the log
   # has the refusal once, not a line for every try.
-  defp attached(%{on: :relayed, turned_away: true} = state), do: hello(state)
+  defp greet(%{on: :relayed, turned_away: true} = state), do: hello(state)
 
   # Turned away as another version, and asking again: not news either.
-  defp attached(%{updating: updating} = state) when updating != false, do: hello(state)
+  defp greet(%{updating: updating} = state) when updating != false, do: hello(state)
 
-  defp attached(state) do
+  defp greet(state) do
     say_attached(state)
     hello(%{state | said: MapSet.new(), turned_away: false})
   end
+
+  defp direct_worked(%{on: :direct, link: link} = state) when link != nil,
+    do: worked(state, link)
+
+  defp direct_worked(state), do: state
 
   defp say_attached(state) do
     via =
@@ -910,6 +1016,42 @@ defmodule LoopyardRunner.Link do
     end
 
     %{state | relay: relay}
+  end
+
+  # Every address the server's machine link is at now. The one this runner
+  # last reached it at stays first, even when the server does not name it
+  # (a name, a forwarded port); the rest are the server's, in its order.
+  # An empty list says nothing: the runner keeps what it has. On the relay,
+  # an address it had not tried is tried now, not in a minute.
+  defp act({:link_at, texts}, state) do
+    case Enum.take(LinkAt.parse(texts), LinkAt.most()) do
+      [] ->
+        state
+
+      said ->
+        was = candidates(state)
+        first = if state.on == :direct and state.up, do: state.link, else: List.first(state.links)
+        links = Enum.uniq(Enum.reject([first | said], &is_nil/1))
+
+        if links != state.links do
+          LinkAt.keep(links)
+
+          Logger.info(
+            "runner: the server's machine link is at #{Enum.map_join(said, ", ", &where/1)}"
+          )
+        end
+
+        state = %{state | links: links}
+
+        state =
+          if state.on == :direct and state.up,
+            do: %{state | left: candidates(state) -- [state.link]},
+            else: state
+
+        if state.on == :relayed and candidates(state) -- was != [],
+          do: %{state | next_trial: now(), trial_left: []},
+          else: state
+    end
   end
 
   defp act({:port_ready, id, port, urls}, state) do

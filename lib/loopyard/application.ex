@@ -285,6 +285,7 @@ defmodule Loopyard.Application do
          :ok <- free(ip, port),
          :ok <- if(CLI.exposed?(ip), do: free(loopback(ip), port), else: :ok),
          :ok <- Links.sweep() do
+      Loopyard.Inference.Listed.open()
       Application.put_env(:loopyard, :port, port)
       # For `loopyard server link`, run beside it without --port.
       Loopyard.write_private!(Loopyard.path("port"), Integer.to_string(port))
@@ -329,8 +330,9 @@ defmodule Loopyard.Application do
         )
       )
 
-      # Several agents moved to one machine, one after another. Last:
-      # it needs everything above, and nothing needs it.
+      # Several agents moved to one machine, one after another; and every
+      # machine brought up to date, one at a time. Last: they need
+      # everything above, and nothing is started again with them.
       children =
         [
           {Single, path: server_socket(), name: Loopyard.Single},
@@ -373,7 +375,7 @@ defmodule Loopyard.Application do
           kernel_link(ip, port) ++
           remote(opts) ++
           local_runner() ++
-          [Loopyard.Moves.Queue]
+          [Loopyard.Moves.Queue, Loopyard.Updates]
 
       # rest_for_one: the endpoint (and with it every runner's socket) comes up
       # only after the things a runner's first message needs.
@@ -456,11 +458,13 @@ defmodule Loopyard.Application do
     with :ok <- free(ip, link),
          :ok <- Loopyard.PortLock.hold(link, ip) do
       Application.put_env(:loopyard, :link_port, link)
+      Application.put_env(:loopyard, :link_ip, ip)
       [{Loopyard.RunnerLink, {:network, ip, link}}]
     else
       {:error, text} ->
         Logger.warning("machine link: not listening, so no other machine can join: #{text}")
         Application.delete_env(:loopyard, :link_port)
+        Application.delete_env(:loopyard, :link_ip)
         []
     end
   end

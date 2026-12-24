@@ -19,11 +19,12 @@ defmodule LoopyardWeb.SoftwareLine do
   gets there, as a forwarded port of it sends people here to find out.
   """
   use Phoenix.Component
-  import LoopyardWeb.UI.Look, only: [tone_class: 1, quiet_class: 0]
-  import LoopyardWeb.UI, only: [button: 1]
+  import LoopyardWeb.UI.Look, only: [tone_class: 1]
 
   @doc """
-  What to say: `%{line, tone, action, confirm, detail}`, or nil.
+  What to say: `%{line, tone, action, confirm, detail}` (and `rest: true`
+  when nothing is on the move), or nil. The Machines pages show it
+  through `LoopyardWeb.UpdateLine`, which owns the one thing to press.
   `kernel` is `Loopyard.Kernels.get/1`'s (or nil), `update` the runner's
   "update" fact (or nil), `bundle` this server's (`Loopyard.Bundle.current/0`),
   `server` what this Loopyard is called, `name` the machine's; `ports?`
@@ -88,13 +89,7 @@ defmodule LoopyardWeb.SoftwareLine do
        when is_integer(n) and n > 0 do
     asks = if n == 1, do: "an answer to a request", else: "answers to #{n} requests"
 
-    %{
-      say("Update ready, waiting for #{asks} on #{name}")
-      | action: {"now", "Update now"},
-        confirm:
-          "Update now? Its agents keep running, but a request still waiting for an answer " <>
-            "is cut and must be asked again."
-    }
+    %{say("Update ready, waiting for #{asks} on #{name}") | action: {"now", "Update"}}
   end
 
   defp program(%{"state" => "ready"}, name, _kept),
@@ -137,7 +132,7 @@ defmodule LoopyardWeb.SoftwareLine do
         say("Starting #{label.(hash)}" <> kept_running(kept))
 
       {:good, hash} ->
-        say("Running #{label.(hash)}")
+        rest("Running #{label.(hash)}")
 
       {:rolled_back, _from, to, why} when is_binary(to) ->
         %{say("Went back to #{label.(to)}: #{why}", :warn) | action: {"retry", "Try again"}}
@@ -155,14 +150,16 @@ defmodule LoopyardWeb.SoftwareLine do
         say("Starting #{label.(running)}" <> kept_running(kept))
 
       nil when is_binary(running) ->
-        say("Running #{label.(running)}")
+        rest("Running #{label.(running)}")
 
       nil ->
-        say("Checked in")
+        rest("Checked in")
     end
   end
 
-  defp waiting(n, name) do
+  # Waiting for its agents: what `LoopyardWeb.UpdateLine` turns into Behind,
+  # with Update to press (`Loopyard.Updates` drains them first).
+  defp waiting(n, _name) do
     agents =
       case n do
         nil -> "the agents"
@@ -170,20 +167,11 @@ defmodule LoopyardWeb.SoftwareLine do
         n -> "#{n} agents"
       end
 
-    %{
-      say("Update ready, waiting for #{agents}")
-      | action: {"now", "Update now"},
-        confirm:
-          if(n == 1,
-            do:
-              "Update now? The agent running on #{name} will be stopped. It keeps its " <>
-                "conversation and starts again with its next message.",
-            else:
-              "Update now? The #{if n, do: agents, else: "agents"} running on #{name} will be " <>
-                "stopped. Each keeps its conversation and starts again with its next message."
-          )
-    }
+    %{say("Update ready, waiting for #{agents}") | action: {"now", "Update"}}
   end
+
+  # At rest on what it runs: nothing is on the move.
+  defp rest(line), do: Map.put(say(line), :rest, true)
 
   defp say(line, tone \\ nil), do: %{line: line, tone: tone, action: nil, confirm: nil}
 
@@ -211,32 +199,6 @@ defmodule LoopyardWeb.SoftwareLine do
   def line(assigns) do
     ~H"""
     <span data-software-line class={@words.tone && tone_class(@words.tone)}>{@words.line}</span>
-    """
-  end
-
-  attr :id, :string, required: true, doc: "the machine's id"
-  attr :words, :map, required: true, doc: "`words/7`'s"
-  attr :owner?, :boolean, required: true
-
-  @doc "The line, its detail and its one action, for a machine's own page."
-  def block(assigns) do
-    ~H"""
-    <div id="machine-update" class="max-w-2xl space-y-near px-mid pt-major">
-      <p id="machine-update-line" class={["text-body", tone_class(@words.tone)]}>{@words.line}</p>
-      <p :if={@words.detail} id="machine-software" class={["text-meta", quiet_class()]}>
-        {@words.detail}
-      </p>
-      <.button
-        :if={@owner? and @words.action}
-        id="machine-update-action"
-        phx-click="update"
-        phx-value-id={@id}
-        phx-value-how={elem(@words.action, 0)}
-        data-confirm={@words.confirm}
-      >
-        {elem(@words.action, 1)}
-      </.button>
-    </div>
     """
   end
 end

@@ -507,6 +507,51 @@ on real Macs in F 9.
 5. **The log.** `grep screen <home>/server.log`: one line at each open,
    refusal and end, with who, which machine, how long and why. No bytes.
 
+## I. Update all machines
+
+The pass of `docs/loopyard-v2.md`, "Update all machines", for real: a
+throwaway server (`--lan`, its own port and range, `HOME`, `--home` and
+`XDG_DATA_HOME` in `/tmp`) and two machines joined as in A 4 with scratch
+`HOME` and `XDG_DATA_HOME`. The coding agent is the stand-in
+(`test/support/fake_claude`), as versions of Claude Code kept in each
+home's `.local/share/loopyard-tools/claude/VERSION/claude` (a two-line
+script that sets `FAKE_CLAUDE_VERSION` and runs it), with an account
+whose token is not real (as `demo/seed.py` writes one). Which version
+every machine runs is the pin in the server's `settings.json`
+(`agent_versions.claude.pin`, with `checked` set to now for each piece so
+the server looks for no real release); the file is read every time, so
+editing it names another.
+
+1. **One by one, and each carries on.** Agents on every machine: one
+   mid-turn (`slow …`), one with a sub-agent (`sub …`), one between
+   turns, one waiting on a question (`ask …`). Name a newer version: every
+   row says "Behind: Claude Code V" and the pass line "3 of 3 machines are
+   behind". Update all machines: the pass line counts "Updating NAME, n of
+   3 done", the server's own machine first, then as they joined; the row
+   at work says "Draining 1 agent". Each working agent's record has the
+   interrupt, "Asked the agent for a note of where it is, before the
+   update", its answer, "Stopped for an update of its machine. …", a start
+   with `resume: true` on the new version in the same session, and "Told
+   the agent the update is done, and to carry on". The one with a
+   sub-agent is given a minute first. The one waiting keeps its process
+   and its request, and answers afterwards.
+2. **Written meanwhile.** A message sent to an agent being drained shows
+   as "Sent after the update" and is delivered after it carries on (and
+   after a server restart, if one falls in between).
+3. **The second machine stops it.** On the second machine only, the next
+   version is a script that exits 1. Name it, Update all machines: the
+   first machines move and their agents carry on; the second is drained,
+   its runner says the version does not run, the pass line turns amber
+   "Stopped at NAME: Claude Code V is not ready: It is there, but does not
+   run. 2 of 3 up to date" and its agent is not left held.
+4. **Try again.** Put that version right on the second machine and press
+   Try again on its page: its runner asks the version afresh, the pass is
+   done within seconds and the agent carries on on it.
+5. **A new bundle meanwhile.** Package again with a change in runner code
+   and restart the server on it: `mix package` names the same kernel and
+   another bundle; each machine takes it by itself as it attaches, its
+   agents mid-turn kept by their keepers (no pass is needed for that).
+
 ## In the automated suite
 
 What the checks above prove by hand, the suite proves on every run
@@ -531,7 +576,12 @@ loopback.
 | `upgrade_trial_test.exs` | The real launcher, packed as `mix package` packs it, around a stand-in Erlang: a new program that ends at once is gone back from at the next start, once, under five restarts; one never acknowledged is ended at its deadline and gone back from; one killed mid-trial is gone back from, and the old watch leaves the next trial alone; one acknowledged takes the place with the old kept and the watch doing nothing; a switch cut short is finished; only `runner start` tries; a missing program is refused. |
 | `machine_upgrade_test.exs` | Over the real link: a machine on another build takes the server's, stages it and stops to switch when idle; on the server's build nothing is offered; with a process running it waits and says how many, switching when it ends, or at once on Update now; a refused build is said and not taken until Try again; another build than the one refused is taken; a build on trial is acknowledged and becomes the program; a 24 MB transfer cut on the wire resumes and arrives whole; a runner with no build in its hello is sent nothing new; the offer is by size and hash; a runner on trial is told it is good. |
 | `machine_link_security_test.exs`, "a machine's program" | Parts go only to a machine let in by its key on the link (direct or relayed), never to a run turned away or the local runner, and only of a build held here; a runner with another server's pin takes nothing; bytes that do not match the link's hash are not kept, not run, and refused; what is staged is 0700/0600 and a link at the staging paths is not written through. |
-| `machine_update_page_test.exs` | The build in What it is; the update line only when there is something to say, calm while taking or switching, Update now with the agents it stops (one or many), Updating rather than Offline while it is away switching, failure in amber with Try again, ready for a start by hand, and nothing to press for a member. |
+| `machine_update_page_test.exs` | The build in What it is; behind on this server's build with the one Update (which says what happens to its agents), calm while taking or switching, Updating rather than Offline while it is away switching, failure in amber with Try again, ready for a start by hand, and nothing to press for a member. |
+| `pass_test.exs` | The pass alone: one machine at a time in order through its three steps, a machine up to date not touched, a failure stops it after its agents are picked up, passed over and catching up on attach (also after it is done), passed over for an answer or a turn, machines removed, and read back from disk at every step. |
+| `agent_pause_test.exs` | With the real runner link and the stand-in for Claude: a working agent leaves a note, stops and carries on in the same session; what is written meanwhile is delivered after, in order; a sub-agent's while; a background command named after; an approval left as it is with the same request; one that will not settle stopped as it is; between turns; no process; never mid-turn in quiet mode; picked up before it settled; held across its server starting again. |
+| `updates_test.exs` | The pass as `Loopyard.Updates` runs it over stand-in machines: order, each step waited for, three machines with the second failing, a machine that does not come back, not linked and catching up, one machine by hand, passed over for an answer, by itself only after the set time and never mid-turn, and started again mid-pass. |
+| `updates_machine_test.exs` | The real steps on the test machine: behind on a named Claude Code, an agent mid-turn drained and picked up on the new version in the same session, one waiting on an approval left with the same request, a version that does not run stops the pass, an agent that will not settle. |
+| `machines_update_page_test.exs`, `update_line_test.exs` | Each machine's line and the pass's line, as words and on the page: behind and up to date, Update all machines over three stand-in machines with the second going back, a machine with a working agent through draining, switching and up to date, a member cannot press, and the agent's page while held. |
 | `runner/test/fetch_test.exs` | Held to a key, the runner sends nothing over plain http (a fake listener receives zero bytes), for a fetch, a download and a join. |
 | `pages_test.exs` | A member cannot make a command, re-key or remove a machine, nor allow or turn away one asking (and sees it waiting for an owner); Add a machine shows its command as it opens, the same one on reload, in two tabs and for a reconnect, at Allow when reopened while its Mac asks, a new one once answered, and replaces one that ran out by itself; the request is one line of facts and one quiet key line, no tiles, and Allow moves it on to joined with Start an agent, which opens the form on that machine at `~/` with its box taken and the one line that the project must already be there; a machine asking is the column's row over a phone's Home and places; one name on Home, the column and Add a machine; a removed machine is said at the top of the list; a hostile Host is only ever text in the join script; the script cut short runs nothing. |
 | `machine_link_security_test.exs`, "a machine is allowed by hand" | An unallowed key is refused at the link, is no machine and learns only that it waits (and only with both its code and its key); Allow lets in the key that asked and no other; a second key with the same code is turned away; Not mine is heard and keeps nothing; a request runs out after an hour; a member cannot allow or refuse; at most ten ask at once; the wait is held, not hot, and ends at once on an answer; a line to set a machine up again asks too. The join over https through the recording proxy: asking, waiting and the Allow cross with nothing readable. |
@@ -540,7 +590,7 @@ loopback.
 | `kernel_link_test.exs` | A kernel is offered the server's bundle and its parts reassemble to the offered hash; `:keep` when it runs that bundle or the server has none; hellos, parts and steps out of the contract's bounds are not understood or dropped; steps reach `Loopyard.Kernels`; a bundle on trial is told good only once the runner says it runs it; a retry is offered once, when asked; a kernel gone shows as away; an unknown key is refused; through the relay it is served alike, and not at all while remote access is unpaid. |
 | `kernel_not_known_test.exs` | The real kernel through the recording proxy: a removed machine's key (removed while away, or removed while attached and started again with the key put back) is said once in the runner's words and not dialed again for the five minutes (none in 8 s; one when the wait is over, refused again, nothing more said); a known kernel is linked again within 7 s of the kernel link's listener being killed and started again. `keel/test/node_test.exs` holds the same generically, and that an unreachable mothership is never taken for one that does not know the node. |
 | `bundle_test.exs` | Cut twice from one build, the same bytes; the manifest names the runner and its libraries less the kernel's, the entry, the wire version and the kernel build the beams on disk make (equal to the loaded kernel's); protocols consolidated; served parts are the bundle. |
-| `kernel_pages_test.exs` | Each state in one line on a machine's page and in the list, amber only for went back and did not take; waiting with Update now, went back with Try again; live as it changes, "Waiting to hear from" when gone; the server's own bundle named; no line without a kernel. |
+| `kernel_pages_test.exs` | Each state in one line on a machine's page and in the list, amber only for went back and did not take; waiting with Update, went back with Try again; live as it changes, "Waiting to hear from" when gone; the server's own bundle named; Up to date without a kernel. |
 | `keel/test` (`cd keel && mix test`) | Generic, with an example mothership and bundle: the contract's guards; the store (atomic installs, modes, links, a hostile manifest, a bundle too large refused before unpacking, a leftover trial rolled back, refusals kept, a file made only if absent); the transfer (hash mismatch, cut and resumed, links); the loader (the consolidation traps, no application, module or non-protocol the kernel has, the code path confined); the node (first boot, waiting for idle and Update now, a crash goes back and is not fetched again until a retry, the health gate, a bundle for another kernel not offered, runs from disk with no mothership, the seed, dialing only once the host gives a way); the mothership (keep, run, refused, parts in range, a progress flood thinned); one-shot commands from disk; no options in a dial's error. |
 | `kernel/test` (`cd kernel && mix test`) | Loopyard's layer: what it reads of the runner's command line and folder (a link or a large file is not read), the ways (the kernel link beside the machine link, the relay by ALPN), none for the server's own runner, none before the machine is one and no key made, two making the key at once hold one. |
 | `local_runner_streams_test.exs` | The server's own runner left over from a build whose Tether speaks only revision 5 is replaced as it attaches, once (`LocalRunner.outdated/1` called one time), and the one that speaks revision 6 is kept; the socket file's, the machine link's and the relayed listeners all take 128 streams and hold 2 MB of each; a stream the server opens on the socket file reaches the runner's `handle_stream/2` (refused there only as no such port is open), and one of another shape is `:not_understood`. |
@@ -605,3 +655,8 @@ loopback.
 | 2026-12-21 | G 6, 7 | pass | Turn off in a second tab ended the first ("Terminal is turned off for …", log "ended after 12s: off"); a machine joined with Without a terminal said Set up without it, no switch, and its page said how to change it |
 | 2026-12-21 | G 8 command line | pass | own machine and the scratch one: prompt, `30 100` in 15 to 17 ms, resize to `45 120` seen, `exit 5` gave 5, `icanon` and `echo` after; unknown name listed both machines, exit 1; a new bundle (ea2943e1) for the same kernel was taken by the scratch machine with no program |
 | 2026-12-21 | G 9 log | pass | "terminal … opened on … by this Mac's command line" and "… ended after 1s: the shell exited (5)"; no bytes |
+| 2026-12-23 | I 1 update all, one by one | pass | packed program, throwaway server on 5710, its own machine and two scratch machines, five stand-in agents on Claude Code 1.0.0; 1.1.0 named, Update all machines: own machine and the first scratch one each drained, proven and picked up within 3 s, the third after the minute its sub-agent was given; every working agent left its note, started again with `resume: true` on 1.1.0 in the same session and was told to carry on; the agent waiting on a question kept its process and request and answered after four passes, three bundle changes and four server restarts |
+| 2026-12-23 | I 2 written meanwhile | pass | "Sent after the update" on the agent's page while it drained; delivered when it carried on |
+| 2026-12-23 | I 3 the second machine stops it | fail, fixed, pass | 1.2.0 exits 1 on the last machine only: the first two moved and carried on, the pass stopped there with "2 of 3 up to date". Found: the process started for the pick up ended at once and its agent stayed "Updating" for the five minutes the pick up may take (fixed: `Pause.ended/1` at `:starting`); the proof could be read from what the runner said of the version before (fixed: a version there and not yet spoken for is waited on); the line said "Went back:" of a version that had gone nowhere |
+| 2026-12-23 | I 4 try again | fail, fixed, pass | a version that did not run was asked again only after ten minutes (fixed: asked afresh when the server names its versions again, and Try again waits for that answer); then: version put right, Try again, done in 3 s, the agent on 1.2.0 in the same session |
+| 2026-12-23 | I 5 a new bundle meanwhile | pass | four builds, kernel 4fcf296b each time, bundles ddd7c8bf, 8b98d8b1 (twice: a server-only change cut the same bundle) and b9a01d6c (the runner change of I 4); both scratch machines got, tried and called each good as they attached with agents mid-turn, which went on |

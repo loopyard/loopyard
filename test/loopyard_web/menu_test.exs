@@ -11,10 +11,10 @@ defmodule LoopyardWeb.MenuTest do
     html =
       render_component(&menu_choice/1,
         on: true,
-        inner_block: [%{inner_block: fn _, _ -> "Opus 5.5" end, __slot__: :inner_block}]
+        inner_block: [%{inner_block: fn _, _ -> "Opus 5.6" end, __slot__: :inner_block}]
       )
 
-    {words, _} = :binary.match(html, "Opus 5.5")
+    {words, _} = :binary.match(html, "Opus 5.6")
     {tick, _} = :binary.match(html, "<svg")
     assert words < tick
   end
@@ -47,12 +47,12 @@ defmodule LoopyardWeb.MenuTest do
     assert html =~ "Most capable, for complex work"
 
     assert LoopyardWeb.Models.model_line(
-             [%{value: "opus", description: "Opus 5.5 · Most capable, for complex work"}],
+             [%{value: "opus", description: "Opus 5.6 · Most capable, for complex work"}],
              "opus"
            ) == "Most capable, for complex work"
 
     # Listed with no word about it: our own line for the same model.
-    assert LoopyardWeb.Models.model_line([%{value: "opus", title: "Opus 5.5"}], "opus") ==
+    assert LoopyardWeb.Models.model_line([%{value: "opus", title: "Opus 5.6"}], "opus") ==
              "Best for everyday, complex tasks"
 
     assert LoopyardWeb.Models.model_line([%{value: "x", title: "Alder 2"}], "x") == nil
