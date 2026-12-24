@@ -1006,7 +1006,12 @@ restart that brings new files reloads the page; the id and the count are
 kept for the tab (sessionStorage), and the page loaded anew is given the
 last 1 MiB the shell wrote again (the keeper keeps 4 MiB), which draws
 the screen it had. A shell the machine no longer has is said ("no longer
-has that shell") and Reconnect opens a new one. Runners open no
+has that shell") and Reconnect opens a new one; a page loaded anew
+opens a new one without a word. A socket that fell back to long-poll
+while the server was away (the page does that by itself after three
+seconds) gets the shell's bytes as base64 (`ob`), since long-poll carries
+no binary frame to a page. A machine not linked just now is not a page
+without a terminal: its socket says so, with Reconnect. Runners open no
 streams, so a machine's key cannot open a shell anywhere, its own machine
 included.
 

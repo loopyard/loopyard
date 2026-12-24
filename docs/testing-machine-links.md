@@ -476,6 +476,14 @@ Sign in as the owner in a browser of its own (`agent-browser --session …
 9. **The log.** `grep terminal <home>/server.log`: one line at each open
    and end, with who, which machine, how long and why. None of what was
    typed or shown.
+10. **The server restarts under it.** With `top` running in a terminal on
+   a joined machine, `server stop` and start it again. The page is not
+   reloaded: it says the link to Loopyard dropped, then `top` goes on
+   drawing where it was, in the same shell (`echo $$` before and after).
+   The server's log says "asked for again … from byte N" and "taken up
+   again … from byte N". Reload the page while the server is away or
+   just back: the same shell, its last screens drawn again. A reload
+   after the shell is gone (more than two minutes) opens a new one.
 
 ## H. Screen sharing
 
@@ -561,6 +569,58 @@ editing it names another.
    back ("went back to …: its entry raised UndefinedFunctionError"), the
    pass line turns amber "Stopped at NAME: …; the rest were not touched",
    and the other machines' logs show no fetch at all.
+
+## J. The real coding agents through a restart
+
+The real Claude Code and the real Codex (through codex-acp), with no
+account: a stand-in for their APIs on loopback
+(`python3 test/support/fake_inference_api.py PORT LOG`), which decides a
+turn by the person's words: `use ports` calls Loopyard's `list_ports`,
+`use confirm` calls `confirm` (a card on the server's page), `slow N`
+says nothing for N seconds, anything else is echoed. A throwaway server
+as in I, with `HOME`, `--home` and `XDG_DATA_HOME` under `/tmp`; never
+the owner's `~/.claude` or `~/.codex`.
+
+- **Claude Code.** An account whose token is not real (as
+  `demo/seed.py` writes one), and in the scratch `HOME`
+  `.claude/settings.json` with `{"env": {"ANTHROPIC_BASE_URL":
+  "http://127.0.0.1:PORT", "ENABLE_TOOL_SEARCH": "false"}}`: the child's
+  environment carries only `HOME` and a few more, so the address goes in
+  by its own settings; without the second, Claude Code keeps MCP tools out
+  of the request until it has searched for them, which a stand-in does
+  not do. The binaries are copies of real versions in the scratch
+  `HOME`'s `.local/share/loopyard-tools/claude/VERSION/claude` (a version
+  that is not there is fetched from the maker, which needs no account).
+- **Codex.** An account of kind `codex` whose key is not real, and
+  `openai_base_url = "http://127.0.0.1:PORT/v1"` in
+  `<server home>/runner/codex/<account>/config.toml`. This Codex first
+  tries a WebSocket and says it fell back; it keeps MCP tools out of the
+  request and calls them from JavaScript given to its `exec` tool
+  (`tools.mcp__loopyard__confirm(...)`), and asks a model to review each
+  such call first, which the stand-in allows in the shape it asks for.
+
+1. **Before.** A message to each agent is echoed; `use ports` answers "No
+   ports are open in Loopyard for this agent."; `use confirm` puts the
+   card on the agent's page, and Approve gives the agent "Approved: …".
+2. **A new runner adopts it.** Kill the machine's runner (a pid this run
+   started): the next one logs "took back N processes from their
+   keepers". Ninety seconds later the page has no "lost its Loopyard
+   tools" line, `use confirm` works as in 1, and the record shows no new
+   start and the same session id.
+3. **A version move between turns.** Name another version that is there
+   (`agent_versions.<kind>.pin`): the record says "Moving from … to …,
+   the version every machine runs, between turns", a start with `resume:
+   true`, the same session id, and 1 holds again.
+4. **A drain, a switch and a pick up.** With the agent in a `slow` turn,
+   name a version the machine does not have and press Update all
+   machines: "Letting 1 agent finish its turn" with Stop now; pressed,
+   the record has the interrupt, the note asked for, "Stopped for an
+   update of its machine. The agent left a note first.", a start with
+   `resume: true` on the new version in the same session, and "the
+   update is done". 1 holds again.
+5. **The runner's own code.** I 5 with these agents on the server's own
+   machine and on a joined one, one of them mid-turn: afterwards no new
+   start in any record, and 1 holds for each.
 
 ## In the automated suite
 
@@ -670,3 +730,8 @@ loopback.
 | 2026-12-23 | I 3 the second machine stops it | fail, fixed, pass | 1.2.0 exits 1 on the last machine only: the first two moved and carried on, the pass stopped there with "2 of 3 up to date". Found: the process started for the pick up ended at once and its agent stayed "Updating" for the five minutes the pick up may take (fixed: `Pause.ended/1` at `:starting`); the proof could be read from what the runner said of the version before (fixed: a version there and not yet spoken for is waited on); the line said "Went back:" of a version that had gone nowhere |
 | 2026-12-23 | I 4 try again | fail, fixed, pass | a version that did not run was asked again only after ten minutes (fixed: asked afresh when the server names its versions again, and Try again waits for that answer); then: version put right, Try again, done in 3 s, the agent on 1.2.0 in the same session |
 | 2026-12-23 | I 5 a new bundle meanwhile | pass | four builds, kernel 4fcf296b each time, bundles ddd7c8bf, 8b98d8b1 (twice: a server-only change cut the same bundle) and b9a01d6c (the runner change of I 4); both scratch machines got, tried and called each good as they attached with agents mid-turn, which went on |
+| 2026-12-23 | J 1 to 5, Claude Code | pass | real Claude Code 2.1.346, 2.1.357 and 2.1.340 against the stand-in API, a throwaway server on 6810: `list_ports` and `confirm` (card, Approve, "Approved: Fake deploy") before and after a killed runner (three times), a move 2.1.346 to 2.1.357 between turns, a drain mid-turn with Stop now onto 2.1.340 (fetched from the maker), and two rolls of new runner code, on the server's own machine and on a joined kernel machine with a turn running; one session id each throughout, no "lost its tools" line |
+| 2026-12-23 | J 1 to 5, Codex | pass, one found and fixed | real codex-acp 2.16.1 and 2.17.0 (Codex 0.179.0): the same through a killed runner, a move 2.16.1 to 2.17.0 between turns and both rolls, one session id. The drain mid-turn ran (interrupt, note, stop, pick up with `resume: true`), but the switch stopped the pass with "Codex 2.16.1 is not ready: npm notice is not a version": npm's own notice after the version was read as the version (fixed, `Tools.Codex.npm_version/2`) |
+| 2026-12-23 | I 5 one machine at a time | pass | three builds in turn: about 20 s after the server started the pass went the server's own machine, the first joined, the second, each attached on the new build before the next was offered it (logs: the second's "getting" follows the first's "attached"); 72 s and 49 s for three machines on a Mac at load 190, where the packed `runner mcp` check took 8 s instead of 0.3 |
+| 2026-12-23 | I 6 a broken bundle | pass | entry `LoopyardRunner.NotThereAtAll`: the first joined machine got it and "went back to 069379d0a663: its entry raised UndefinedFunctionError" 0.6 s later, attached again in 1.1 s; the second machine's log has no "getting" at all; the page: "Stopped at …: It went back from 2.0.0-dev: its entry raised UndefinedFunctionError. 1 of 3 up to date; the rest were not touched", that machine "Went back to 069379d0", the other "Behind: software 2.0.0-dev" |
+| 2026-12-23 | G 10 the server restarts under a terminal | fail, fixed, pass | `top` in a terminal on a joined machine, the server stopped and started: found that the page took the shell up but drew nothing, because its socket had fallen back to long-poll while the server was away and long-poll carries no binary frame to a page (fixed: `ob`, base64), and that the page lost its terminal when it came back before the machine had linked (fixed: not linked is no longer a page without a terminal). Then: taken up from byte 29644 four seconds after the start, `top`'s clock running, shell pid 9442 before and after, and again through that machine's bundle switch |
