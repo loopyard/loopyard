@@ -237,7 +237,7 @@ defmodule LoopyardWeb.UpdateLineTest do
     words = &LoopyardWeb.SoftwareLine.words(kernel, nil, &1, "Studio", "Mini")
 
     # While the bundle it went back from is still the one offered: amber.
-    assert %{line: "Went back to a1a1a1a1: it did not start", tone: :warn} =
+    assert %{line: "Went back from 2.0.9 (b2b2b2b2) to a1a1a1a1: it did not start", tone: :warn} =
              words.(%{hash: bad, name: "2.0.9"})
 
     # A deploy offers the one it runs: found in a real run, where the row

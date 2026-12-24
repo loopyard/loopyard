@@ -926,7 +926,8 @@ defmodule LoopyardWeb.MachinesLive do
       Flow.name(),
       m.machine.name,
       not stuck_without_ports?(m),
-      m.kept
+      m.kept,
+      if(m.attached, do: (m.vitals || %{})["software"])
     )
   end
 
@@ -1751,6 +1752,7 @@ defmodule LoopyardWeb.MachinesLive do
                  do: LoopyardWeb.UpdateLine.stops_words(plan),
                  else: (_ -> nil)
           }
+          history={LoopyardWeb.SoftwareLine.history(@kernels[@m.machine.id], @bundle)}
         />
         <div :if={@m.attached} class="max-w-2xl">
           <.rows>

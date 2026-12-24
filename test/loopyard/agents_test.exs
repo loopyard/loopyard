@@ -535,6 +535,35 @@ defmodule Loopyard.AgentsTest do
     assert Process.alive?(pid)
   end
 
+  # On a real machine, 2026-12-24: a line printed as the link came back was
+  # taken before the ones held while it was down, which were then let go.
+  test "a line that comes ahead of the ones held while the link was down loses none", ctx do
+    agent = agent(ctx)
+    :ok = Agents.send_message(agent.id, "hello")
+    ready(agent.id)
+
+    [{pid, _}] = Registry.lookup(Loopyard.Agents.Registry, agent.id)
+    %{proc: proc, seq: seq} = :sys.get_state(pid)
+    say = &GenServer.cast(pid, {:runner, {:output, proc, seq + &1, "said #{&1}"}})
+    said = fn -> agent.id |> log() |> then(&Regex.scan(~r/said (\d+)/, &1)) end
+    nth = fn -> :sys.get_state(pid).seq - seq end
+
+    say.(4)
+    say.(5)
+    assert nth.() == 0
+    for n <- 1..5, do: say.(n)
+    assert nth.() == 5
+    assert for([_, n] <- said.(), do: String.to_integer(n)) == [1, 2, 3, 4, 5]
+
+    # Some the runner let go of itself: what it still has is taken.
+    say.(12)
+    assert nth.() == 5
+    for n <- 9..13, do: say.(n)
+    assert nth.() == 13
+  end
+
+  defp log(id), do: File.read!(Loopyard.path(["agents", id, "log.jsonl"]))
+
   test "a line the server cannot read is set aside, said so, and not sent again", ctx do
     agent = agent(ctx)
     :ok = Agents.send_message(agent.id, "hello")

@@ -280,7 +280,7 @@ defmodule Loopyard.WireWatch do
   end
 
   defp protocol(:machine), do: Loopyard.Wire.Shapes.protocol()
-  defp protocol(:kernel), do: LoopyardKernel.protocol()
+  defp protocol(:kernel), do: LoopyardLink.protocol()
 
   defp put(id, which, link), do: :ets.insert(@table, {{id, which}, link})
 

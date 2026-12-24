@@ -4,11 +4,17 @@
 # among the user's program data; every run after starts from it at once.
 # Each build unpacks to its own folder, so a runner started by an older build
 # keeps what it is running from.
+#
+# On Linux the file is this script with the copy after it. On a Mac it is a
+# signed native program carrying both (rel/macos/loopyard.c), which becomes
+# this script, and says where in the file the copy is (LOOPYARD_PAYLOAD).
 set -eu
 
 id="@ID@"
 dir="${XDG_DATA_HOME:-$HOME/.local/share}/loopyard"
 root="$dir/$id"
+payload="${LOOPYARD_PAYLOAD:-}"
+unset LOOPYARD_PAYLOAD
 
 # The program names itself, so that the server can start its runner as
 # `loopyard runner start`. A program on trial (below) is named for the place
@@ -82,7 +88,9 @@ trial() {
     (
       sleep "$wait_s"
       if grep -qx "claim=$claim" "$t.trying" 2>/dev/null && mv "$t.trying" "$t.expired" 2>/dev/null; then
-        printf 'reason=%s\n' "the server did not acknowledge it within $wait_s seconds" >>"$t.expired"
+        # The new program may have said itself what it waited for.
+        grep -q '^reason=' "$t.expired" ||
+          printf 'reason=%s\n' "the server did not acknowledge it within $wait_s seconds" >>"$t.expired"
         kill -TERM "$pid" 2>/dev/null || exit 0
         sleep 20
         kill -KILL "$pid" 2>/dev/null || true
@@ -105,21 +113,18 @@ if [ ! -f "$root/.unpacked" ]; then
   tmp="$dir/.unpacking-$id-$$"
   rm -rf "$tmp"
   mkdir "$tmp"
-  tail -n +@PAYLOAD_LINE@ "$0" | tar -xzf - -C "$tmp"
+  if [ -n "$payload" ]; then
+    tail -c "+$((${payload% *} + 1))" "$0" | head -c "${payload#* }" | tar -xzf - -C "$tmp"
+  else
+    tail -n +@PAYLOAD_LINE@ "$0" | tar -xzf - -C "$tmp"
+  fi
   : >"$tmp/.unpacked"
   # Whoever finishes first provides the copy. A second start that unpacked at
   # the same moment throws its own away.
   if [ -e "$root" ]; then rm -rf "$tmp"; else mv "$tmp" "$root" 2>/dev/null || rm -rf "$tmp"; fi
 
-  # Copies left by earlier builds go, except one that something still runs
-  # from (a runner outlives the server that started it, upgrades included).
-  if command -v pgrep >/dev/null 2>&1; then
-    for old in "$dir"/*/; do
-      old="${old%/}"
-      [ "$old" = "$root" ] && continue
-      pgrep -f "$old/" >/dev/null 2>&1 || rm -rf "$old"
-    done
-  fi
+  # Copies left by earlier builds stay until this one was called good: the
+  # program takes them away then, all but a few (`LoopyardRunner.Programs`).
 fi
 
 export LOOPYARD_EXE
@@ -138,9 +143,9 @@ export ERL_CRASH_DUMP_SECONDS=0
 # times sooner than loading all of it up front.
 #
 # The runner and what it starts run as the machine's kernel: the kernel's
-# boot script loads only the runtime, Tether and the kernel (`keel`,
-# `loopyard_kernel`), never this program's own runner, and the kernel runs
-# the runner bundle it holds: the server's, or the one packed here
+# boot script loads only the runtime and the boot layer (`keel`,
+# `loopyard_kernel`), never this program's own runner, and the boot layer
+# runs the layers it holds: the server's, or the ones packed here
 # (`LoopyardKernel`). Everything else is the whole program.
 boot=start
 kernel=""
@@ -150,8 +155,14 @@ case "${1:-} ${2:-}" in
     kernel="-loopyard_kernel boot true"
     ;;
 esac
+
+# What stays in front of the runtime, where there is one: on a Mac, the
+# program macOS knows as Loopyard (rel/macos/loopyard.c). On Linux the runtime
+# itself; a unit file names it there.
+front="$root/Loopyard.app/Contents/MacOS/Loopyard"
+[ -x "$front" ] || front=""
 # shellcheck disable=SC2086
-exec "$root/erts-@ERTS@/bin/erl" -noshell +Bd +fnu -mode interactive \
+exec ${front:+"$front"} "$root/erts-@ERTS@/bin/erl" -noshell +Bd +fnu -mode interactive \
   -kernel standard_io_encoding unicode $kernel \
   -boot "$root/releases/@VSN@/$boot" -boot_var RELEASE_LIB "$root/lib" \
   -config "$root/releases/@VSN@/sys" \

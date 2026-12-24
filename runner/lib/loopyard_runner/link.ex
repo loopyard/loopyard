@@ -253,6 +253,8 @@ defmodule LoopyardRunner.Link do
 
   def handle_info(:connect, state), do: {:noreply, state}
 
+  def handle_info(:promote, state), do: {:noreply, promote(state)}
+
   def handle_info(:look_for_updates, state) do
     Process.send_after(self(), :look_for_updates, @look_ms)
     link = self()
@@ -922,24 +924,14 @@ defmodule LoopyardRunner.Link do
 
   defp act({:restart, _build, _how}, state), do: state
 
-  # The server saw this build attach: if it is on trial, it is the program now.
+  # The server saw this build attach. It says so within a second, and a
+  # program that ends soon after is to be gone back from: on trial, it is
+  # the program once it has stayed up for a while. (The trial's own end is
+  # minutes away, `LoopyardRunner.Upgrade`.)
   defp act({:build_good, build}, %{build: build} = state) do
-    if upgradable?(state) and LoopyardRunner.Upgrade.on_trial?(state.exe, build) do
-      case LoopyardRunner.Upgrade.promote(state.exe) do
-        :ok ->
-          Logger.info(
-            "runner: the server acknowledged build #{build}; it is this machine's program now " <>
-              "(the one before is kept as #{LoopyardRunner.Upgrade.previous(state.exe)})"
-          )
-
-          send_term(state, {:update, %{}})
-
-        {:error, text} ->
-          Logger.warning("runner: build #{build} was acknowledged, but #{text}")
-          state
-      end
-    else
-      state
+    case Application.get_env(:loopyard_runner, :settle_ms, 30_000) do
+      0 -> promote(state)
+      ms -> Process.send_after(self(), :promote, ms) && state
     end
   end
 
@@ -1191,7 +1183,8 @@ defmodule LoopyardRunner.Link do
            state.build,
            upgrade.build,
            upgrade.sha,
-           state.deadline_s
+           state.deadline_s,
+           LoopyardRunner.UnderKernel.linked?()
          ) do
       :ok ->
         if state.kept.() do
@@ -1354,4 +1347,40 @@ defmodule LoopyardRunner.Link do
   defp put_fact(facts, key, value), do: Map.put(facts, key, value)
 
   defp now, do: System.monotonic_time(:millisecond)
+
+  @again_ms 5_000
+
+  defp promote(%{build: build} = state) do
+    if upgradable?(state) and LoopyardRunner.Upgrade.on_trial?(state.exe, build) do
+      if LoopyardRunner.Upgrade.waits_for(state.exe) do
+        Process.send_after(self(), :promote, @again_ms)
+        state
+      else
+        promoted(state)
+      end
+    else
+      state
+    end
+  end
+
+  defp promoted(%{build: build} = state) do
+    case LoopyardRunner.Upgrade.promote(state.exe) do
+      :ok ->
+        Logger.info(
+          "runner: the server acknowledged build #{build}; it is this machine's program now " <>
+            "(the one before is kept as #{LoopyardRunner.Upgrade.previous(state.exe)})"
+        )
+
+        # Only now: what this machine would have gone back to until here
+        # was not touched.
+        exe = state.exe
+        Task.start(fn -> LoopyardRunner.Programs.clean(exe) end)
+
+        send_term(state, {:update, %{}})
+
+      {:error, text} ->
+        Logger.warning("runner: build #{build} was acknowledged, but #{text}")
+        state
+    end
+  end
 end

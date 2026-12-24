@@ -388,11 +388,25 @@ defmodule Loopyard.Application do
         # The parsers code is most often in, ready before the first page
         # with code on it (a test server has no need of them).
         if commanded?, do: Loopyard.Code.warm()
+        if commanded?, do: tidy_later()
         {:ok, pid}
       end
     else
       {:error, text} -> if commanded?, do: quit(text), else: raise(text)
     end
+  end
+
+  # This program is good once it has served this long: only then do copies
+  # of earlier ones go (`LoopyardRunner.Programs`), so one that does not get
+  # that far finds the program before it as it left it.
+  @served_ms 10 * 60_000
+
+  defp tidy_later do
+    Task.start(fn ->
+      Process.sleep(@served_ms)
+      LoopyardRunner.Programs.prune(System.get_env("LOOPYARD_EXE"))
+      LoopyardRunner.Programs.tidy(Loopyard.path("runner"))
+    end)
   end
 
   @doc """

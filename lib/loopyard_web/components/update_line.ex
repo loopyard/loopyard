@@ -20,6 +20,7 @@ defmodule LoopyardWeb.UpdateLine do
   import LoopyardWeb.UI, only: [button: 1]
 
   alias Loopyard.Pass
+  alias LoopyardWeb.UI.Words
 
   @doc """
   What to say of a machine: `%{line, tone, action, confirm, detail}`, or
@@ -368,12 +369,13 @@ defmodule LoopyardWeb.UpdateLine do
   attr :id, :string, required: true, doc: "the machine's id"
   attr :words, :map, required: true, doc: "`words/5`'s"
   attr :owner?, :boolean, required: true
+  attr :history, :list, default: [], doc: "`SoftwareLine.history/3`'s: what happened lately"
 
   attr :stops, :string,
     default: nil,
     doc: "whom Update stops (`stops_words/2`), while it is offered"
 
-  @doc "The line, its detail and its one action, for a machine's own page."
+  @doc "The line, its detail, its one action and what happened lately, for a machine's own page."
   def block(assigns) do
     ~H"""
     <div id="machine-update" class="max-w-2xl space-y-near px-mid pb-mid">
@@ -397,6 +399,9 @@ defmodule LoopyardWeb.UpdateLine do
       >
         {elem(@words.action, 1)}
       </.button>
+      <ul :if={@history != []} id="machine-update-history" class={["text-meta", quiet_class()]}>
+        <li :for={{words, at} <- @history}>{words}, {Words.ago(at)}</li>
+      </ul>
     </div>
     """
   end

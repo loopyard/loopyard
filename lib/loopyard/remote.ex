@@ -311,7 +311,7 @@ defmodule Loopyard.Remote do
       protocols == [Loopyard.Wire.Shapes.protocol()] ->
         {{127, 0, 0, 1}, Tether.address(link)}
 
-      protocols == [LoopyardKernel.protocol()] ->
+      protocols == [LoopyardLink.protocol()] ->
         {{127, 0, 0, 1}, Tether.address(kernels)}
 
       protocols == ["acme-tls/1"] ->

@@ -31,8 +31,11 @@ defmodule Loopyard.ServerKeyTest do
     assert ServerKey.pin() == pin
 
     # Only the key is kept from before: the certificate is made again, for
-    # the same key, so the pin stays.
+    # the same key, so the pin stays. It is made here, not left to the next
+    # start: this server's links read the file at each connection.
     File.rm!(ServerKey.certfile())
+    :ok = ServerKey.ensure!()
+    assert File.regular?(ServerKey.certfile())
     assert ServerKey.pin() == pin
     assert File.stat!(ServerKey.keyfile()).mode |> Bitwise.band(0o077) == 0
   end

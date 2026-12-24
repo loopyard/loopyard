@@ -7,7 +7,7 @@ defmodule LoopyardWeb.SoftwareLine do
     * its **program** replaced (a runner with no kernel, or a kernel that
       is not this server's: the runner's "update" fact,
       `LoopyardRunner.Upgrade`), which says first while it goes on;
-    * its **bundle** taken over the kernel link (`Loopyard.Kernels`), the
+    * its **layers** taken over the kernel link (`Loopyard.Kernels`), the
       way runner code changes on every build.
 
   Calm: grey at rest, the warn tone only when it went back or would not
@@ -30,17 +30,32 @@ defmodule LoopyardWeb.SoftwareLine do
   "update" fact (or nil), `bundle` this server's (`Loopyard.Bundle.current/0`),
   `server` what this Loopyard is called, `name` the machine's; `ports?`
   false when its attached runner cannot carry ports; `kept` how many of
-  its agents run on through a switch.
+  its agents run on through a switch; `standing` what its runner says of the
+  boot layer under it (`LoopyardRunner.UnderKernel.standing/0`, or nil),
+  which says why the kernel link is not up while it is not.
   """
-  def words(kernel, update, bundle, server, name, ports? \\ true, kept \\ 0) do
+  def words(kernel, update, bundle, server, name, ports? \\ true, kept \\ 0, standing \\ nil) do
     program = program(update, name, kept)
     detail = kernel && detail(kernel, bundle)
 
     cond do
-      program -> Map.put(program, :detail, detail)
-      kernel -> kernel |> kernel_words(bundle, server, name, kept) |> Map.put(:detail, detail)
-      not ports? -> Map.put(no_ports(name), :detail, nil)
-      true -> nil
+      program ->
+        Map.put(program, :detail, detail)
+
+      not linked?(kernel) and trying(standing) ->
+        trying(standing) |> say() |> Map.put(:detail, detail)
+
+      not linked?(kernel) and unheard(standing) ->
+        Map.put(waits_for(server, standing), :detail, detail)
+
+      kernel ->
+        kernel |> kernel_words(bundle, server, name, kept) |> Map.put(:detail, detail)
+
+      not ports? ->
+        Map.put(no_ports(name), :detail, nil)
+
+      true ->
+        nil
     end
   end
 
@@ -111,7 +126,32 @@ defmodule LoopyardWeb.SoftwareLine do
   defp as_count(n) when is_integer(n) and n > 0, do: n
   defp as_count(_), do: 0
 
-  # --- the bundle, over the kernel link ---
+  # --- the layers, over the kernel link ---
+
+  defp linked?(%{connected: true}), do: true
+  defp linked?(_), do: false
+
+  # What its boot layer tries while the kernel link is not up, which it says
+  # over the machine link: it may be the link's own new code that is tried.
+  defp trying(%{"stack" => %{"what" => what, "stack" => id} = stack})
+       when what in ["trying", "loading"] and is_binary(id) and byte_size(id) >= 8 do
+    name = stack["name"]
+
+    "Trying " <>
+      if(is_binary(name), do: "#{String.slice(name, 0, 64)} (#{short(id)})", else: short(id))
+  end
+
+  defp trying(_), do: nil
+
+  # Why the kernel link is not up, as the machine says it over the machine
+  # link: what each address answered. Nil when it does not say.
+  defp unheard(%{"link" => %{"up" => false, "why" => why}}) when is_binary(why) and why != "",
+    do: String.slice(why, 0, 300)
+
+  defp unheard(_), do: nil
+
+  defp waits_for(server, standing),
+    do: say("Waiting to hear from #{server} (#{unheard(standing)})")
 
   defp kernel_words(%{connected: false}, _bundle, server, _name, _kept),
     do: say("Waiting to hear from #{server}")
@@ -127,10 +167,16 @@ defmodule LoopyardWeb.SoftwareLine do
         say("Loading" <> kept_running(kept))
 
       {:waiting, hash} ->
-        %{waiting(nil, name) | line: "#{label.(hash)} is ready, waiting for its agents to finish"}
+        # What it waits for, as the machine itself says it.
+        why =
+          if is_binary(kernel[:waits]),
+            do: "waiting: #{kernel.waits}",
+            else: "waiting for its agents to finish"
+
+        %{waiting(nil, name) | line: "#{label.(hash)} is ready, #{why}"}
 
       {:trial, hash} ->
-        say("Starting #{label.(hash)}" <> kept_running(kept))
+        say("Trying #{label.(hash)}" <> kept_running(kept))
 
       {:good, hash} ->
         running("Running #{label.(hash)}")
@@ -143,20 +189,28 @@ defmodule LoopyardWeb.SoftwareLine do
              :erlang.map_get(:hash, bundle) == to ->
         running("Running #{label.(to)}")
 
-      {:rolled_back, _from, to, why} when is_binary(to) ->
-        %{say("Went back to #{label.(to)}: #{why}", :warn) | action: {"retry", "Try again"}}
-
-      {:rolled_back, from, nil, why} ->
-        %{say("Stopped #{label.(from)}: #{why}", :warn) | action: {"retry", "Try again"}}
+      {:rolled_back, from, to, why} ->
+        %{say(went_back(from, to, why, label), :warn) | action: {"retry", "Try again"}}
 
       {:refused, hash, :wrong_runtime, reason} ->
         say("Did not take #{label.(hash)}: #{reason}", :warn)
+
+      # Offered again what it went back from, it says no again: what
+      # happened is still that it went back.
+      {:refused, hash, :already_failed, reason} ->
+        line =
+          case went_back(kernel[:history], hash) do
+            %{step: {_, from, to, why}} -> went_back(from, to, why, label)
+            nil -> "Did not take #{label.(hash)}: #{reason}"
+          end
+
+        %{say(line, :warn) | action: {"retry", "Try again"}}
 
       {:refused, hash, _why, reason} ->
         %{say("Did not take #{label.(hash)}: #{reason}", :warn) | action: {"retry", "Try again"}}
 
       nil when is_binary(running) and kernel.state == :trial ->
-        say("Starting #{label.(running)}" <> kept_running(kept))
+        say("Trying #{label.(running)}" <> kept_running(kept))
 
       nil when is_binary(running) ->
         running("Running #{label.(running)}")
@@ -165,6 +219,60 @@ defmodule LoopyardWeb.SoftwareLine do
         rest("Checked in")
     end
   end
+
+  defp went_back(history, id) when is_list(history),
+    do: Enum.find(history, &match?(%{step: {:rolled_back, ^id, _, _}}, &1))
+
+  defp went_back(_history, _id), do: nil
+
+  defp went_back(from, nil, why, label),
+    do: "Went back from #{label.(from)}, and runs nothing: #{why}"
+
+  defp went_back(from, to, why, label),
+    do: "Went back from #{label.(from)} to #{label.(to)}: #{why}"
+
+  @doc """
+  What its boot layer did lately, newest first, as `{words, at}` (`at` in
+  milliseconds): each stack taken, waited for, tried and gone back from,
+  and what was changed on its disk for one, or put back
+  (`Keel.Mothership.Book`'s history). At most `n`; none for a machine
+  with nothing more to tell than that it runs what it runs.
+  """
+  def history(kernel, bundle, n \\ 6)
+
+  def history(%{history: [_ | _] = steps}, bundle, n) do
+    label = &label(&1, bundle)
+
+    lines =
+      for %{step: step, at: at} <- steps,
+          not again?(step, steps),
+          words = step_words(step, label),
+          do: {words, at}
+
+    if length(lines) > 1, do: Enum.take(lines, n), else: []
+  end
+
+  def history(_kernel, _bundle, _n), do: []
+
+  defp again?({:refused, id, :already_failed, _}, steps), do: went_back(steps, id) != nil
+  defp again?(_step, _steps), do: false
+
+  defp step_words({:waiting, id}, label), do: "#{label.(id)} came, and waited"
+  defp step_words({:trial, id}, label), do: "Tried #{label.(id)}"
+  defp step_words({:good, id}, label), do: "#{label.(id)} works"
+
+  defp step_words({:migrated, id, what}, label),
+    do: "Changed what is on its disk for #{label.(id)}: #{what}"
+
+  defp step_words({:undone, id, what}, label),
+    do: "Put back what #{label.(id)} changed on its disk: #{what}"
+
+  defp step_words({:rolled_back, from, to, why}, label), do: went_back(from, to, why, label)
+
+  defp step_words({:refused, id, _why, reason}, label),
+    do: "Did not take #{label.(id)}: #{reason}"
+
+  defp step_words(_step, _label), do: nil
 
   # Waiting for its agents: what `LoopyardWeb.UpdateLine` turns into Behind,
   # with Update to press (`Loopyard.Updates` drains them first).
@@ -190,11 +298,14 @@ defmodule LoopyardWeb.SoftwareLine do
   defp say(line, tone \\ nil), do: %{line: line, tone: tone, action: nil, confirm: nil}
 
   # Its kernel's build, and the software it runs.
-  defp detail(%{about: about, running: running}, bundle) do
+  defp detail(%{about: about, running: running} = kernel, bundle) do
     [
       is_map(about) && is_binary(about["build"]) &&
         "Kernel " <> String.slice(about["build"], 0, 8),
-      is_binary(running) && "software " <> label(running, bundle)
+      is_binary(running) && "software " <> label(running, bundle),
+      # The format of what it keeps on disk, once one was changed.
+      is_binary(kernel[:numbers]) && kernel.numbers =~ ~r/ (?!1\b)\d/ &&
+        "format of what it keeps: " <> kernel.numbers
     ]
     |> Enum.filter(& &1)
     |> Enum.join(" · ")

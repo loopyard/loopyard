@@ -99,6 +99,32 @@ defmodule LoopyardRunner.Procs do
   end
 
   @doc """
+  What a switch that stops this runner would cut now, in words ("2 agents
+  would be cut off"), or nil when nothing: `waits_for/0`, said.
+  """
+  def waits, do: waits(unkept(), waits_for())
+
+  @doc false
+  def waits(unkept, all) do
+    asking = max(all - unkept, 0)
+
+    [
+      if(unkept > 0, do: count(unkept, "agent", "agents") <> " would be cut off"),
+      if(asking > 0,
+        do: count(asking, "request", "requests") <> " would lose the answer waited for"
+      )
+    ]
+    |> Enum.reject(&is_nil/1)
+    |> case do
+      [] -> nil
+      said -> Enum.join(said, " and ")
+    end
+  end
+
+  defp count(1, one, _many), do: "1 #{one}"
+  defp count(n, _one, many), do: "#{n} #{many}"
+
+  @doc """
   Take back every process a keeper holds in this runner's folder
   (`LoopyardRunner.Keeper`), each under the id, line number and input
   count it had: done as the runner starts, before it links, so the

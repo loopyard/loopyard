@@ -19,10 +19,10 @@ defmodule Loopyard.FakeKernel do
         port: port,
         anyone: true,
         socket:
-          [certs_keys: LoopyardKernel.MachineKey.certs_keys(key)] ++
+          [certs_keys: LoopyardLink.MachineKey.certs_keys(key)] ++
             Loopyard.Pin.held_to(Keyword.get(opts, :pin, Loopyard.ServerKey.pin())) ++
             Keyword.get(opts, :socket, []),
-        protocol: LoopyardKernel.protocol(),
+        protocol: LoopyardLink.protocol(),
         versions: Contract.versions(),
         handler: __MODULE__,
         hello: Keyword.get(opts, :hello, %{}),
@@ -55,8 +55,8 @@ defmodule Loopyard.FakeKernel do
   def hello(peer, running \\ nil, state \\ :first_boot),
     do: Tether.call(peer, {:hello, LoopyardKernel.about(), running, state}, 10_000)
 
-  @doc "Fetch every part of `offer`: the bytes."
-  def fetch(peer, %{"hash" => hash, "parts" => parts}) do
+  @doc "Fetch every part of the first layer of `offer`: the bytes."
+  def fetch(peer, %{"layers" => [%{"hash" => hash, "parts" => parts} | _]}) do
     for n <- 0..(parts - 1), into: <<>> do
       {:ok, {:part, ^n, bin}} = Tether.call(peer, {:part, hash, n}, 10_000)
       bin
