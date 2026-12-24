@@ -1884,6 +1884,8 @@ numbered line every half second.
 | the same, and a page that answers 500 | gone back from; the file and the state as they were | 6.4 s in all |
 | the same, and a conversion that raises | found in rehearsal: nothing was loaded, the file restored | 4.3 s in all |
 | a callback of the agents that raises; a link's handler that raises; a page that answers 500 | gone back from, nothing lost | 6 s in all, 21 s at the highest load |
+| other runner code | hot; the machine swaps that one layer in its turn, its kernel link stays up | 11.7 s |
+| in the middle of an agent's move, 3 GB on its way | hot; the move goes on and arrives whole; machines take new runner code after it | 10.8 to 11.1 s |
 | a dependency and the supervision tree | restart, with both named | 17.8 s in all |
 | the migrate step at a restart, then killed before it was good | the older build restored the files as it started | |
 

@@ -712,6 +712,16 @@ second.
 
 Under launchd it is the owner's to run: the next deploy after the one that
 brings this is the first the server can be asked.
+7. **Another runner layer.** A build that changed the runner's code and no
+   more of what a machine runs than that: taken hot; the joined machine's
+   kernel link stays up, its machine link drops for a second as the one
+   layer is swapped.
+8. **A move under way.** An agent with a 3 GB folder moved to the other
+   machine; once bytes go, deploy: the same server, the bytes go on, the
+   folder arrives whole. With a build that also changed the moves' own code
+   and the runner layer: neither machine takes the new layer until the move
+   is over; a second deploy on top answers after half a minute that it
+   needs a restart, naming `Loopyard.Moves`.
 
 ## In the automated suite
 
@@ -850,3 +860,6 @@ loopback.
 | 2026-12-24 | K 4 state | fail, fixed, pass | format 3 to 4 and back; found: `rollback` did not wait for a server that took 28 s to stop, so its migrate step was not undone and nothing came up (fixed in `bin/live`), and the page called an undone update "updated and restarted" (fixed, `Deploy.Record`) |
 | 2026-12-24 | K 5 a restart | pass | "jason changed; the server now also runs :hot_proof; Loopyard.Application changed, which is not replaced as it runs"; up in 17.8 s |
 | 2026-12-24 | K 6 not proven | pass | killed with the snapshot on trial; the build before restored `updates.json` and format 3 as it started |
+| 2026-12-24 | K 1 to 6 again, with moves, fewer drains and layers merged | fail, fixed, pass | load 90 to 480: 11.1 s under the 3 GB download, both links of the joined machine up throughout; ten in a row 10.5 to 26 s, 1,227 to 1,229 processes, 134 to 138 MB, atoms 32,553 throughout; five broken builds gone back from. Found: a terminal whose page had just gone held the old code for up to 30 s, so going back ended in "not well" and a restart (fixed, `Loop.hand/2`) |
+| 2026-12-24 | K 7 another runner layer | pass | taken in 11.7 s; the joined machine's kernel link up 10 min across it, its machine link down 1.2 s, the layer good 30 s later; no line missing |
+| 2026-12-24 | K 8 a move under way | fail, fixed, pass | 3.0 GB in 7 files, taken at 53 MB and again while the agent finished up: arrived in 73 s, equal bytes. With the moves and the runner changed: at first the server's own runner restarted for the new layer in mid-send and the move was put back (fixed, `Updates.Machine`, `Pack.under_way/0`), and a second deploy could not ask at all (fixed, `Deploy`); then arrived in 62 s, both machines switched 2 s after it |
