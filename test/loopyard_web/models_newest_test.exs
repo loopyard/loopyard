@@ -8,15 +8,7 @@ defmodule LoopyardWeb.ModelsNewestTest do
   test "the newest of each family leads, in the catalog's order; the rest by name" do
     choices =
       Enum.map(
-        [
-          "Opus 5.6",
-          "Fable 5.2",
-          "Sonnet 5.6",
-          "Haiku 5.5",
-          "Opus 5.5",
-          "Sonnet 5.5",
-          "Fable 5.1"
-        ] ++
+        ["Opus 5.6", "Fable 5.2", "Sonnet 5.6", "Haiku 5.5", "Opus 5.5", "Sonnet 5.5", "Fable 5.1"] ++
           ["Haiku 4.5", "Sonnet 5", "Opus 5", "Fable 5", "Opus 4.8", "Opus 4.10"],
         &c/1
       )

@@ -400,6 +400,7 @@ defmodule LoopyardWeb.MachineWireLive do
   defp per_minute(n) when is_number(n), do: "#{round(n)}/min"
   defp per_minute(_), do: nil
 
+
   @impl true
   def render(assigns) do
     ~H"""
