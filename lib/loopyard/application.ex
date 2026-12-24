@@ -456,11 +456,13 @@ defmodule Loopyard.Application do
     with :ok <- free(ip, link),
          :ok <- Loopyard.PortLock.hold(link, ip) do
       Application.put_env(:loopyard, :link_port, link)
+      Application.put_env(:loopyard, :link_ip, ip)
       [{Loopyard.RunnerLink, {:network, ip, link}}]
     else
       {:error, text} ->
         Logger.warning("machine link: not listening, so no other machine can join: #{text}")
         Application.delete_env(:loopyard, :link_port)
+        Application.delete_env(:loopyard, :link_ip)
         []
     end
   end

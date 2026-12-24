@@ -313,7 +313,17 @@ dials the machine link again every minute beside the link it has, moving over
 only once that is up (`LoopyardRunner.Link`). The mothership tells every
 runner elsewhere where its relay is as it attaches and whenever that changes
 (`relay_at`); the runner keeps it (`LoopyardRunner.RelayAt`), so one that
-joined at home finds the mothership away. Told `refused`, it says why once,
+joined at home finds the mothership away. It tells them every address its
+machine link listens at the same way (`link_at`; looked at every half
+minute), and the runner keeps those too (`LoopyardRunner.LinkAt`) beside the
+`--link` it joined with: it dials each in turn, the one that last worked
+first, each for its share of the 15 seconds and at least five, so a
+mothership with a new lease, a cable instead of Wi-Fi or a second card is
+found again directly, from the relay too. With more than three addresses
+the relay comes five seconds later for each; at most eight are tried (40 s).
+Each address is a hint: what answers is held to the pin before anything is
+said. The kernel's own link does not read them yet: it dials `--link` only.
+Told `refused`, it says why once,
 leaves the relay alone for a minute, and goes on trying directly. The
 WebSocket runners used to dial through the relay, and join tokens for any
 machine but the mothership's own, are gone.
@@ -336,6 +346,7 @@ each hello, so paying lets the next one in.
 | to runner | `unwelcome` | said to a runner from another version, with the version the mothership speaks, just before the link is closed |
 | to runner | `refused` | said to a runner that came through the relay while remote access is not paid for (`:needs_remote_access`), just before the link is closed |
 | to runner | `relay_at` | where the mothership is reached through the relay (`host:port`), or nil: said as a runner elsewhere attaches, and whenever it changes |
+| to runner | `link_at` | every address the machine link listens at now (`["host:port", ...]`, best first, at most 16 read): said as a runner elsewhere attaches, and whenever they change; never empty |
 | to runner | `set_login` | an owner turned start at login on or off on the machine's page: enable or disable the runner's launchd agent, and keep running |
 | to runner | `set_awake` | whether the runner keeps its machine awake (Stay awake on its page): said as a runner offering it attaches, and when an owner changes it |
 | to runner | `run_build` | the server runs another build than the runner's: its build, the program's SHA-256 and size, and `:idle`, `:now` (Update now) or `:retry` (Try again) |

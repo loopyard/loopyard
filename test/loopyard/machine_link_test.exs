@@ -688,6 +688,279 @@ defmodule Loopyard.MachineLinkTest do
     end
   end
 
+  describe "the machine link's addresses" do
+    # The server says every address its machine link is at
+    # (`{:link_at, _}`); the runner keeps them (`LoopyardRunner.LinkAt`)
+    # and dials each in turn, the one that last worked first. The listener
+    # here is on loopback, so what answers at an address is played by
+    # listeners the test holds: one that takes the connection and never
+    # answers (a dead or hostile address), one with another key, and the
+    # real one.
+    setup ctx do
+      dir = Path.join(System.tmp_dir!(), "link-at-#{System.unique_integer([:positive])}")
+      was = Application.get_env(:loopyard_runner, :state_dir)
+      Application.put_env(:loopyard_runner, :state_dir, dir)
+
+      on_exit(fn ->
+        Application.put_env(:loopyard_runner, :state_dir, was)
+        File.rm_rf(dir)
+      end)
+
+      stop_supervised!(LoopyardRunner.Link)
+      eventually(fn -> not Machines.attached?(ctx.machine.id) end, "the machine going offline")
+      {:ok, real: {"127.0.0.1", RunnerLink.link_port()}}
+    end
+
+    defp m_of(ctx), do: Enum.find(Machines.list(), &(&1.machine.id == ctx.machine.id))
+
+    # Takes connections and says nothing: TCP is up, TLS never answers.
+    defp silent do
+      {:ok, listen} =
+        :gen_tcp.listen(0, [:binary, ip: {127, 0, 0, 1}, active: false, backlog: 64])
+
+      {:ok, port} = :inet.port(listen)
+      on_exit(fn -> :gen_tcp.close(listen) end)
+      {"127.0.0.1", port}
+    end
+
+    # A port nothing listens at.
+    defp closed do
+      {:ok, spare} = :gen_tcp.listen(0, [:binary, ip: {127, 0, 0, 1}, active: false])
+      {:ok, port} = :inet.port(spare)
+      :gen_tcp.close(spare)
+      {"127.0.0.1", port}
+    end
+
+    defp since(t0), do: System.monotonic_time(:millisecond) - t0
+
+    test "the server says where it listens, as a runner attaches and when that changes", ctx do
+      port = RunnerLink.link_port()
+
+      # This machine's interfaces as the server reads them, as the test
+      # says; the machine link as if it listened on every address.
+      ifs = fn addrs ->
+        {:ok,
+         [
+           {~c"lo0", [flags: [:up, :loopback], addr: {127, 0, 0, 1}]},
+           {~c"en0", [flags: [:up]] ++ Enum.map(addrs, &{:addr, &1})}
+         ]}
+      end
+
+      :persistent_term.put({__MODULE__, :interfaces}, ifs.([{10, 9, 0, 1}]))
+      was_ip = Application.get_env(:loopyard, :link_ip)
+      Application.put_env(:loopyard, :link_ip, {0, 0, 0, 0})
+
+      Application.put_env(:loopyard, :interfaces, fn ->
+        :persistent_term.get({__MODULE__, :interfaces})
+      end)
+
+      on_exit(fn ->
+        if was_ip,
+          do: Application.put_env(:loopyard, :link_ip, was_ip),
+          else: Application.delete_env(:loopyard, :link_ip)
+
+        Application.delete_env(:loopyard, :interfaces)
+        :persistent_term.erase({__MODULE__, :interfaces})
+        Machines.look_at_addresses()
+      end)
+
+      Machines.look_at_addresses()
+      runner = start_runner(ctx.link, :told_links)
+      eventually(fn -> m_of(ctx).via == :direct end, "the machine attaching directly")
+
+      # Kept with the one it reached it at first.
+      eventually(
+        fn -> LoopyardRunner.LinkAt.kept() == [ctx.real, {"10.9.0.1", port}] end,
+        "the runner keeping the server's address"
+      )
+
+      # A second card, and Tailscale: said again, Wi-Fi or a cable first.
+      :persistent_term.put(
+        {__MODULE__, :interfaces},
+        ifs.([{100, 101, 7, 8}, {10, 9, 0, 1}, {10, 9, 0, 2}])
+      )
+
+      Machines.look_at_addresses()
+
+      eventually(
+        fn ->
+          LoopyardRunner.LinkAt.kept() ==
+            [ctx.real, {"10.9.0.1", port}, {"10.9.0.2", port}, {"100.101.7.8", port}]
+        end,
+        "the runner keeping the new addresses"
+      )
+
+      assert :sys.get_state(runner).link == ctx.real
+    end
+
+    test "a dead first address costs its share of the time, then the next is linked", ctx do
+      dead = silent()
+
+      opts =
+        Keyword.merge(ctx.link,
+          link: closed(),
+          links: [dead, ctx.real],
+          direct_ms: 3_000,
+          address_ms: 1_000
+        )
+
+      t0 = System.monotonic_time(:millisecond)
+      runner = start_runner(opts, :past_dead)
+
+      eventually(
+        fn -> m_of(ctx) && m_of(ctx).via == :direct end,
+        "the machine attaching directly"
+      )
+
+      took = since(t0)
+
+      # Three addresses share 3 s: one second at the dead one, then the
+      # real one. The rest is the handshake, on a busy machine.
+      assert took >= 1_000
+      assert took < 1_000 + 4_000, "took #{took} ms"
+      assert :sys.get_state(runner).link == ctx.real
+
+      # It worked, so it comes first from now: kept, and dialled first at
+      # the next start.
+      assert [first | _] = LoopyardRunner.LinkAt.kept()
+      assert first == ctx.real
+      stop_supervised!(:past_dead)
+      eventually(fn -> not Machines.attached?(ctx.machine.id) end, "the machine going offline")
+
+      opts = Keyword.put(opts, :links, LoopyardRunner.LinkAt.kept())
+      t0 = System.monotonic_time(:millisecond)
+      runner = start_runner(opts, :worked_first)
+      assert :sys.get_state(runner).link == ctx.real
+
+      eventually(
+        fn -> m_of(ctx) && m_of(ctx).via == :direct end,
+        "the machine attaching directly"
+      )
+
+      assert since(t0) < 1_000 + 4_000
+    end
+
+    test "what answers at a listed address without the server's key is shown nothing", ctx do
+      test = self()
+      impostor = Tether.Authority.new("impostor")
+
+      {:ok, listen} =
+        :ssl.listen(0, [
+          :binary,
+          ip: {127, 0, 0, 1},
+          active: false,
+          versions: [:"tlsv1.3"],
+          verify: :verify_peer,
+          cacerts: [],
+          fail_if_no_peer_cert: false,
+          verify_fun:
+            {fn certificate, _event, state ->
+               send(test, {:shown, :public_key.pkix_encode(:OTPCertificate, certificate, :otp)})
+               {:valid, state}
+             end, nil},
+          certs_keys: [%{cert: impostor.certificate, key: {:ECPrivateKey, impostor.key}}]
+        ])
+
+      handshakes = self()
+
+      spawn_link(fn ->
+        Stream.repeatedly(fn -> :ssl.transport_accept(listen) end)
+        |> Enum.each(fn
+          {:ok, socket} ->
+            send(handshakes, :knocked)
+            _ = :ssl.handshake(socket, 5_000)
+
+          _ ->
+            Process.exit(self(), :normal)
+        end)
+      end)
+
+      {:ok, {_ip, port}} = :ssl.sockname(listen)
+      at = {"127.0.0.1", port}
+
+      ExUnit.CaptureLog.capture_log(fn ->
+        opts = Keyword.merge(ctx.link, links: [at, ctx.real], direct_ms: 2_000, address_ms: 1_000)
+        runner = start_runner(opts, :past_impostor)
+        assert_receive :knocked, 5_000
+
+        eventually(
+          fn -> m_of(ctx) && m_of(ctx).via == :direct end,
+          "the machine attaching directly"
+        )
+
+        assert :sys.get_state(runner).link == ctx.real
+        stop_supervised!(:past_impostor)
+      end)
+
+      refute_received {:shown, _}
+      :ssl.close(listen)
+    end
+
+    test "with none answering it falls back to the relay, and comes back to an address learned there",
+         ctx do
+      start_supervised!(%{
+        id: :relayed,
+        start: {RunnerLink, :start_relayed, [ServerKey.certfile()]},
+        type: :supervisor
+      })
+
+      relay = {"127.0.0.1", Tether.Listener.port(RunnerLink.relayed())}
+
+      opts =
+        Keyword.merge(ctx.link,
+          link: closed(),
+          links: [silent(), closed()],
+          relay: relay,
+          direct_ms: 1_500,
+          address_ms: 1_000,
+          # A minute: the move back is what it learned, not the next try.
+          return_ms: 60_000
+        )
+
+      t0 = System.monotonic_time(:millisecond)
+
+      ExUnit.CaptureLog.capture_log(fn ->
+        runner = start_runner(opts, :both)
+        eventually(fn -> m_of(ctx) && m_of(ctx).via == :relayed end, "the runner on the relay")
+        took = since(t0)
+        # Three addresses, a second each: three seconds, then the relay.
+        assert took >= 3_000
+        assert took < 3_000 + 5_000, "took #{took} ms"
+
+        # The server's address changed: said over the relay, and the
+        # runner moves to it directly at once, not in a minute.
+        t1 = System.monotonic_time(:millisecond)
+
+        :ok =
+          Machines.send_to(ctx.machine.id, {:link_at, [LoopyardRunner.RelayAt.text(ctx.real)]})
+
+        eventually(fn -> m_of(ctx) && m_of(ctx).via == :direct end, "the runner moving directly")
+        assert since(t1) < 10_000
+        assert LoopyardRunner.Link.way(runner) == :direct
+        assert :sys.get_state(runner).link == ctx.real
+        assert hd(LoopyardRunner.LinkAt.kept()) == ctx.real
+
+        # The machine's page says the address in use, not the one it joined at.
+        eventually(
+          fn -> m_of(ctx).facts["link"] == LoopyardRunner.RelayAt.text(ctx.real) end,
+          "the page told the address in use"
+        )
+
+        # A list longer than it keeps: only the first few.
+        many = for n <- 1..16, do: "10.8.0.#{n}:4042"
+        :ok = Machines.send_to(ctx.machine.id, {:link_at, many})
+
+        eventually(
+          fn -> length(:sys.get_state(runner).links) == LoopyardRunner.LinkAt.most() + 1 end,
+          "the list bounded"
+        )
+
+        assert hd(:sys.get_state(runner).links) == ctx.real
+        stop_supervised!(:both)
+      end)
+    end
+  end
+
   describe "who remote access covers" do
     setup do
       on_exit(fn ->
