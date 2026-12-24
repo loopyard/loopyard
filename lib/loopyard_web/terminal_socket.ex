@@ -43,7 +43,8 @@ defmodule LoopyardWeb.TerminalChannel do
   nothing drawn, so it is only ever taken up from the machine.
 
   In: `i`, the bytes typed (binary); `r`, `{rows, cols}`; `a`, `{n}`, the
-  bytes the page has drawn. Out: `o`, bytes (binary); `x`, `{status}`,
+  bytes the page has drawn. Out: `o`, bytes (binary; over long-poll `ob`,
+  `{b}`, the same bytes as base64); `x`, `{status}`,
   the shell exited; `e`, `{text}`, it ended otherwise.
   """
   use Phoenix.Channel
@@ -129,8 +130,15 @@ defmodule LoopyardWeb.TerminalChannel do
     {:noreply, socket}
   end
 
+  # Long-poll carries no binary frame to the page (Phoenix puts each
+  # message into a JSON list there), and a page falls back to it by
+  # itself when the server is away for a few seconds, as in a restart: so
+  # there the bytes go as base64 in a message of their own.
   def handle_info({:terminal, id, {:out, bytes}}, %{assigns: %{terminal: id}} = socket) do
-    push(socket, "o", {:binary, bytes})
+    if socket.transport == :longpoll,
+      do: push(socket, "ob", %{"b" => Base.encode64(bytes)}),
+      else: push(socket, "o", {:binary, bytes})
+
     {:noreply, socket}
   end
 

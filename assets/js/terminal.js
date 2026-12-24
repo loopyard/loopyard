@@ -160,11 +160,13 @@ export function mount(el, Socket) {
       term.focus()
     })
     mine.on("refused", (m) => end(m.text))
-    mine.on("o", (bytes) => {
-      const data = new Uint8Array(bytes)
+    const shown = (data) => {
       had += data.length
       term.write(data, () => mine === channel && mine.push("a", {n: data.length}))
-    })
+    }
+    mine.on("o", (bytes) => shown(new Uint8Array(bytes)))
+    // Over long-poll, which carries no binary frame this way: base64.
+    mine.on("ob", (m) => shown(Uint8Array.from(atob(m.b), (c) => c.charCodeAt(0))))
     mine.on("x", (m) => end(m.status ? `The shell ended (exit ${m.status}).` : "The shell ended."))
     mine.on("e", (m) => end(m.text))
     mine.onError(() => {

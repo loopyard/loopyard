@@ -91,7 +91,9 @@ defmodule LoopyardWeb.TerminalChannelTest do
     again = %{"resume" => id, "had" => byte_size(had), "rows" => 24, "cols" => 80}
 
     assert {:ok, %{"resumed" => true, "from" => from}, channel} =
-             TerminalSocket |> socket(nil, as) |> subscribe_and_join(TerminalChannel, topic, again)
+             TerminalSocket
+             |> socket(nil, as)
+             |> subscribe_and_join(TerminalChannel, topic, again)
 
     assert from == byte_size(had)
     push(channel, "i", {:binary, "echo PID:${$}:; echo TWO-$((1+2))\r"})
@@ -108,6 +110,41 @@ defmodule LoopyardWeb.TerminalChannelTest do
              |> subscribe_and_join(TerminalChannel, topic, Map.put(again, "fresh", true))
 
     refute_push "e", _, 300
+    push(channel, "i", {:binary, "exit 0\r"})
+    assert_push "x", %{"status" => 0}, 20_000
+  end
+
+  test "over long-poll, which carries no binary frame to the page, the bytes go as base64", ctx do
+    # A page falls back to long-poll by itself when the server is away for
+    # a few seconds (a restart): found in a real run, where the terminal
+    # came back and drew nothing.
+    {person, device, _} = Loopyard.TestSession.device("Pat", "owner")
+
+    {:ok, _, channel} =
+      TerminalSocket
+      |> socket(nil, %{person_id: person.id, device_id: device.id})
+      |> subscribe_and_join(TerminalChannel, "terminal:#{ctx.machine.id}", %{
+        "rows" => 24,
+        "cols" => 80
+      })
+
+    # The test's own transport cannot be joined as another: said after.
+    :sys.replace_state(channel.channel_pid, &%{&1 | transport: :longpoll})
+    assert_push "opened", %{"id" => _id}, 20_000
+    # The prompt may have come before that; from here on it is long-poll.
+    Process.sleep(500)
+    push(channel, "i", {:binary, "echo POLLED-$((4*4))\r"})
+
+    polled = fn polled, acc ->
+      if acc =~ ~r/POLLED-16/ do
+        acc
+      else
+        assert_push "ob", %{"b" => b64}, 20_000
+        polled.(polled, acc <> Base.decode64!(b64))
+      end
+    end
+
+    assert polled.(polled, "") =~ "POLLED-16"
     push(channel, "i", {:binary, "exit 0\r"})
     assert_push "x", %{"status" => 0}, 20_000
   end

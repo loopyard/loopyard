@@ -547,10 +547,20 @@ editing it names another.
 4. **Try again.** Put that version right on the second machine and press
    Try again on its page: its runner asks the version afresh, the pass is
    done within seconds and the agent carries on on it.
-5. **A new bundle meanwhile.** Package again with a change in runner code
-   and restart the server on it: `mix package` names the same kernel and
-   another bundle; each machine takes it by itself as it attaches, its
-   agents mid-turn kept by their keepers (no pass is needed for that).
+5. **A new bundle goes one machine at a time.** Package again with a
+   change in runner code and restart the server on it: `mix package`
+   names the same kernel and another bundle. About twenty seconds after
+   the server started, with no button, the pass line says "Updating NAME,
+   n of 3 done": the server's own machine first, then the others as they
+   joined, each a few seconds, its agents kept by their keepers and
+   answering afterwards in the same session. A machine not linked is
+   passed over and takes it when it attaches.
+6. **A broken bundle stops at the first machine.** Cut a bundle whose
+   entry is a module that is not there (D 24) and start the server with
+   `LOOPYARD_BUNDLE=<it>`: the first joined machine takes it and goes
+   back ("went back to …: its entry raised UndefinedFunctionError"), the
+   pass line turns amber "Stopped at NAME: …; the rest were not touched",
+   and the other machines' logs show no fetch at all.
 
 ## In the automated suite
 
