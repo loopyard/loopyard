@@ -211,4 +211,84 @@ defmodule Loopyard.MovesQueueTest do
     page |> element("#moves-clear") |> render_click()
     eventually(fn -> not has_element?(page, "#moves-queue") end, "the list put away")
   end
+
+  test "archived and never-started agents move without starting, and start there once brought back",
+       ctx do
+    kept = there(ctx, "kept")
+    shelved = there(ctx, "shelved")
+    File.write!(Path.join([ctx.tmp, "old", "shelved", ".env"]), "SECRET=1\n")
+    :ok = Agents.archive(shelved.id)
+    assert Agents.get(shelved.id).archived
+
+    # The page lists it with the others, marked, and not chosen by itself.
+    conn = Loopyard.TestSession.conn(build_conn())
+    {:ok, page, _html} = live(conn, ~p"/moves?from=#{ctx.second.id}")
+
+    assert has_element?(page, ~s|#moves-pick [data-agent="#{shelved.id}"]|, "Archived")
+    refute has_element?(page, ~s|#moves-pick [data-agent="#{shelved.id}"] input[checked]|)
+
+    plan = Queue.plan([kept.id, shelved.id], ctx.machine.id, ctx.under)
+    assert plan["ok"] and Enum.all?(plan["items"], & &1["ok"])
+    assert :ok = Queue.start(plan)
+    over()
+    assert states() == %{"kept" => "done", "shelved" => "done"}
+
+    for agent <- [kept, shelved] do
+      assert Agents.get(agent.id).machine_id == ctx.machine.id
+      assert File.exists?(Path.join([ctx.under, agent.name, "lib/#{agent.name}.ex"]))
+    end
+
+    assert File.read!(Path.join([ctx.under, "shelved", ".env"])) == "SECRET=1\n"
+    # Nothing was started, and the archived one is still archived, with no server.
+    assert Agents.get(shelved.id).archived
+    assert Registry.lookup(Loopyard.Agents.Registry, shelved.id) == []
+    assert Agents.status(Agents.get(kept.id)).phase == :idle
+    assert Loopyard.Moves.kept(shelved.id) == nil
+    assert Agents.get(shelved.id).arrival_note =~ "you now run on #{ctx.machine.name}"
+
+    # Brought back from the list of what moved, it starts on the new machine.
+    eventually(
+      fn -> has_element?(page, ~s|#moves-queue [data-unarchive="#{shelved.id}"]|) end,
+      "the way to bring it back"
+    )
+
+    page |> element(~s|[data-unarchive="#{shelved.id}"]|) |> render_click()
+    refute Agents.get(shelved.id).archived
+    refute has_element?(page, ~s|[data-unarchive="#{shelved.id}"]|)
+
+    :ok = Agents.send_message(shelved.id, "hello")
+
+    eventually(
+      fn -> said(shelved.id) |> Enum.any?(&(&1 =~ "echo:")) end,
+      "an answer on the new machine"
+    )
+
+    assert Agents.full_folder(Agents.get(shelved.id)) == Path.join(ctx.under, "shelved")
+
+    told =
+      for %{kind: :note, text: text} <- Agents.view(shelved.id).items, is_binary(text), do: text
+
+    assert Enum.any?(told, &(&1 =~ "on another machine now"))
+  end
+
+  test "an archived agent's move that was under way when the server stopped is put back", ctx do
+    shelved = there(ctx, "shelved")
+    :ok = Agents.archive(shelved.id)
+    plan = Agents.move_plan(shelved.id, ctx.machine.id, %{"path" => Path.join(ctx.under, "s")})
+    assert plan["ok"]
+    assert {:error, "It is archived" <> _} = Agents.move_machine(shelved.id, plan)
+
+    # As a server that stopped mid-move leaves it.
+    Loopyard.Moves.keep(shelved.id, plan, "carrying")
+    assert :ok = Loopyard.Moves.recover_archived()
+    assert Loopyard.Moves.kept(shelved.id) == nil
+    assert Agents.get(shelved.id).machine_id == ctx.second.id
+
+    # And one that had put everything in place is finished.
+    result = %{"folder" => "/there", "resumed" => false, "left" => [], "beside" => []}
+    Loopyard.Moves.keep(shelved.id, Map.put(plan, "result", result), "placed")
+    assert :ok = Loopyard.Moves.recover_archived()
+    assert %{machine_id: to, folder: "/there"} = Agents.get(shelved.id)
+    assert to == ctx.machine.id
+  end
 end

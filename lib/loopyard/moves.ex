@@ -780,6 +780,86 @@ defmodule Loopyard.Moves do
   defp folder(path), do: %{"kind" => "folder", "path" => path}
   defp loose(path), do: %{"kind" => "loose", "path" => path}
 
+  # --- an archived agent: nothing runs, and it has no server of its own ---
+
+  @doc """
+  Move an archived agent as `plan` says, in the calling process, until it
+  is over: `:ok`, or `{:error, line}` with everything put back. Nothing is
+  started on either machine: its folder, attached files and session
+  record are carried, and its record says where it now is. Brought back
+  (`Loopyard.Agents.unarchive/1`), it starts there with the next message,
+  told that it moved.
+  """
+  def move_archived(%Agent{archived: true} = agent, %{"ok" => true, "id" => id} = plan) do
+    keep(agent.id, plan, "carrying")
+    start(plan, self())
+    archived_wait(agent, plan, id)
+  end
+
+  defp archived_wait(agent, plan, id) do
+    receive do
+      {:move_event, ^id, {:progress, _progress}} ->
+        archived_wait(agent, plan, id)
+
+      {:move_event, ^id, {:done, result}} ->
+        archived_arrived(agent, plan, result)
+
+      {:move_event, ^id, {:failed, line}} ->
+        forget(agent.id)
+        {:error, line}
+    end
+  end
+
+  # From here a restart finishes the move, where before it put it back.
+  defp archived_arrived(agent, plan, result) do
+    keep(agent.id, Map.put(plan, "result", result), "placed")
+    resumed? = result["resumed"] == true and agent.session_id != nil
+
+    Loopyard.Store.put(%{
+      agent
+      | machine_id: plan["to"],
+        folder: result["folder"],
+        session_id: if(resumed?, do: agent.session_id),
+        resume_at: if(resumed?, do: agent.resume_at),
+        arrival_note:
+          Loopyard.Inference.Handoff.arrival_prompt(
+            :idle,
+            plan["from_name"],
+            plan["to_name"],
+            agent.folder,
+            result["folder"],
+            [],
+            []
+          )
+    })
+
+    forget(agent.id)
+    settle(plan["to"], plan["id"])
+    Loopyard.broadcast("agents", {:agents, :changed})
+    :ok
+  end
+
+  @doc """
+  As the server starts: an archived agent's move that was under way when
+  it stopped is put back, and one that had put everything in place is
+  finished (an agent with a server does this for itself).
+  """
+  def recover_archived do
+    for agent <- Agents.archived(), kept = kept(agent.id), kept != nil do
+      case kept do
+        {%{"result" => %{} = result, "from" => from} = plan, "placed"}
+        when from == agent.machine_id ->
+          archived_arrived(agent, plan, result)
+
+        {plan, _stage} ->
+          forget(agent.id)
+          if plan["from"] == agent.machine_id, do: discard(plan["to"], plan["id"])
+      end
+    end
+
+    :ok
+  end
+
   @doc """
   Take away again on `machine` what move `move` put in place there. Owed
   until that machine has done it: asked again each time it attaches

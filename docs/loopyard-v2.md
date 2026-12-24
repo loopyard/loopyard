@@ -1528,6 +1528,14 @@ when the update is over. On
 arrival the agent is told where it now runs and that tools, runtimes,
 services and paths may differ (`Loopyard.Inference.Handoff.arrival_prompt/7`).
 
+Agents that are stopped or never ran move without being started, and
+start on the new machine with the next message. Archived agents move too,
+from the Move agents page, which lists them marked: one has no server of
+its own, so the queue carries it (`Loopyard.Moves.move_archived/2`), its
+record says where it now is, and it stays archived. "Bring it back" in the
+list of what moved (`Loopyard.Agents.unarchive/1`) makes it an agent again,
+and it starts there with the next message, told that it moved.
+
 Several agents go as a queue of single moves kept on disk
 (`Loopyard.Moves.Queue`), one after another; agents that share a folder go
 together, the folder once; one that fails does not stop the rest.

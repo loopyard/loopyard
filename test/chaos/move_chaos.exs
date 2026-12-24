@@ -796,6 +796,10 @@ defmodule Chaos do
           is_binary(line) and line != "" and
             not Enum.any?(notes(scene.id), &(&1 =~ "Continued on"))
 
+        # An archived agent has no page: the list of the batch said it.
+        {true, nil} ->
+          expect[:no_steps] == true
+
         # No steps to show: refused before it began, or said in the
         # conversation (cancelled before anything was stopped; put back as
         # the server stopped).
@@ -1039,6 +1043,9 @@ defmodule Chaos.Cases do
       {"the same agent asked to move twice at once", %{moves: true}, &both/0},
       {"a batch of four idle agents: the second fails, the others move", %{moves: true},
        &batch/0},
+      {"an archived agent and one never started, as a batch: both move, nothing is started",
+       %{moves: true, no_steps: true, said: "moved (archived: no steps of its own)"},
+       &archived/0},
 
       # ---- 10. a machine removed
       {"new machine removed from Loopyard while sending", %{moves: false, no_rerun: true},
@@ -1078,6 +1085,36 @@ defmodule Chaos.Cases do
       {"old machine removed from Loopyard after the move", %{moves: true, no_rerun: true},
        &source_removed/0}
     ]
+  end
+
+  defp archived do
+    queue = Loopyard.Moves.Queue
+    shelved = scene("a#{n()}", :plain)
+    never = scene("a#{n()}", :plain, state: :never)
+    :ok = m(@agents, :archive, [shelved.id])
+    wait(fn -> agent(shelved.id).archived end, "it archived", 20_000)
+    shelved = Map.put(shelved, :before, snapshot(shelved))
+    under = dir("two/work/shelf#{n()}")
+    plan = m(queue, :plan, [[shelved.id, never.id], machine("two").id, under], 300_000)
+    if plan["ok"] != true, do: throw({:plan, plan})
+    :ok = m(queue, :start, [plan])
+    wait(fn -> match?(%{"running" => false}, m(queue, :get)) end, "the batch over", 180_000)
+    states = for item <- m(queue, :get)["items"], do: item["state"]
+    if states != ["done", "done"], do: throw({:batch, states})
+    m(queue, :clear)
+
+    # Both are on the new machine, whole; nothing was started on either.
+    for scene <- [shelved, never] do
+      true = agent(scene.id).machine_id == machine("two").id
+      true = Folders.hash(Path.join(under, scene.name)) == Folders.hash(scene.folder)
+    end
+
+    true = agent(shelved.id).archived
+    true = m(Registry, :lookup, [Loopyard.Agents.Registry, shelved.id]) == []
+    true = view(never.id).status.phase == :idle
+    # Brought back, it is an agent again: the checks start it there.
+    :ok = m(@agents, :unarchive, [shelved.id])
+    {%{shelved | target: Path.join(under, shelved.name)}, %{}}
   end
 
   defp batch do

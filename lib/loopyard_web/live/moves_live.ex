@@ -33,7 +33,8 @@ defmodule LoopyardWeb.MovesLive do
 
   defp load(socket) do
     machines = for %{machine: machine} <- Machines.list(), do: machine
-    agents = Enum.reject(Agents.list(), & &1.archived)
+    # Archived agents too: a pile of projects at rest is what moves first.
+    agents = Agents.list() ++ Agents.archived()
     assign(socket, machines: machines, agents: agents, queue: Queue.get())
   end
 
@@ -45,7 +46,7 @@ defmodule LoopyardWeb.MovesLive do
 
       machine ->
         rows = rows(socket.assigns.agents, machine.id)
-        picked = for row <- rows, not row.working, do: row.id
+        picked = for row <- rows, not row.working and not row.archived, do: row.id
         assign(socket, from: machine, picked: picked, to: nil, plan: nil)
     end
   end
@@ -58,11 +59,12 @@ defmodule LoopyardWeb.MovesLive do
         id: agent.id,
         name: agent.name,
         folder: agent.folder,
+        archived: agent.archived,
         working: status.phase == :working,
         moving: status[:moving_machine] != nil
       }
     end
-    |> Enum.sort_by(&String.downcase(&1.name))
+    |> Enum.sort_by(&{&1.archived, String.downcase(&1.name)})
   end
 
   defp targets(assigns) do
@@ -119,6 +121,12 @@ defmodule LoopyardWeb.MovesLive do
   end
 
   def handle_event("move", _params, socket), do: {:noreply, socket}
+
+  # An archived agent that moved is started there once it is brought back.
+  def handle_event("unarchive", %{"agent" => id}, socket) do
+    if Loopyard.id?(id), do: Agents.unarchive(id)
+    {:noreply, load(socket)}
+  end
 
   def handle_event("clear", _params, socket) do
     Queue.clear()
@@ -180,15 +188,38 @@ defmodule LoopyardWeb.MovesLive do
             </span>
             <span class="min-w-0">
               <.link
+                :if={!archived?(@agents, item["agent"])}
                 navigate={~p"/agents/#{item["agent"]}"}
                 data-shell="push"
                 class="block truncate text-body font-semibold"
               >
                 {item["name"]}
               </.link>
+              <span
+                :if={archived?(@agents, item["agent"])}
+                class="block truncate text-body font-semibold"
+              >
+                {item["name"]}
+              </span>
               <span class={["block break-words text-meta", quiet_class()]}>
                 {result_line(item, @queue)}
+                <span :if={archived?(@agents, item["agent"])}>
+                  It is archived, and nothing was started.
+                </span>
               </span>
+              <button
+                :if={archived?(@agents, item["agent"]) and item["state"] == "done"}
+                type="button"
+                phx-click="unarchive"
+                phx-value-agent={item["agent"]}
+                data-unarchive={item["agent"]}
+                class={[
+                  "focus-ring inline-flex min-h-11 items-center rounded-full text-body underline underline-offset-4",
+                  hover_class()
+                ]}
+              >
+                Bring it back
+              </button>
             </span>
           </li>
         </ul>
@@ -252,6 +283,7 @@ defmodule LoopyardWeb.MovesLive do
                   <span class={["literal block truncate text-meta", quiet_class()]}>{row.folder}</span>
                 </span>
                 <span :if={row.working} class={["flex-none text-meta", quiet_class()]}>Working</span>
+                <span :if={row.archived} class={["flex-none text-meta", quiet_class()]}>Archived</span>
               </label>
             </li>
           </ul>
@@ -385,9 +417,12 @@ defmodule LoopyardWeb.MovesLive do
     end
   end
 
+  defp archived?(agents, id), do: Enum.any?(agents, &(&1.id == id and &1.archived))
+
   defp result_line(%{"state" => "waiting"}, _queue), do: "Waiting its turn"
+  defp result_line(%{"state" => "moving", "archived" => true}, _queue), do: "Moving now."
   defp result_line(%{"state" => "moving"}, _queue), do: "Moving now. Its page shows each step."
-  defp result_line(%{"state" => "done"}, queue), do: "Continued on #{queue["to_name"]}"
+  defp result_line(%{"state" => "done"}, queue), do: "Continued on #{queue["to_name"]}."
   defp result_line(%{"state" => "failed", "said" => said}, _queue), do: "Not moved. #{said}"
   defp result_line(%{"said" => said}, _queue), do: "Left where it is. #{said}"
 end

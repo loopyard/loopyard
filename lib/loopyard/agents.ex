@@ -70,6 +70,29 @@ defmodule Loopyard.Agents do
   def subscribe(id), do: Loopyard.subscribe("agent:" <> id)
 
   def list, do: Agent |> Store.all() |> Enum.reject(& &1.archived)
+
+  @doc "The archived agents: no page shows them, and they have no process and no server."
+  def archived, do: Agent |> Store.all() |> Enum.filter(& &1.archived)
+
+  @doc """
+  Bring an archived agent back among the agents: its conversation is as it
+  was, and it starts with the next message, on the machine it is on now.
+  """
+  def unarchive(id) do
+    case get(id) do
+      %Agent{archived: true} = agent ->
+        Store.put(%{agent | archived: false})
+        Loopyard.broadcast("agents", {:agents, :changed})
+        :ok
+
+      %Agent{} ->
+        :ok
+
+      nil ->
+        {:error, "No such agent."}
+    end
+  end
+
   def get(id), do: Store.get(Agent, id)
 
   @doc """
@@ -337,9 +360,21 @@ defmodule Loopyard.Agents do
   `"path"` and `"chosen"`. Takes as long as measuring its folder does.
   """
   def move_plan(id, to, opts \\ %{}) do
-    case {get(id), call(id, :move_facts)} do
-      {%Agent{} = agent, %{} = facts} -> Loopyard.Moves.plan(agent, to, Map.merge(facts, opts))
-      _ -> %{"ok" => false, "problem" => "No such agent."}
+    case get(id) do
+      # Archived: nothing runs and nothing is open; what it worked in is
+      # read from its record.
+      %Agent{archived: true} = agent ->
+        touched = Loopyard.Moves.touched(Server.record_items(id), full_folder(agent))
+        Loopyard.Moves.plan(agent, to, Map.merge(%{"touched" => touched, "ports" => []}, opts))
+
+      %Agent{} = agent ->
+        case call(id, :move_facts) do
+          %{} = facts -> Loopyard.Moves.plan(agent, to, Map.merge(facts, opts))
+          _ -> %{"ok" => false, "problem" => "No such agent."}
+        end
+
+      nil ->
+        %{"ok" => false, "problem" => "No such agent."}
     end
   end
 
@@ -350,8 +385,17 @@ defmodule Loopyard.Agents do
   moved at once. `:ok` once it is under way: `view/1` says how far it has
   got (`move`).
   """
-  def move_machine(id, plan, mode \\ :drain) when is_map(plan) and mode in [:drain, :now],
-    do: call(id, {:move_machine, plan, mode})
+  def move_machine(id, plan, mode \\ :drain) when is_map(plan) and mode in [:drain, :now] do
+    case get(id) do
+      # It has no server to carry it: `Loopyard.Moves.move_archived/2`
+      # does, for the queue of moves (`Loopyard.Moves.Queue`).
+      %Agent{archived: true} ->
+        {:error, "It is archived. Archived agents are moved from the Move agents page."}
+
+      _ ->
+        call(id, {:move_machine, plan, mode})
+    end
+  end
 
   @doc false
   # A move that waited for its machine's update (`Loopyard.Agents.Server`):

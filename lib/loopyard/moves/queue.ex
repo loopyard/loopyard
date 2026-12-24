@@ -117,6 +117,7 @@ defmodule Loopyard.Moves.Queue do
     %{
       "agent" => agent.id,
       "name" => agent.name,
+      "archived" => agent.archived,
       "from_name" => plan["from_name"],
       "from_path" => plan["from_path"],
       "to_path" => plan["to_path"],
@@ -148,6 +149,8 @@ defmodule Loopyard.Moves.Queue do
         _ -> nil
       end
 
+    # An archived agent has no server to finish or put back its own move.
+    Moves.recover_archived()
     if running?(queue), do: send(self(), :next)
     {:ok, %{queue: queue}}
   end
@@ -227,29 +230,49 @@ defmodule Loopyard.Moves.Queue do
     end
   end
 
+  def handle_info({:archived_moved, agent, result}, %{queue: %{}} = state) do
+    send(self(), :next)
+
+    case result do
+      :ok -> {:noreply, put(state, agent, %{"state" => "done", "said" => nil})}
+      {:error, line} -> {:noreply, put(state, agent, %{"state" => "failed", "said" => line})}
+    end
+  end
+
   def handle_info({:look, agent}, state) do
     item = state.queue && Enum.find(state.queue["items"], &(&1["agent"] == agent))
 
-    if item == nil or item["state"] != "moving" do
-      {:noreply, state}
-    else
-      case outcome(agent, state.queue["to"]) do
-        :going ->
-          Process.send_after(self(), {:look, agent}, 250)
-          {:noreply, state}
+    cond do
+      item == nil or item["state"] != "moving" ->
+        {:noreply, state}
 
-        :done ->
-          send(self(), :next)
-          {:noreply, put(state, agent, %{"state" => "done", "said" => nil})}
+      # An archived agent's move is being carried, and says itself when it is over.
+      Moves.kept(agent) != nil and match?(%{archived: true}, Agents.get(agent)) ->
+        Process.send_after(self(), {:look, agent}, 250)
+        {:noreply, state}
 
-        {:failed, line} ->
-          send(self(), :next)
-          {:noreply, put(state, agent, %{"state" => "failed", "said" => line})}
-      end
+      true ->
+        look(state, agent)
     end
   end
 
   def handle_info(_other, state), do: {:noreply, state}
+
+  defp look(state, agent) do
+    case outcome(agent, state.queue["to"]) do
+      :going ->
+        Process.send_after(self(), {:look, agent}, 250)
+        {:noreply, state}
+
+      :done ->
+        send(self(), :next)
+        {:noreply, put(state, agent, %{"state" => "done", "said" => nil})}
+
+      {:failed, line} ->
+        send(self(), :next)
+        {:noreply, put(state, agent, %{"state" => "failed", "said" => line})}
+    end
+  end
 
   # How an agent's move stands, by the agent itself: what its page shows.
   defp outcome(id, to) do
@@ -289,10 +312,27 @@ defmodule Loopyard.Moves.Queue do
       opts = if item["ride"], do: Map.put(opts, "ride", item["ride"]), else: opts
       plan = Agents.move_plan(id, state.queue["to"], opts)
 
+      agent = Agents.get(id)
+
       started =
-        if plan["ok"] == true,
-          do: Agents.move_machine(id, plan),
-          else: {:error, plan["problem"] || Moves.first_problem(plan)}
+        cond do
+          plan["ok"] != true ->
+            {:error, plan["problem"] || Moves.first_problem(plan)}
+
+          # Archived: nothing to stop or start, and no server of its own
+          # to carry it. It is carried from here, and says when it is over.
+          match?(%{archived: true}, agent) ->
+            queue = self()
+
+            Task.start(fn ->
+              send(queue, {:archived_moved, id, Moves.move_archived(agent, plan)})
+            end)
+
+            :ok
+
+          true ->
+            Agents.move_machine(id, plan)
+        end
 
       case started do
         :ok ->

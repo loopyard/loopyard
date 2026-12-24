@@ -207,6 +207,15 @@ defmodule Loopyard.Agents.Server do
   # The conversation, the meter and the model Claude last said it is, as the
   # record has them; and the steps of the last few minutes, each in the
   # minute it was taken, so a restart does not empty every row's bars.
+  @doc """
+  What an agent's record holds, as its conversation's items
+  (`Loopyard.Transcript`), read without a server: for an archived agent.
+  """
+  def record_items(id) do
+    {_reader, transcript, _meter, _model, _steps} = replay(Log.read(id))
+    Transcript.list(transcript)
+  end
+
   defp replay(entries) do
     cutoff = minute() - 11
 
