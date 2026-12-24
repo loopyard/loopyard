@@ -207,7 +207,7 @@ defmodule Keel.Stack do
      |> Map.merge(%{
        layers: Enum.map(s.mounted, &elem(&1, 0)),
        state: how(s),
-       numbers: State.words(s.st["state"])
+       numbers: numbers(s)
      }), s}
   end
 
@@ -658,7 +658,7 @@ defmodule Keel.Stack do
     s = put_st(%{s | gate: nil}, %{now_good(s.st, id) | "trial" => nil})
     State.forget(s.store)
     info(s, "#{label(s, id)} was called good; it is the good one now")
-    s |> prune() |> said({:good, id}) |> stand("running", id, nil)
+    s |> prune() |> said({:good, id}) |> said_numbers() |> stand("running", id, nil)
   end
 
   defp go_back(%{st: %{"trial" => %{"stack" => id, "from" => from} = trial}} = s, why) do
@@ -680,9 +680,19 @@ defmodule Keel.Stack do
 
     %{s | report: {:rolled_back, id, cut(why)}}
     |> said({:rolled_back, id, s.running, cut(why)})
+    |> said_numbers()
     |> stand("went back", id, why)
     |> prune()
   end
+
+  # The format of the state each running layer keeps, in words, or nil.
+  defp numbers(s) do
+    for({_, %{"state" => %{"name" => name}}} <- s.mounted, do: {name, s.st["state"][name] || 1})
+    |> Map.new()
+    |> State.words()
+  end
+
+  defp said_numbers(s), do: if(text = numbers(s), do: said(s, {:state, text}), else: s)
 
   # The state from before a trial's migration, back, and its numbers.
   defp undone(s, id, numbers) do

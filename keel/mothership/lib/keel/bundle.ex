@@ -44,6 +44,7 @@ defmodule Keel.Bundle do
       returned them
     * `root:` the layer's root application (its closure less all that), or
       `apps:` the list itself
+    * `asks:` runtime libraries it uses without its applications saying so
     * `start:` the applications to start (default `[root]`)
     * `enter:` the entry module's name (`"Elixir.Thing.Entry"`,
       `Keel.Stack`)
@@ -60,6 +61,7 @@ defmodule Keel.Bundle do
     kernel_root = Keyword.fetch!(opts, :kernel)
     exact = Keyword.get(opts, :exact, [])
     lent = Keyword.get(opts, :runtime, [])
+    lib = or_lent(lib, lent)
     below = Keyword.get(opts, :below, [])
     needs = &needs(lib, &1)
     kernel = Keel.closure([kernel_root], needs)
@@ -71,7 +73,11 @@ defmodule Keel.Bundle do
         else: Keel.closure([Keyword.fetch!(opts, :root)], needs)
 
     apps = asked -- (kernel ++ lent ++ under)
-    runtime = Enum.filter(Keel.closure(asked, needs), &(&1 in lent and &1 not in kernel))
+
+    runtime =
+      (asked ++ Keyword.get(opts, :asks, []))
+      |> Keel.closure(needs)
+      |> Enum.filter(&(&1 in lent and &1 not in kernel))
 
     case Enum.filter(apps, &system?/1) do
       [] -> :ok
@@ -157,6 +163,19 @@ defmodule Keel.Bundle do
     end
   end
 
+  # A library the runtime lends may be one the build it is cut from does not
+  # have on its path (`Keel.Loader.runtime_dir/1` finds it as a node does).
+  defp or_lent(lib, lent) do
+    fn app ->
+      dir = safe_lib(lib, app)
+
+      if app in lent and not (is_binary(dir) and File.dir?(dir)),
+        do:
+          with(ebin when is_binary(ebin) <- Keel.Loader.runtime_dir(app), do: Path.dirname(ebin)),
+        else: dir
+    end
+  end
+
   defp safe_lib(lib, app) do
     lib.(app)
   rescue
@@ -194,8 +213,26 @@ defmodule Keel.Bundle do
 
     for protocol <- Protocol.extract_protocols(paths), into: %{} do
       {:ok, bin} = Protocol.consolidate(protocol, Protocol.extract_impls(protocol, paths))
-      {"consolidated/#{protocol}.beam", bin}
+      {"consolidated/#{protocol}.beam", in_order(bin)}
     end
+  end
+
+  # What the compiler leaves there for itself is written in an order that
+  # changes from one VM to the next, so the same source would be another
+  # layer: written again in one order. (Not left out: consolidating needs it,
+  # and a node that runs a layer may cut the next.)
+  defp in_order(beam) do
+    {:ok, _, chunks} = :beam_lib.all_chunks(beam)
+
+    chunks =
+      for {name, bin} <- chunks do
+        if name == ~c"ExCk",
+          do: {name, bin |> :erlang.binary_to_term() |> :erlang.term_to_binary([:deterministic])},
+          else: {name, bin}
+      end
+
+    {:ok, beam} = :beam_lib.build_module(chunks)
+    beam
   end
 
   defp write(file, entries) do
