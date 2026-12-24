@@ -124,6 +124,17 @@ defmodule LoopyardWeb.TerminalPageTest do
     assert html =~ "There is no such machine."
   end
 
+  test "a machine not linked just now still has the terminal: its socket says so", ctx do
+    # As a page finds it when it comes back a moment after this server
+    # restarted: the terminal it has open is not taken away.
+    {:ok, view, _html} = live(ctx.conn, "/machines/#{ctx.mac.id}/terminal")
+    refute Machines.attached?(ctx.mac.id)
+    assert has_element?(view, ~s(#terminal[phx-hook="Terminal"]))
+    refute has_element?(view, "#terminal-refused")
+    assert Loopyard.Terminals.gate(ctx.mac.id, :command_line) == {:error, :offline}
+    assert Loopyard.Terminals.words(:offline, "Mini") == "Mini is not linked right now."
+  end
+
   test "Add a machine's other command carries the flags the machine keeps", ctx do
     conn = ctx.conn
     {:ok, view, _} = live(get(conn, "https://www.example.com:4040/machines/new"))

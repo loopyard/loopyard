@@ -43,7 +43,11 @@ defmodule LoopyardWeb.TerminalLive do
     end
   end
 
-  defp service_refusal(nil, name), do: Terminals.words(:offline, name)
+  # Not linked just now is not a page without a terminal: the terminal's
+  # own socket says so and offers Reconnect, and a page that comes back
+  # after this server restarted, a moment before the machine has linked
+  # again, keeps the terminal it has, to take its shell up again.
+  defp service_refusal(nil, _name), do: nil
   defp service_refusal("refused", name), do: Terminals.words(:refused_here, name)
   defp service_refusal("unsupported", name), do: Terminals.words(:unsupported, name)
   defp service_refusal(_available, _name), do: nil
