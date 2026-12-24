@@ -67,7 +67,9 @@ defmodule Loopyard.MovesQueueTest do
     assert {:error, "Agents are being moved already" <> _} = Queue.start(plan)
     over()
 
-    assert states() == %{"a" => "done", "b" => "failed", "c" => "done", "d" => "done"}
+    assert states() == %{"a" => "done", "b" => "failed", "c" => "done", "d" => "done"},
+           "said: #{inspect(Map.new(Queue.get()["items"], &{&1["name"], &1["said"]}))}"
+
     failed = Enum.find(Queue.get()["items"], &(&1["name"] == "b"))
     assert failed["said"] =~ "there already"
 
@@ -112,7 +114,9 @@ defmodule Loopyard.MovesQueueTest do
 
     assert :ok = Queue.start(plan)
     over()
-    assert states() == %{"first" => "done", "second" => "done", "alone" => "done"}
+
+    assert states() == %{"first" => "done", "second" => "done", "alone" => "done"},
+           "said: #{inspect(Map.new(Queue.get()["items"], &{&1["name"], &1["said"]}))}"
 
     for agent <- [first, second] do
       moved = Agents.get(agent.id)
@@ -197,6 +201,10 @@ defmodule Loopyard.MovesQueueTest do
     assert File.ls!(ctx.under) == []
 
     page |> element("#moves-go") |> render_click()
+    over()
+
+    assert states() == %{"a" => "done", "b" => "done"},
+           "said: #{inspect(Map.new(Queue.get()["items"], &{&1["name"], &1["said"]}))}"
 
     eventually(
       fn ->

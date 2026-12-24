@@ -276,17 +276,23 @@ defmodule Loopyard.Moves.Queue do
 
   # How an agent's move stands, by the agent itself: what its page shows.
   defp outcome(id, to) do
-    agent = Agents.get(id)
-
+    # An agent that does not answer in time (a busy machine) has said
+    # nothing about its move: it is asked again, never taken as put back.
     move =
       try do
         Agents.view(id)[:move]
       catch
-        _, _ -> nil
+        _, _ -> :unanswered
       end
+
+    # Read after its move, never before: a move that ends between the two
+    # looks is then seen on the new machine, not taken as put back.
+    agent = Agents.get(id)
 
     case {agent, move} do
       {nil, _} -> {:failed, "The agent is not there any more."}
+      {_, :unanswered} -> :going
+      {_, %{outcome: :done, to: ^to}} -> :done
       {_, %{outcome: :going}} -> :going
       {%{machine_id: ^to}, _} -> :done
       {_, %{outcome: {:failed, line}}} -> {:failed, line}
