@@ -595,6 +595,99 @@ Tether streams (branch `hermetic-runner`) in one build, and proven by hand
 in the foreground with the packed program (`docs/testing-machine-links.md`,
 D and E). Not deployed.
 
+### Layers (2026-12-24, #157, #149)
+
+The owner's direction: "the lowest level thing that boots is tiny with
+minimal updates. We can sign this and name it. On top of that we can
+start stacking." So a machine's software is a stack of layers. Only the
+lowest is a program to the operating system; the rest is data it loads.
+
+| layer | what it is | where its code is | how it changes |
+|---|---|---|---|
+| 0, boot | the launcher, the Erlang runtime, Elixir, `:keel`, `:loopyard_kernel` | the program | a new program: the runtime, or a fix to itself |
+| 1, link | Tether, `:keel_link`, `:loopyard_link` (the server's pin, this machine's key, the ways to the server) | a layer | with any other update |
+| 2, runner | `:loopyard_runner` and its helpers (keeper, pty) | a layer | nearly every build |
+
+**A layer** is what a bundle was: a tar of beams, `priv`, consolidated
+protocols and a manifest, named by the SHA-256 of its bytes
+(`Keel.Bundle`). **A stack** is a list of layers, lowest first, named by
+the SHA-256 of their names in order (`Keel.Stack.id/1`). A layer says what
+it stands on (`needs`: OTP, Elixir, the boot layer's build, and the stack
+of layers under it) and runs on nothing else, since its protocols are
+consolidated over exactly that. "Good" is said of a stack, never of a
+layer.
+
+**What the boot layer does** (`Keel.Stack`, no product words): finds the
+stacks on disk, checks each file against its layer's manifest and each
+manifest against its own ledger, loads the layers in order, enters each,
+watches that the stack is called good in time, goes back by itself when it
+is not, and says what it is doing and why it waits. It opens no
+connection: Tether is not in it, no module of it calls `:ssl`,
+`:gen_tcp`, `:inet` or `:httpc` (a test reads its beams), and OTP's own
+TLS lies beside it as files of the runtime, on the code path only once a
+layer asks for it (`runtime` in its manifest).
+
+**What the link does** (`Keel.Link`): dials the server, says what runs,
+fetches layers the server offers, and hands them to the boot layer
+(`Keel.Stack.take/3`, `offer/2`). It passes on "good" and "now". It
+decides nothing about what runs.
+
+**The trap, and the way out.** A bad link layer cuts the machine off from
+what could fix it. So the boot layer trusts no layer to say it is well: a
+stack on trial is good only when the *server* says so, over the link that
+is itself on trial, once the runner above it has reached the server too. A
+link that crashes, hangs as it starts, or runs and never links is not
+called good within the gate (60 s), and the boot layer, whose timer it is,
+puts the last good stack back, link included. Nothing in the layers can
+stop that timer: a layer is entered in a process of its own that the boot
+layer ends, and one that cannot be taken out ends the VM, whose next start
+finds the trial written down and goes back.
+
+**Only what differs is swapped.** Two stacks share their lowest layers
+as far as those are the same; the rest is taken out from the top and put
+in from there. A build that changes only the runner leaves the link up.
+
+**Integrity, honestly.** A layer is taken only if it is what the server
+this machine joined offered: its hash came over TLS 1.3 held to that
+server's key. At every start each file is checked against the manifest and
+the manifest against the ledger (`state.json`). This stops a damaged or
+half-written file, a layer meant for another stack, and anyone but this
+user (the folder is 0700, and one that is not is refused). It does **not**
+stop a program running as this same user: that could rewrite the ledger
+with the files. A signature by the server's key, checked at start, would
+not either, since the pin it would be checked against lies in the same
+folder and could be rewritten with it. It would only be worth its weight
+with the pin kept where this user's programs cannot write. So there is no
+such signature, and nothing here claims one.
+
+**State** (`Keel.State`). A layer may keep files whose format changes. It
+says so in its manifest: `state: %{name, version, reads}`. The boot layer
+keeps one number per name (1 until said otherwise) and knows nothing else
+of any format. When a layer's version is newer than the number, before the
+layer starts:
+
+1. the layer's migration module names the files it will touch
+   (`touches/2`, paths in the machine's own folder);
+2. the boot layer copies them aside (`snapshot/`, at most 64 MB and 4,096
+   files, else the update is refused) and writes that down;
+3. the layer migrates them (`migrate/2`), and the number moves.
+
+The copy is kept until the server calls the stack good. Going back, for
+any reason, puts the copy back before the old stack starts, so old code
+never meets state written by new. A crash at any point is the same as
+going back: the next start finds the trial and the copy. A layer that does
+not read the number it finds is refused. There is no migrating down: an
+older build is taken only if it says it reads the newer format. What was
+written to a touched file during a trial that failed is lost with it.
+
+**State in running processes.** Only keepers outlive a switch. A keeper
+says its protocol version first, and `LoopyardRunner.Keeper` speaks a list
+of them (`versions/0`). The rule: a runner starts keepers only of a
+version that the build before it already reads (`starts/0`, held by a
+test), so a new version ships twice, first read, then started. Then an old
+keeper is adopted by the new runner, and one started during a trial is
+adopted by the old runner after it went back.
+
 ### One design for updating a machine
 
 1. **The installed program is the kernel.** `~/.local/bin/loopyard`
