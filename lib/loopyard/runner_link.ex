@@ -370,6 +370,9 @@ defmodule Loopyard.RunnerLink do
 
   def handle_cast({:vitals, report} = m, peer), do: take(m, peer, plain?(report))
 
+  def handle_cast({:packed, ref, answer} = m, peer) when ref(ref) and is_map(answer),
+    do: take(m, peer, utf8?([ref]) and plain?(answer))
+
   def handle_cast({:login, report} = m, peer) when is_map(report),
     do: take(m, peer, plain?(report))
 
@@ -523,6 +526,7 @@ defmodule Loopyard.RunnerLink do
   def deliver(machine, port) when elem(port, 0) in [:ports, :port_opened, :port_closed],
     do: Loopyard.Ports.from_runner(machine, port)
 
+  def deliver(machine, {:packed, ref, answer}), do: Loopyard.Moves.answered(machine, ref, answer)
   def deliver(machine, {:vitals, report}), do: Machines.vitals(machine, report)
   def deliver(machine, {:login, report}), do: Machines.login(machine, report)
   def deliver(machine, {:update, report}), do: Machines.update(machine, report)

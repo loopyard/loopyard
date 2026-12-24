@@ -2,7 +2,15 @@ defmodule Loopyard.Inference.Handoff do
   @moduledoc "Instructions shared by providers when a session resumes or changes accounts."
   # --- prompts Loopyard itself sends around an account move ---
 
-  def drain_prompt do
+  def drain_prompt(to \\ :account)
+
+  def drain_prompt(:machine) do
+    "Loopyard: this conversation is about to continue on another machine. " <>
+      "Do not start anything new. In a few lines, note what you were doing, what is finished, " <>
+      "and the exact next step, so the work can be picked up from this note."
+  end
+
+  def drain_prompt(:account) do
     "Loopyard: this conversation is about to continue on a different account. " <>
       "Do not start anything new. In a few lines, note what you were doing, what is finished, " <>
       "and the exact next step, so the work can be picked up from this note."
@@ -58,6 +66,50 @@ defmodule Loopyard.Inference.Handoff do
         "Loopyard: this conversation is now on a different account. It was between turns." <>
           lost <> " Then carry on with what you were waiting for."
     end
+  end
+
+  @doc """
+  What the agent is told once it runs on another machine: where it is
+  now, and that the machine may not have what the old one had. `how` is
+  as for `continue_prompt/3`, or `:idle` when nothing was running (said
+  with the person's next message).
+  """
+  def arrival_prompt(how, from, to, was, now, interrupted \\ [], background \\ []) do
+    path =
+      if was == now,
+        do: "Your folder is #{now}, the same path as before.",
+        else: "Your folder is now #{now}; it was #{was}, so paths you noted earlier have changed."
+
+    lost =
+      case interrupted ++ background do
+        [] -> ""
+        names -> " These were running there and ended with the move: #{Enum.join(names, "; ")}."
+      end
+
+    next =
+      case how do
+        :drained -> " Then continue from your note above."
+        :cut -> " It was stopped part-way: check the state of the work, then continue."
+        :between -> " Then carry on with what you were waiting for."
+        :idle -> ""
+      end
+
+    "Loopyard: you now run on #{to} (you were on #{from}). #{path} " <>
+      "The files were copied as they were, and anything that was running there, dev servers too, has ended." <>
+      lost <>
+      " Tools, runtimes, dependencies, services, environment variables and absolute paths may differ here: " <>
+      "before going on, check that what the work needs is present and set up what is missing. " <>
+      "If something that worked before fails, the move is a likely cause." <> next
+  end
+
+  @doc "What the agent is told when a move to another machine did not happen and it runs where it was."
+  def stayed_prompt(to, drained?) do
+    "Loopyard: the move to #{to} did not happen, so you are still on the same machine, in the same folder. " <>
+      "Nothing was changed." <>
+      if(drained?,
+        do: " Continue from your note above.",
+        else: " Check the state of the work, then continue."
+      )
   end
 
   def rebuild_prompt(record) do

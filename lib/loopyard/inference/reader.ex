@@ -347,6 +347,10 @@ defmodule Loopyard.Inference.Reader do
   defp ly("continue"), do: "Asked the agent to continue."
   defp ly("resume"), do: "The limit reset. Asked the agent to go on."
   defp ly("rebuild"), do: "Gave the agent the record of this conversation to continue from."
+
+  defp ly("arrived"),
+    do: "Told the agent it is on another machine now, and to check what it needs is there."
+
   defp ly("rewound"), do: "Told the agent about the rewind, and what was changed after it."
   defp ly("health"), do: "Told the agent how its machine and account are doing."
   defp ly(_), do: "Loopyard sent a message."
@@ -923,6 +927,26 @@ defmodule Loopyard.Inference.Reader do
 
     {r, ops ++ [{:model, nil}, {:put, item}]}
   end
+
+  # It carries on on another machine: one line, and under it where its
+  # folder is now and how its coding agent picks the conversation up.
+  defp note(r, %{"e" => "moved_machine"} = entry) do
+    item =
+      note_item(
+        "n:#{entry["n"]}",
+        :ok,
+        "Continued on #{entry["to_name"]}.",
+        blank(entry["detail"]),
+        entry
+      )
+      |> Map.merge(%{machine_from: entry["from"], machine_to: entry["to"]})
+
+    {r, [{:put, item}]}
+  end
+
+  # A move that did not happen: said calmly, with what was put back.
+  defp note(r, %{"e" => "move_failed"} = entry),
+    do: {r, [{:put, note_item("n:#{entry["n"]}", :info, entry["text"], nil, entry)}]}
 
   # Agents went back to an older version of their CLI, or forward again.
   defp note(r, %{"e" => "rolled_back"} = entry),

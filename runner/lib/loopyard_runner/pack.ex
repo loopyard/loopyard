@@ -46,6 +46,7 @@ defmodule LoopyardRunner.Pack do
   @chunk 262_144
   @send 65_536
   @tick_ms 300
+  @held {__MODULE__, :held}
 
   @doc "The driver this system packs with, or nil (`LoopyardRunner.Systems`)."
   def driver do
@@ -385,12 +386,11 @@ defmodule LoopyardRunner.Pack do
   def pack(driver, sources, out, note \\ fn _ -> :ok end) do
     z = :zlib.open()
     :ok = :zlib.deflateInit(z, 1)
+    Process.put(@held, {[], 0})
 
     s = %{
       z: z,
       out: out,
-      held: [],
-      size: 0,
       sha: :crypto.hash_init(:sha256),
       note: note,
       at: now()
@@ -418,18 +418,17 @@ defmodule LoopyardRunner.Pack do
 
       sha = :crypto.hash_final(s.sha)
 
-      s =
-        flush(%{s | held: [s.held, :zlib.deflate(z, Format.finish(files, bytes, sha), :finish)]})
-
+      hold(s, :zlib.deflate(z, Format.finish(files, bytes, sha), :finish))
+      flush(s)
       left = Enum.reverse(left)
       note.(%{"progress" => %{"files" => files, "bytes" => bytes, "done" => true}})
-      _ = s
       {:ok, %{files: files, bytes: bytes, left: left, sha: sha}}
     catch
       {:stop, text} ->
         # Said in the pack, so its reader knows why it is not whole.
         try do
-          flush(%{s | held: [:zlib.deflate(z, Format.stop(text), :finish)]})
+          hold(s, :zlib.deflate(z, Format.stop(text), :finish))
+          flush(s)
         catch
           _ -> :ok
         end
@@ -474,21 +473,33 @@ defmodule LoopyardRunner.Pack do
     end
   end
 
+  # What is compressed and not yet sent is held by the process, not in
+  # `s`: a pack that stops part-way still sends what came before, in order.
   defp emit(s, data) do
     sha = :crypto.hash_update(s.sha, data)
-    packed = :zlib.deflate(s.z, data)
-    s = %{s | sha: sha, held: [s.held, packed], size: s.size + IO.iodata_length(packed)}
-    if s.size >= @send, do: flush(s), else: s
+    hold(s, :zlib.deflate(s.z, data))
+    %{s | sha: sha}
   end
 
-  defp flush(%{held: held} = s) do
+  defp hold(s, packed) do
+    {held, size} = Process.get(@held, {[], 0})
+    size = size + IO.iodata_length(packed)
+    Process.put(@held, {[held, packed], size})
+    if size >= @send, do: flush(s)
+    s
+  end
+
+  defp flush(s) do
+    {held, _size} = Process.get(@held, {[], 0})
+    Process.put(@held, {[], 0})
+
     case IO.iodata_to_binary(held) do
       "" ->
         s
 
       bytes ->
         case s.out.(bytes) do
-          :ok -> %{s | held: [], size: 0}
+          :ok -> s
           {:error, why} -> throw({:out, why})
         end
     end

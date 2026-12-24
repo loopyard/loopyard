@@ -372,7 +372,14 @@ defmodule LoopyardRunner.PackTest do
   test "a file that changes while it is being packed stops the pack, and the other end keeps nothing",
        ctx do
     write(ctx.src, "a-first", "x")
-    growing = write(ctx.src, "growing.log", :crypto.strong_rand_bytes(1_000_000))
+
+    growing =
+      write(
+        ctx.src,
+        "growing.log",
+        :crypto.strong_rand_bytes(100_000) <> :binary.copy("line\n", 200_000)
+      )
+
     {:ok, sources} = Pack.sources(%{"kind" => "folder", "path" => ctx.src})
     {:ok, agent} = Agent.start_link(fn -> [] end)
 

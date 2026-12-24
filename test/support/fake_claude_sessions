@@ -1,0 +1,27 @@
+#!/bin/sh
+# The stand-in for Claude Code (fake_claude), keeping a record of each
+# session the way the real one does: a file named for the session under a
+# folder named for the working folder's full path, every character that is
+# not a letter or a digit made a dash, in $FAKE_CLAUDE_HOME/projects. A
+# session it is asked to resume whose file is not there for THIS folder is
+# refused in the real one's words. For tests of carrying a session to
+# another machine.
+dir="$FAKE_CLAUDE_HOME/projects/$(pwd -P | sed 's/[^A-Za-z0-9]/-/g')"
+sid=""
+prev=""
+for arg in "$@"; do
+  [ "$prev" = --resume ] && sid="$arg"
+  prev="$arg"
+done
+if [ -n "$sid" ]; then
+  if [ ! -f "$dir/$sid.jsonl" ]; then
+    echo "No conversation found with session ID: $sid" >&2
+    exit 1
+  fi
+  printf '{"type":"resumed","cwd":"%s"}\n' "$(pwd -P)" >> "$dir/$sid.jsonl"
+else
+  mkdir -p "$dir"
+  # exec keeps this pid, so fake_claude names the session the same.
+  printf '{"type":"started","cwd":"%s"}\n' "$(pwd -P)" > "$dir/sess-$$.jsonl"
+fi
+exec "$(dirname "$0")/fake_claude" "$@"

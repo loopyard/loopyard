@@ -41,7 +41,11 @@ defmodule Loopyard.Agent do
     # Links that let someone follow this agent without being signed in:
     # `%{"id" => id, "hash" => sha256 of the token, "at" => ms}`. The token
     # itself is shown once and never kept.
-    watch: []
+    watch: [],
+    # Set when it arrives on another machine with nothing running: what its
+    # coding agent is told with the next message (where it is now, and
+    # that tools and paths may differ). Cleared once said.
+    arrival_note: nil
   ]
 end
 
@@ -204,6 +208,7 @@ defmodule Loopyard.Agents do
           waiting: false,
           online: Machines.attached?(machine_id),
           moving: nil,
+          moving_machine: nil,
           at: active_at(agent),
           queued: 0
         }
@@ -322,6 +327,37 @@ defmodule Loopyard.Agents do
        "That account has no working sign-in. Sign in again or paste a token on its page first."}
     end
   end
+
+  @doc """
+  What continuing an agent on machine `to` would be, and whether it can
+  be made (`Loopyard.Moves.plan/3`): nothing is changed. `opts` may hold
+  `"path"` and `"chosen"`. Takes as long as measuring its folder does.
+  """
+  def move_plan(id, to, opts \\ %{}) do
+    case {get(id), call(id, :move_facts)} do
+      {%Agent{} = agent, %{} = facts} -> Loopyard.Moves.plan(agent, to, Map.merge(facts, opts))
+      _ -> %{"ok" => false, "problem" => "No such agent."}
+    end
+  end
+
+  @doc """
+  Continue an agent on another machine, as `plan` says (`move_plan/3`).
+  One that is working is first asked to come to a stopping place and note
+  where it is (`:drain`; `:now` stops it as it is); one that is not is
+  moved at once. `:ok` once it is under way: `view/1` says how far it has
+  got (`move`).
+  """
+  def move_machine(id, plan, mode \\ :drain) when is_map(plan) and mode in [:drain, :now],
+    do: call(id, {:move_machine, plan, mode})
+
+  @doc "Stop waiting for an agent that is finishing up before a move: stop it as it is."
+  def move_hurry(id), do: call(id, :move_hurry)
+
+  @doc "Cancel a move that has not been put in place yet: everything is put back."
+  def move_cancel(id), do: call(id, :move_cancel)
+
+  @doc "Put away what the page shows of a move that is over."
+  def move_seen(id), do: call(id, :move_seen)
 
   @doc """
   Take back the person's message `n` and everything after it: they leave the
@@ -454,6 +490,8 @@ defmodule Loopyard.Agents do
         {:ok, pid} <- [ensure(id)],
         do: GenServer.cast(pid, :attached)
 
+    # What a move that did not finish left to take away there.
+    Loopyard.Moves.attached(machine_id)
     :ok
   end
 

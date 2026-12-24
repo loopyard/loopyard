@@ -1,0 +1,864 @@
+defmodule Loopyard.Moves do
+  @moduledoc """
+  Continuing an agent on another machine: its folder, as it is, packed on
+  the machine it leaves, carried through this server and unpacked on the
+  machine it goes to (`LoopyardRunner.Pack`), with the record its coding
+  agent keeps of the session and the files people attached.
+
+  Nothing is copied through git and no server is contacted: the pack goes
+  over the links the two machines already have here, one stream read from
+  the old machine and written to the new one as it comes. This server
+  keeps none of it, in memory or on disk, beyond the piece in hand.
+
+  A move is all or nothing. Each folder is written beside where it is to
+  go and renamed into place only when all of it came and its count, size
+  and hash are what was sent; if anything after that fails, what was put
+  in place is taken away again (`discard/2`). The agent's record changes
+  machine only once everything is there, so a move that stops anywhere
+  leaves the agent startable where it was. Nothing is ever deleted on the
+  machine it leaves.
+
+  `plan/3` works out what a move would be and whether it can be made,
+  changing nothing; `run/2` makes it, for `Loopyard.Agents.Server`, which
+  owns the agent's part (stopping it first, and starting it after).
+  """
+
+  alias Loopyard.{Accounts, Agent, Agents, Folders, Machines}
+  alias Loopyard.Inference.{Context, Session}
+
+  require Logger
+
+  # --- which machines ---
+
+  @doc "Whether a machine can pack and unpack now: its runner is attached and says so."
+  def offered?(machine_id), do: why_not(machine_id) == nil
+
+  @doc "Why a machine cannot take part in a move now, in a line; nil when it can."
+  def why_not(machine_id) do
+    facts = Machines.facts(machine_id)
+
+    cond do
+      not Machines.attached?(machine_id) ->
+        "It is offline."
+
+      get_in(facts, ["services", "pack"]) == "available" ->
+        nil
+
+      is_map(facts["services"]) and facts["services"]["pack"] == "unsupported" ->
+        "Its system cannot do this yet."
+
+      true ->
+        "It needs its update first."
+    end
+  end
+
+  # --- asking a machine ---
+
+  @doc """
+  Ask a machine's runner about packing (`{:pack, ref, op, params}`):
+  `{:ok, answer}` (a map with `"ok"`), or `{:error, :offline | :timeout}`.
+  """
+  def ask(machine_id, op, params, timeout \\ 30_000) do
+    ref = Loopyard.new_id() <> Loopyard.new_id()
+    Loopyard.subscribe("pack:" <> ref)
+
+    try do
+      case Machines.send_to(machine_id, {:pack, ref, op, params}) do
+        :ok ->
+          receive do
+            {:packed, ^machine_id, ^ref, %{"ok" => _} = answer} -> {:ok, answer}
+          after
+            timeout -> {:error, :timeout}
+          end
+
+        :offline ->
+          {:error, :offline}
+      end
+    after
+      Phoenix.PubSub.unsubscribe(Loopyard.PubSub, "pack:" <> ref)
+    end
+  end
+
+  @doc false
+  # What a runner said (`Loopyard.RunnerLink.deliver/2`): to whoever asked.
+  def answered(machine_id, ref, answer),
+    do: Loopyard.broadcast("pack:" <> ref, {:packed, machine_id, ref, answer})
+
+  # --- what a move would be ---
+
+  @doc """
+  What continuing `agent` on machine `to` would be, and whether it can be
+  made: a plain map (it is kept on disk while the move runs). Nothing is
+  changed on either machine.
+
+  `opts`: `"path"` (where its folder goes on the new machine, as typed:
+  `~/...` or a full path; the same place by default), `"chosen"` (for a
+  start folder that holds several projects, the ones to take, by their
+  path under it), `"touched"` (paths the agent worked in, from its
+  record) and `"ports"` (what it has open).
+
+  `"problem"` is set, a line, when the move cannot be worked out at all;
+  otherwise `"checks"` lists what was looked at, each `"ok"` or not, and
+  `"ok"` says whether every one that matters holds.
+  """
+  def plan(%Agent{} = agent, to, opts \\ %{}) do
+    from = agent.machine_id
+    to_machine = Machines.get(to)
+    from_machine = Machines.get(from)
+    account = Accounts.get(agent.account_id)
+    kind = Loopyard.AgentVersions.kind(account)
+
+    base = %{
+      "id" => Loopyard.new_id(),
+      "agent" => agent.id,
+      "name" => agent.name,
+      "from" => from,
+      "to" => to,
+      "from_name" => from_machine && from_machine.name,
+      "to_name" => to_machine && to_machine.name,
+      "from_folder" => agent.folder,
+      "kind" => to_string(kind)
+    }
+
+    with :ok <- can(to_machine != nil, "There is no such machine."),
+         :ok <- can(to != from, "It is on #{to_machine.name} already."),
+         :ok <- can(why_not(from) == nil, "#{from_machine.name} cannot send it: #{why_not(from)}"),
+         :ok <- can(why_not(to) == nil, "#{to_machine.name} cannot take it: #{why_not(to)}"),
+         {:ok, measured} <- measure(agent, kind, opts),
+         {:ok, room, to_base} <- room(agent, measured, to_machine, opts) do
+      Map.merge(
+        base,
+        build(agent, measured, room, to_base, to_machine, from_machine, account, kind, opts)
+      )
+    else
+      {:error, line} -> Map.merge(base, %{"ok" => false, "problem" => line})
+    end
+  end
+
+  defp can(true, _line), do: :ok
+  defp can(false, line), do: {:error, line}
+
+  defp measure(agent, kind, opts) do
+    params = %{
+      "start" => Agents.full_folder(agent),
+      "touched" => opts |> Map.get("touched", []) |> Enum.take(2_000),
+      "session" => session_unit(agent, kind, Agents.full_folder(agent)),
+      "files" => agent.id
+    }
+
+    name = Machines.get(agent.machine_id).name
+
+    case ask(agent.machine_id, "measure", params, measure_ms()) do
+      {:ok, %{"ok" => true} = measured} ->
+        {:ok, measured}
+
+      {:ok, %{"why" => "missing"}} ->
+        {:error, "#{agent.folder} is not there on #{name} any more, so there is nothing to move."}
+
+      {:ok, %{"why" => "outside"}} ->
+        {:error, "#{agent.folder} is outside the folders agents may use on #{name}."}
+
+      {:ok, %{"why" => why}} ->
+        {:error, "#{name} could not look at the folder: #{why}."}
+
+      {:error, :timeout} ->
+        {:error, "#{name} took too long to measure the folder. Try again."}
+
+      {:error, :offline} ->
+        {:error, "#{name} is offline."}
+    end
+  end
+
+  defp measure_ms, do: Application.get_env(:loopyard, :move_measure_ms, 150_000)
+
+  # The record a coding agent keeps of the session, as the runner finds it.
+  defp session_unit(%Agent{session_id: id} = agent, kind, cwd) when is_binary(id) and id != "" do
+    %{
+      "kind" => "session",
+      "harness" => to_string(kind),
+      "session" => id,
+      "cwd" => cwd,
+      "account" => agent.account_id
+    }
+  end
+
+  defp session_unit(_agent, _kind, _cwd), do: nil
+
+  # Where it would go: the same place by default, as that machine has it.
+  defp room(agent, measured, to_machine, opts) do
+    from_home = Machines.get(agent.machine_id).home
+    same = measured["base"] |> Folders.tilde(from_home || "/") |> Context.expand(to_machine.home)
+    typed = clean(opts["path"])
+    wanted = if typed, do: Context.expand(typed, to_machine.home), else: same
+    units = for p <- measured["projects"], do: p["path"]
+
+    case ask(to_machine.id, "room", %{"start" => wanted, "units" => units}) do
+      {:ok, %{"ok" => true, "inside" => false, "roots" => [root | _]}} when typed == nil ->
+        # The same place is not one agents may start in there: the first
+        # folder that is, with the same name.
+        other = Path.join(root, Path.basename(wanted))
+
+        case ask(to_machine.id, "room", %{"start" => other, "units" => units}) do
+          {:ok, %{"ok" => true} = room} -> {:ok, room, other}
+          _ -> {:error, "#{to_machine.name} did not answer. Try again."}
+        end
+
+      {:ok, %{"ok" => true} = room} ->
+        {:ok, room, wanted}
+
+      {:ok, %{"why" => why}} ->
+        {:error, "#{to_machine.name} could not look at #{wanted}: #{why}."}
+
+      {:error, :offline} ->
+        {:error, "#{to_machine.name} is offline."}
+
+      {:error, :timeout} ->
+        {:error, "#{to_machine.name} did not answer. Try again."}
+    end
+  end
+
+  defp clean(value) when is_binary(value),
+    do: if(String.trim(value) == "", do: nil, else: String.trim(value))
+
+  defp clean(_), do: nil
+
+  defp build(agent, measured, room, to_base, to_machine, from_machine, account, kind, opts) do
+    one? = measured["one"]
+    chosen = opts["chosen"]
+    taken = Map.new(room["units"], &{&1["path"], &1})
+    others = others(agent, measured)
+
+    units =
+      for p <- measured["projects"] do
+        at = taken[p["path"]] || %{}
+
+        Map.merge(p, %{
+          "chosen" => one? or if(is_list(chosen), do: p["path"] in chosen, else: p["wrote"]),
+          "taken" => at["taken"] == true,
+          "there" => at["git"],
+          "offer" => at["offer"] && Folders.tilde(at["offer"], to_machine.home || "/"),
+          "others" => Map.get(others, p["path"], [])
+        })
+      end
+
+    going = units |> Enum.filter(& &1["chosen"]) |> outermost()
+    extra = [measured["loose"], measured["attached"], measured["session"]]
+    bytes = Enum.sum(for u <- going ++ extra, is_integer(u["bytes"]), do: u["bytes"])
+    files = Enum.sum(for u <- going ++ extra, is_integer(u["files"]), do: u["files"])
+    prefix = measured["prefix"]
+    to_start = if prefix == "", do: to_base, else: Path.join(to_base, prefix)
+
+    plan = %{
+      "one" => one?,
+      "from_base" => measured["base"],
+      "from_start" => measured["start"],
+      "prefix" => prefix,
+      "to_base" => to_base,
+      "to_start" => to_start,
+      "to_folder" => Folders.tilde(to_start, to_machine.home || "/"),
+      "to_path" => Folders.tilde(to_base, to_machine.home || "/"),
+      "from_path" => Folders.tilde(measured["base"], from_machine.home || "/"),
+      "units" => units,
+      "going" => Enum.map(going, & &1["path"]),
+      "loose" => measured["loose"],
+      "attached" => measured["attached"],
+      "session" => session_unit(agent, kind, measured["start"]),
+      "session_size" => measured["session"],
+      "bytes" => bytes,
+      "files" => files,
+      "free" => room["free"],
+      "ports" => opts["ports"] || []
+    }
+
+    checks = checks(plan, room, to_machine, from_machine, account, kind, going)
+    Map.merge(plan, %{"checks" => checks, "ok" => Enum.all?(checks, &(&1["ok"] != false))})
+  end
+
+  # A folder chosen inside another chosen one travels with it, once.
+  defp outermost(units) do
+    paths = Enum.map(units, & &1["path"])
+
+    Enum.reject(units, fn u ->
+      Enum.any?(paths, &(&1 != u["path"] and String.starts_with?(u["path"], &1 <> "/")))
+    end)
+  end
+
+  # Other agents on the same machine at work in a project: by name.
+  defp others(agent, measured) do
+    start = measured["start"]
+
+    rows =
+      for other <- Agents.list(),
+          other.id != agent.id and other.machine_id == agent.machine_id,
+          Agents.status(other).phase != :idle,
+          folder = Agents.full_folder(other),
+          p <- measured["projects"],
+          path = if(p["path"] == ".", do: measured["base"], else: Path.join(start, p["path"])),
+          folder == path or String.starts_with?(folder, path <> "/"),
+          do: {p["path"], other.name}
+
+    Enum.group_by(rows, &elem(&1, 0), &elem(&1, 1))
+  end
+
+  # What was looked at, each in a line: `"ok"` true, false (the move cannot
+  # be made as it stands) or nil (only said).
+  defp checks(plan, room, to_machine, from_machine, account, kind, going) do
+    name = to_machine.name
+    harness = Session.integrations(kind).cli
+    unmeasured = Enum.filter(going, &(not is_integer(&1["bytes"])))
+    blocked = Enum.filter(going, & &1["taken"])
+    left = going |> Enum.flat_map(&(&1["left"] || [])) |> Enum.take(5)
+
+    [
+      cond do
+        going == [] ->
+          no("Nothing is chosen to move.")
+
+        unmeasured != [] and Enum.any?(unmeasured, & &1["problem"]) ->
+          no(hd(for u <- unmeasured, u["problem"], do: u["problem"]))
+
+        unmeasured != [] ->
+          no(
+            "#{from_machine.name} could not measure #{said(hd(unmeasured), plan)} in time. Try again."
+          )
+
+        not is_integer(plan["free"]) ->
+          note("#{size(plan["bytes"])} to move. #{name} did not say how much room it has.")
+
+        # Written beside where it goes first, so it needs its own size free.
+        plan["bytes"] + 64_000_000 > plan["free"] ->
+          no(
+            "It does not fit: #{size(plan["bytes"])} to move, #{size(plan["free"])} free on #{name}."
+          )
+
+        true ->
+          ok("It fits: #{size(plan["bytes"])} to move, #{size(plan["free"])} free on #{name}.")
+      end,
+      cond do
+        not room["inside"] ->
+          roots = Enum.map_join(room["roots"], ", ", &Folders.tilde(&1, to_machine.home || "/"))
+
+          no(
+            "#{plan["to_path"]} is outside the folders agents may use on #{name} (#{roots}). Choose a path inside one."
+          )
+
+        blocked != [] and plan["one"] ->
+          no(
+            "#{plan["to_path"]} is there already on #{name} and holds something. Nothing is written over it: choose another path."
+          )
+
+        blocked != [] ->
+          no(
+            "Already there on #{name}, and never written over: #{Enum.map_join(blocked, ", ", & &1["path"])}. Leave them out, or choose another path."
+          )
+
+        true ->
+          ok("#{plan["to_path"]} is free on #{name}.")
+      end
+    ] ++
+      for(u <- going, line = git_line(u, plan), do: note(line)) ++
+      [
+        if(
+          Loopyard.Installs.versions(Machines.facts(to_machine.id), to_string(kind)) != [] or
+            is_binary(Machines.facts(to_machine.id)[to_string(kind)]),
+          do: ok("#{harness} is on #{name}."),
+          else: note("#{harness} is not on #{name} yet. It is installed as the agent starts.")
+        ),
+        if(Accounts.signed_in?(account),
+          do: ok("The same account, #{account.name}, is used from #{name}."),
+          else: no("Its account, #{account && account.name}, has no working sign-in.")
+        ),
+        case plan["ports"] do
+          [] -> ok("No dev servers are open.")
+          ports -> note("These end with the move: #{Enum.join(ports, ", ")}.")
+        end
+      ] ++
+      if(left == [],
+        do: [],
+        else: [note("Not carried (neither file, folder nor link): #{Enum.join(left, ", ")}.")]
+      ) ++
+      for(
+        u <- going,
+        u["others"] != [],
+        do:
+          note(
+            "#{Enum.join(u["others"], ", ")} also works in #{said(u, plan)} and stays on #{from_machine.name}; the folder there is left as it is."
+          )
+      )
+  end
+
+  defp ok(text), do: %{"ok" => true, "text" => text}
+  defp no(text), do: %{"ok" => false, "text" => text}
+  defp note(text), do: %{"ok" => nil, "text" => text}
+
+  defp said(%{"path" => "."}, plan), do: plan["from_path"]
+  defp said(%{"path" => path}, _plan), do: path
+
+  defp git_line(%{"git" => "worktree"} = u, plan),
+    do:
+      "#{said(u, plan)} is a worktree of #{u["of"]}: it arrives as a repository of its own, with that repository's history, and needs nothing else there."
+
+  defp git_line(%{"git" => "repository"} = u, plan),
+    do: "#{said(u, plan)} is a repository: it travels whole, history and uncommitted work."
+
+  defp git_line(_unit, _plan), do: nil
+
+  @doc "A size in words: `1.2 GB`."
+  def size(bytes) when is_integer(bytes) do
+    cond do
+      bytes >= 1_000_000_000 -> "#{Float.round(bytes / 1_000_000_000, 1)} GB"
+      bytes >= 1_000_000 -> "#{round(bytes / 1_000_000)} MB"
+      bytes >= 1_000 -> "#{round(bytes / 1_000)} kB"
+      true -> "#{bytes} bytes"
+    end
+  end
+
+  def size(_unknown), do: "not measured"
+
+  # --- what an agent worked in ---
+
+  @doc """
+  The paths an agent wrote to or ran commands in, from its conversation's
+  steps (`Loopyard.Transcript` items): what tells which projects under
+  its start folder are its own.
+  """
+  def touched(items, start) do
+    items
+    |> Enum.flat_map(fn
+      %{kind: :tool, name: name, input: %{} = input} -> paths(name, input)
+      _ -> []
+    end)
+    |> Enum.map(&Path.expand(&1, start))
+    |> Enum.uniq()
+  end
+
+  defp paths(name, %{"file_path" => path})
+       when name in ~w(Write Edit MultiEdit NotebookEdit) and is_binary(path),
+       do: [path]
+
+  defp paths("Bash", %{"command" => command}) when is_binary(command) do
+    named = Regex.scan(~r/(?:\bcd|\s-C)\s+["']?([^\s"';&|)]+)/, command, capture: :all_but_first)
+
+    made =
+      if command =~ "worktree add",
+        do: Regex.scan(~r/(?<=\s)["']?(\/[^\s"';&|)]+)/, command, capture: :all_but_first),
+        else: []
+
+    for [path] <- named ++ made, not String.starts_with?(path, ["-", "$"]), do: path
+  end
+
+  defp paths(_name, _input), do: []
+
+  # --- making the move ---
+
+  @doc """
+  Carry what `plan` says to its machine, telling `owner` as it goes
+  (`{:move_event, id, event}`): `{:progress, map}` while it runs, and at
+  the end `{:done, result}` or `{:failed, line}`. Run in a process of its
+  own (`start/2`); `{:cancel, id}` sent to it stops it.
+
+  A failure, or a cancel, takes away again what it had put in place.
+  """
+  def start(plan, owner) do
+    {pid, _ref} =
+      spawn_link_monitor(fn ->
+        result =
+          try do
+            run(plan, owner)
+          rescue
+            error ->
+              Logger.error(
+                "move #{plan["id"]}: " <> Exception.format(:error, error, __STACKTRACE__)
+              )
+
+              {:failed, "Something went wrong here while it was being carried."}
+          catch
+            {:failed, line} -> {:failed, line}
+          end
+
+        case result do
+          {:done, _} -> :ok
+          {:failed, _} -> discard(plan["to"], plan["id"])
+        end
+
+        send(owner, {:move_event, plan["id"], result})
+      end)
+
+    pid
+  end
+
+  defp spawn_link_monitor(fun) do
+    pid = spawn_link(fun)
+    {pid, Process.monitor(pid)}
+  end
+
+  defp run(plan, owner) do
+    session = plan["session"]
+    to_start = plan["to_start"]
+    units = Map.new(plan["units"], &{&1["path"], &1})
+
+    folders =
+      for rel <- plan["going"] do
+        from = if rel == ".", do: plan["from_base"], else: Path.join(plan["from_start"], rel)
+        to = if rel == ".", do: plan["to_base"], else: Path.join(to_start, rel)
+        size = units[rel]["bytes"]
+        {folder(from), folder(to), size, :must}
+      end
+
+    loose =
+      if not plan["one"] and plan["loose"]["files"] > 0,
+        do: [{loose(plan["from_start"]), loose(to_start), plan["loose"]["bytes"], :must}],
+        else: []
+
+    files =
+      if plan["attached"]["files"] > 0 do
+        unit = %{"kind" => "files", "owner" => plan["agent"]}
+        [{unit, unit, plan["attached"]["bytes"], :must}]
+      else
+        []
+      end
+
+    # Last, and the one thing a move goes on without: the agent then
+    # starts from Loopyard's own record of the conversation.
+    record =
+      if session && plan["session_size"]["files"] > 0 do
+        there = Map.merge(session, %{"cwd" => to_start, "was" => plan["from_start"]})
+        [{session, there, plan["session_size"]["bytes"], :may}]
+      else
+        []
+      end
+
+    all = folders ++ loose ++ files ++ record
+    total = length(all)
+
+    {left, beside, resumed?} =
+      all
+      |> Enum.with_index(1)
+      |> Enum.reduce({[], [], false}, fn {{from, to, bytes, need}, n}, {left, beside, resumed?} ->
+        about = %{"unit" => n, "units" => total, "of" => bytes}
+
+        case carry(plan, from, to, bytes, owner, about) do
+          {:ok, verdict} ->
+            {left ++ (verdict["left"] || []), beside ++ (verdict["beside"] || []),
+             resumed? or from["kind"] == "session"}
+
+          {:error, line} when need == :must ->
+            throw({:failed, line})
+
+          {:error, line} ->
+            Logger.info("move #{plan["id"]}: the session record did not arrive: #{line}")
+            {left, beside, resumed?}
+        end
+      end)
+
+    {:done,
+     %{
+       "folder" => plan["to_folder"],
+       "left" => left,
+       "beside" => beside,
+       "resumed" => resumed?,
+       "bytes" => plan["bytes"],
+       "files" => plan["files"]
+     }}
+  end
+
+  defp folder(path), do: %{"kind" => "folder", "path" => path}
+  defp loose(path), do: %{"kind" => "loose", "path" => path}
+
+  @doc """
+  Take away again on `machine` what move `move` put in place there. Owed
+  until that machine has done it: asked again each time it attaches
+  (`attached/1`), so one that was away, or went as it was asked, still
+  ends up as it was.
+  """
+  def discard(machine, move) do
+    owe(fn owed -> Enum.uniq([[machine, move] | owed]) end)
+    spawn(fn -> pay(machine, move) end)
+    :ok
+  end
+
+  @doc "A machine's runner attached: ask it again for what is still owed there."
+  def attached(machine) do
+    for [^machine, move] <- owed(), do: spawn(fn -> pay(machine, move) end)
+    :ok
+  end
+
+  defp pay(machine, move) do
+    # A machine that was removed since has nothing of this server's to ask for.
+    paid? =
+      Machines.get(machine) == nil or
+        match?({:ok, %{"ok" => true}}, ask(machine, "discard", %{"move" => move}, 60_000))
+
+    if paid?, do: owe(fn owed -> owed -- [[machine, move]] end)
+  end
+
+  defp owed_file, do: Loopyard.path(["moves", "owed.json"])
+
+  @doc false
+  def owed do
+    with {:ok, text} <- File.read(owed_file()),
+         {:ok, list} when is_list(list) <- Jason.decode(text),
+         do: list,
+         else: (_ -> [])
+  end
+
+  defp owe(fun) do
+    :global.trans({__MODULE__, self()}, fn ->
+      File.mkdir_p!(Path.dirname(owed_file()))
+      File.write!(owed_file(), Jason.encode!(fun.(owed())))
+    end)
+  end
+
+  @doc "The move finished: the machine it went to forgets what it placed."
+  def settle(machine, move),
+    do: spawn(fn -> ask(machine, "settle", %{"move" => move}, 30_000) end)
+
+  # --- a move kept on disk while it runs ---
+
+  defp kept_file(agent_id), do: Loopyard.path(["moves", agent_id <> ".json"])
+
+  @doc """
+  Keep `plan` and how far it has got for agent `agent_id`, through a
+  restart: `"carrying"` (nothing has changed for the agent yet: a restart
+  puts everything back) or `"placed"` (all of it is on the new machine,
+  with what arrived as the plan's `"result"`: a restart finishes it).
+  """
+  def keep(agent_id, plan, stage) do
+    File.mkdir_p!(Path.dirname(kept_file(agent_id)))
+    part = kept_file(agent_id) <> ".part"
+    File.write!(part, Jason.encode!(%{"plan" => plan, "stage" => stage}))
+    File.rename!(part, kept_file(agent_id))
+  end
+
+  @doc "The move kept for an agent: `{plan, stage}`, or nil."
+  def kept(agent_id) do
+    with {:ok, text} <- File.read(kept_file(agent_id)),
+         {:ok, %{"plan" => %{} = plan, "stage" => stage}} <- Jason.decode(text) do
+      {plan, stage}
+    else
+      _ -> nil
+    end
+  end
+
+  def forget(agent_id), do: File.rm(kept_file(agent_id))
+
+  # --- one pack, from one machine to the other ---
+
+  # How long nothing may move before the move gives up.
+  defp stall_ms, do: Application.get_env(:loopyard, :move_stall_ms, 120_000)
+
+  @doc false
+  # Opens a pack on the old machine and an unpack on the new, and carries
+  # the one into the other: `{:ok, verdict}` (what the new machine said
+  # once it was in place) or `{:error, line}`.
+  def carry(plan, from, to, bytes, owner, about) do
+    id = plan["id"] <> "-" <> Integer.to_string(about["unit"])
+    from_name = plan["from_name"]
+    to_name = plan["to_name"]
+    Loopyard.subscribe("pack:" <> id)
+    max = if is_integer(bytes), do: bytes + div(bytes, 10) + 16_000_000
+
+    unpack = %{"do" => "unpack", "unit" => to, "move" => plan["id"], "max" => max}
+
+    with {:ok, out} <- open(plan["to"], id, unpack, to_name, to),
+         {:ok, inn} <-
+           opened(open(plan["from"], id, %{"do" => "pack", "unit" => from}, from_name, from), out) do
+      me = self()
+      pipe = spawn_link(fn -> pipe(inn, out, me, 0, now()) end)
+      reader = spawn_link(fn -> lines(out, me, "") end)
+
+      state = %{
+        id: plan["id"],
+        owner: owner,
+        about: about,
+        pack: %{"files" => 0, "bytes" => 0, "done" => false},
+        send: %{"bytes" => 0, "rate" => 0, "done" => false},
+        unpack: %{"files" => 0, "bytes" => 0},
+        at: "packing",
+        samples: [],
+        moved: now(),
+        told: 0
+      }
+
+      result = wait(state, from_name, to_name)
+      Process.unlink(pipe)
+      Process.unlink(reader)
+      Process.exit(pipe, :kill)
+      Process.exit(reader, :kill)
+
+      case result do
+        {:ok, _} ->
+          Tether.Stream.close(out)
+          Tether.Stream.close(inn)
+
+        _ ->
+          Tether.Stream.reset(out, :stopped)
+          Tether.Stream.reset(inn, :stopped)
+      end
+
+      result
+    end
+  after
+    Phoenix.PubSub.unsubscribe(
+      Loopyard.PubSub,
+      "pack:" <> plan["id"] <> "-" <> Integer.to_string(about["unit"])
+    )
+  end
+
+  defp open(machine, id, params, name, unit) do
+    case Loopyard.Ports.stream(machine, {:service, "pack", id, params}, 30_000) do
+      {:ok, stream} ->
+        {:ok, stream}
+
+      {:error, {:refused, :exists}} ->
+        {:error, "#{unit["path"]} appeared on #{name} meanwhile, and nothing is written over it."}
+
+      {:error, {:refused, :outside}} ->
+        {:error, "#{unit["path"]} is outside the folders agents may use on #{name}."}
+
+      {:error, {:refused, :missing}} ->
+        {:error, "#{unit["path"]} is not there on #{name} any more."}
+
+      {:error, {:refused, _}} ->
+        {:error, "#{name} would not do it. It may need its update."}
+
+      {:error, _} ->
+        {:error, "The link to #{name} is down."}
+    end
+  end
+
+  # The new machine is already waiting for a pack that will not come.
+  defp opened({:ok, inn}, _out), do: {:ok, inn}
+
+  defp opened(error, out) do
+    Tether.Stream.reset(out, :stopped)
+    error
+  end
+
+  defp now, do: System.monotonic_time(:millisecond)
+
+  # The pack's bytes from the one stream to the other, as they come: a
+  # send waits until the new machine has room, so nothing piles up here.
+  defp pipe(inn, out, to, sent, told) do
+    case Tether.Stream.recv(inn, :infinity) do
+      {:ok, bytes} ->
+        case Tether.Stream.send(out, bytes, :infinity) do
+          :ok ->
+            sent = sent + byte_size(bytes)
+
+            if now() - told >= 200 do
+              send(to, {:sent, sent})
+              pipe(inn, out, to, sent, now())
+            else
+              pipe(inn, out, to, sent, told)
+            end
+
+          {:error, why} ->
+            send(to, {:pipe, :to, why})
+        end
+
+      :eof ->
+        Tether.Stream.close(out)
+        send(to, {:sent, sent})
+        send(to, :sent_all)
+
+      {:error, why} ->
+        send(to, {:pipe, :from, why})
+    end
+  end
+
+  # What the new machine says as it unpacks, a line of JSON each.
+  defp lines(out, to, held) do
+    case Tether.Stream.recv(out, :infinity) do
+      {:ok, bytes} ->
+        {whole, held} = split(held <> bytes)
+        for line <- whole, {:ok, %{} = said} <- [Jason.decode(line)], do: send(to, {:said, said})
+        lines(out, to, held)
+
+      :eof ->
+        send(to, :said_all)
+
+      {:error, why} ->
+        send(to, {:pipe, :to, why})
+    end
+  end
+
+  defp split(text) do
+    parts = String.split(text, "\n")
+    {Enum.drop(parts, -1), List.last(parts)}
+  end
+
+  defp wait(s, from_name, to_name) do
+    receive do
+      {:cancel, _id} ->
+        {:error, "Cancelled."}
+
+      {:packed, _machine, _ref, %{"progress" => %{} = progress}} ->
+        wait(tell(%{s | pack: Map.merge(s.pack, progress), moved: now()}), from_name, to_name)
+
+      {:sent, bytes} ->
+        samples = Enum.take([{now(), bytes} | s.samples], 12)
+        send = %{s.send | "bytes" => bytes, "rate" => rate(samples)}
+        at = if s.at == "packing" and bytes > 0, do: "sending", else: s.at
+        wait(tell(%{s | send: send, samples: samples, at: at, moved: now()}), from_name, to_name)
+
+      :sent_all ->
+        s = %{s | send: Map.put(s.send, "done", true), pack: Map.put(s.pack, "done", true)}
+        wait(tell(%{s | at: "unpacking", moved: now()}, true), from_name, to_name)
+
+      {:said, %{"at" => at} = said} ->
+        unpack = Map.merge(s.unpack, Map.take(said, ["files", "bytes"]))
+        at = if at == "unpacking" and not s.send["done"], do: s.at, else: at
+
+        wait(
+          tell(%{s | unpack: unpack, at: at, moved: now()}, at in ["checking", "placing"]),
+          from_name,
+          to_name
+        )
+
+      {:said, %{"ok" => true} = verdict} ->
+        tell(%{s | at: "placed"}, true)
+        {:ok, verdict}
+
+      {:said, %{"ok" => false, "why" => why}} ->
+        {:error, why}
+
+      :said_all ->
+        {:error, "#{to_name} stopped before it said the pack was in place."}
+
+      {:pipe, :from, _why} ->
+        {:error, "The link to #{from_name} ended while it was sending."}
+
+      {:pipe, :to, _why} ->
+        {:error, "The link to #{to_name} ended while it was being sent."}
+    after
+      1_000 ->
+        if now() - s.moved > stall_ms(),
+          do: {:error, "Nothing moved for #{div(stall_ms(), 1000)} seconds, so it was stopped."},
+          else: wait(s, from_name, to_name)
+    end
+  end
+
+  # Bytes a second over the last samples: real ones, or nothing.
+  defp rate([{t1, b1} | _] = samples) do
+    {t0, b0} = List.last(samples)
+    if t1 - t0 >= 400, do: div((b1 - b0) * 1000, t1 - t0), else: 0
+  end
+
+  defp tell(s, now? \\ false) do
+    if now? or now() - s.told >= 250 do
+      progress =
+        Map.merge(s.about, %{
+          "at" => s.at,
+          "pack" => s.pack,
+          "send" => s.send,
+          "unpack" => s.unpack
+        })
+
+      send(s.owner, {:move_event, s.id, {:progress, progress}})
+      %{s | told: now()}
+    else
+      s
+    end
+  end
+end
