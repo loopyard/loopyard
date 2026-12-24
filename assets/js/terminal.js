@@ -91,8 +91,10 @@ export function mount(el, Socket) {
   let ctrl = false
   // Bytes had from this shell, from its first.
   let had = 0
-  // A page loaded anew, asking for the shell the tab had.
+  // A page loaded anew, asking for the shell the tab had; `anew` until
+  // that shell has shown something here.
   let fresh = false
+  let anew = false
 
   const KEPT = `loopyard-terminal:${machine}`
   const keep = () => {
@@ -143,6 +145,7 @@ export function mount(el, Socket) {
     id = again ? again.id : null
     had = again ? again.had : 0
     fresh = !!again
+    anew = !!again
     say(again ? "Taking the shell up again…" : "Opening a shell…", false)
     // Asked again at every join: a socket that came back takes the same
     // shell back; the first join opens one.
@@ -160,13 +163,23 @@ export function mount(el, Socket) {
       term.focus()
     })
     mine.on("refused", (m) => end(m.text))
-    mine.on("o", (bytes) => {
-      const data = new Uint8Array(bytes)
+    const shown = (data) => {
+      anew = false
       had += data.length
       term.write(data, () => mine === channel && mine.push("a", {n: data.length}))
-    })
+    }
+    mine.on("o", (bytes) => shown(new Uint8Array(bytes)))
+    // Over long-poll, which carries no binary frame this way: base64.
+    mine.on("ob", (m) => shown(Uint8Array.from(atob(m.b), (c) => c.charCodeAt(0))))
     mine.on("x", (m) => end(m.status ? `The shell ended (exit ${m.status}).` : "The shell ended."))
-    mine.on("e", (m) => end(m.text))
+    // The shell a page loaded anew asked for is not to be had any more
+    // (it ended while the tab was elsewhere): a new one, without a word.
+    mine.on("e", (m) => {
+      if (!anew || mine !== channel) return end(m.text)
+      mine.leave()
+      channel = null
+      open()
+    })
     mine.onError(() => {
       if (mine === channel && !over) say("The link to Loopyard dropped. Trying again…", true)
     })

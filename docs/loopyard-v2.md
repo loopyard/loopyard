@@ -1011,7 +1011,12 @@ restart that brings new files reloads the page; the id and the count are
 kept for the tab (sessionStorage), and the page loaded anew is given the
 last 1 MiB the shell wrote again (the keeper keeps 4 MiB), which draws
 the screen it had. A shell the machine no longer has is said ("no longer
-has that shell") and Reconnect opens a new one. Runners open no
+has that shell") and Reconnect opens a new one; a page loaded anew
+opens a new one without a word. A socket that fell back to long-poll
+while the server was away (the page does that by itself after three
+seconds) gets the shell's bytes as base64 (`ob`), since long-poll carries
+no binary frame to a page. A machine not linked just now is not a page
+without a terminal: its socket says so, with Reconnect. Runners open no
 streams, so a machine's key cannot open a shell anywhere, its own machine
 included.
 
@@ -1360,11 +1365,37 @@ server names its versions again, which Try again does, waiting
 `docs/testing-machine-links.md`, I. It is runner code, so it travels as a bundle:
 no new program, no change to the kernel, Keel or Tether.
 
-Not done here: the pass does not hold a machine back from taking a bundle
-by itself (so a broken bundle is still met, and gone back from, by each
-idle machine on its own); an approval a runner holds is still cut by a
-runner stop, which is why such a machine is passed over rather than
-switched (#151); Codex's bridge has no version command asked.
+**The runner's own code goes the same way.** A deploy's runner code (a
+bundle, or a new program for a machine without a kernel) is not taken by
+every machine as it attaches: each offer asks `Updates.may_take?/1`
+(`Loopyard.KernelLink`'s `offer:`, `Machines.offer_on_attach/4`,
+`LocalRunner.follow_build/1`), and a machine is cleared one at a time by
+a pass of its own (`by: :roll`), which starts by itself
+`:update_roll_settle_ms` (20 s) after the server did, with no button:
+keepers hold every process, so nothing is drained and no turn is cut. A
+machine with a process no keeper holds, or an approval its runner holds,
+is not cleared until that is over (the roll waits and looks every two
+seconds). The order is the pass's: this server's own machine first, then
+the others as they joined. A machine is proven before the next is
+cleared: attached on the new build, nothing gone back, its agents online,
+and none of them noted as lost since the switch (`Machine.rolled/2`). A
+machine not linked is passed over, and takes the build when it attaches
+once the roll has reached it or is done. A machine that goes back **stops
+the roll**: the rest keep the code they have (they are never cleared for
+that build), the Machines page says where it stopped and why, and Try
+again on that machine's page, or the next deploy (another build is
+another roll: `Machine.offer_key/0`), starts it again. What is cleared is
+kept in `updates.json` (`key`, `cleared`, `roll_stopped`), so a server
+restarted mid-roll goes on where it was. `config :loopyard, update_roll:
+false` (the test config) lets every machine take the build as it
+attaches, as before.
+
+Not done here: an approval a runner holds is still cut by a runner stop,
+which is why such a machine is passed over rather than switched (#151).
+Codex has no version command of its own bridge beyond `--version`: a
+version counts as running when `codex-acp --version` and the `codex`
+beside it both answer (`LoopyardRunner.Tools.Codex.runs?/1`), which does
+not prove a turn works.
 
 ### Not built yet
 

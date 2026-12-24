@@ -184,9 +184,20 @@ defmodule LoopyardRunner.Tools.Codex do
            env: [{"PATH", Path.dirname(npm) <> ":" <> OS.path()}]
          ) do
       {out, 0} ->
-        case out |> String.split("\n", trim: true) |> List.last() do
-          v when is_binary(v) -> with :ok <- version?(String.trim(v)), do: {:ok, String.trim(v)}
-          _ -> {:error, "npm has no #{spec}."}
+        # npm's own words come with it ("npm notice New minor version of
+        # npm available!", a warning about a setting), after the answer as
+        # well as before: the answer is the line that is a version.
+        lines = out |> String.split("\n", trim: true) |> Enum.map(&String.trim/1)
+
+        case Enum.filter(lines, &(version?(&1) == :ok)) |> List.last() do
+          v when is_binary(v) ->
+            {:ok, v}
+
+          nil ->
+            case Enum.reject(lines, &String.starts_with?(&1, "npm ")) |> List.last() do
+              v when is_binary(v) -> version?(v)
+              _ -> {:error, "npm has no #{spec}."}
+            end
         end
 
       {out, _} ->
