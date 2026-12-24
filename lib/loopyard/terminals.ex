@@ -34,11 +34,13 @@ defmodule Loopyard.Terminals do
     * fewer than eight terminals are open on it.
 
   A terminal ends when its shell exits, when its viewer closes it, when
-  the machine's link drops, at once when the gate closes (the switch
+  the machine's link drops for more than a minute, at once when the gate closes (the switch
   turned off, the machine removed, the person signed out or no longer an
   owner), and 30 s after its viewer went away without coming back
   (`attach/3`, a socket that reconnects). There is no idle timeout: a
-  person leaves a terminal open.
+  person leaves a terminal open. This server restarting does not end
+  the shell: the machine's keeper holds it, and the page that comes back
+  takes it up again (`take_up/5`).
 
   ## What is written down
 
@@ -108,6 +110,35 @@ defmodule Loopyard.Terminals do
   end
 
   def open(_machine_id, _viewer, _size), do: {:error, :failed}
+
+  @doc """
+  Take up terminal `id` on machine `machine_id` again after this server
+  restarted: the machine's keeper still holds its shell, and it goes on
+  from byte `from` of what it wrote (what the page had). The calling
+  process is its viewer. The gate is asked as for a new one, except that
+  the machine may not be linked yet: it is waited for, as after a
+  dropped link. `:ok`, and then `{:terminal, id, ...}` as for any other
+  (`{:ended, :not_kept}` when the machine no longer has it), or
+  `{:error, reason}`.
+  """
+  def take_up(machine_id, id, viewer, %{rows: rows, cols: cols}, from)
+      when is_binary(id) and byte_size(id) in 1..64 and is_integer(rows) and is_integer(cols) and
+             is_integer(from) and from >= 0 do
+    size = %{rows: clamp(rows), cols: clamp(cols)}
+
+    with ok when ok in [:ok, {:error, :offline}] <- gate(machine_id, viewer),
+         true <- lookup(id) == nil || {:error, :failed},
+         {:ok, ^id, _pid} <-
+           GenServer.call(__MODULE__, {:open, machine_id, viewer, size, self(), {id, from}}) do
+      :ok
+    else
+      {:error, reason} = refused ->
+        note_refused(machine_id, viewer, reason)
+        refused
+    end
+  end
+
+  def take_up(_machine_id, _id, _viewer, _size, _from), do: {:error, :failed}
 
   @doc """
   Whether `viewer` may have a terminal on `machine_id` now: `:ok`, or
@@ -279,6 +310,7 @@ defmodule Loopyard.Terminals do
 
   def words(:needs_update, name), do: "#{name} needs its update before it can open a terminal."
   def words(:link, name), do: "The link to #{name} dropped."
+  def words(:not_kept, name), do: "#{name} no longer has that shell."
   def words(:closed, _), do: "The terminal was closed."
   def words(:away, _), do: "The terminal ended: this page was away for more than 30 seconds."
   def words(:timeout, name), do: "#{name} did not answer in time."
@@ -290,16 +322,27 @@ defmodule Loopyard.Terminals do
   def init(nil), do: {:ok, %{}}
 
   @impl true
-  def handle_call({:open, machine_id, viewer, size, viewer_pid}, _from, state) do
+  def handle_call({:open, machine_id, viewer, size, viewer_pid}, from, state),
+    do: handle_call({:open, machine_id, viewer, size, viewer_pid, nil}, from, state)
+
+  def handle_call({:open, machine_id, viewer, size, viewer_pid, again}, _from, state) do
     if count(machine_id) >= @max_per_machine do
       {:reply, {:error, :busy}, state}
     else
-      id = Base.url_encode64(:crypto.strong_rand_bytes(12), padding: false)
+      {id, from} =
+        again || {Base.url_encode64(:crypto.strong_rand_bytes(12), padding: false), nil}
 
       case DynamicSupervisor.start_child(
              Loopyard.Terminals.Supervisor,
              {Session,
-              %{id: id, machine: machine_id, viewer: viewer, size: size, pid: viewer_pid}}
+              %{
+                id: id,
+                machine: machine_id,
+                viewer: viewer,
+                size: size,
+                pid: viewer_pid,
+                from: from
+              }}
            ) do
         {:ok, pid} -> {:reply, {:ok, id, pid}, state}
         _ -> {:reply, {:error, :failed}, state}

@@ -38,6 +38,8 @@ defmodule Loopyard.TerminalsTest do
       receive do
         {:terminal, ^id, {:out, bytes}} ->
           Terminals.taken(id, byte_size(bytes))
+          # Every byte had of it, as its page counts them.
+          Process.put({:had, id}, Process.get({:had, id}, 0) + byte_size(bytes))
           until(id, pattern, acc <> bytes)
 
         {:terminal, ^id, other} ->
@@ -114,6 +116,77 @@ defmodule Loopyard.TerminalsTest do
 
     Terminals.close(id)
     eventually(fn -> Terminals.count(ctx.machine.id) == 0 end)
+    eventually(fn -> not alive?(pid) end, "the shell ending with its terminal")
+  end
+
+  # As this server stopping does it: the link goes first, then the
+  # terminal's process is shut down with the rest, telling nobody.
+  defp server_gone(ctx, id) do
+    [{session, _}] = Registry.lookup(Loopyard.Terminals.Registry, id)
+    stop_supervised!(LoopyardRunner.Link)
+    eventually(fn -> not Machines.attached?(ctx.machine.id) end, "the machine going offline")
+    :ok = DynamicSupervisor.terminate_child(Loopyard.Terminals.Supervisor, session)
+    assert Terminals.count(ctx.machine.id) == 0
+  end
+
+  test "this server restarting leaves the shell: its page takes it up again from the byte it had",
+       ctx do
+    {viewer, _, _} = owner_viewer()
+    {:ok, id} = Terminals.open(ctx.machine.id, viewer, @size)
+    pid = shell_pid(id)
+
+    type(id, "for i in $(seq 1 40); do echo N$i; sleep 0.05; done; echo DONE-$((40+2))")
+    before = until(id, ~r/N3\r?\n/)
+    server_gone(ctx, id)
+    assert alive?(pid)
+
+    # The page is back before the machine is: it is waited for.
+    assert :ok = Terminals.take_up(ctx.machine.id, id, viewer, @size, Process.get({:had, id}))
+    Process.sleep(500)
+    start_supervised!({LoopyardRunner.Link, ctx.link})
+
+    out = before <> until(id, ~r/DONE-42\r?\n/)
+    numbers = Regex.scan(~r/^N(\d+)\r?$/m, out, capture: :all_but_first) |> List.flatten()
+    assert numbers == Enum.map(1..40, &Integer.to_string/1)
+    assert shell_pid(id) == pid
+
+    # A page loaded anew asks from earlier, and is given that much again.
+    server_gone(ctx, id)
+    start_supervised!({LoopyardRunner.Link, ctx.link})
+    assert :ok = Terminals.take_up(ctx.machine.id, id, viewer, @size, 0)
+    assert until(id, ~r/DONE-42\r?\n/) =~ "N1\r\nN2\r\n"
+    assert shell_pid(id) == pid
+
+    Terminals.close(id)
+    eventually(fn -> not alive?(pid) end, "the shell ending with its terminal")
+  end
+
+  test "taking a shell up again meets the gate, and one the machine no longer has says so",
+       ctx do
+    {viewer, _, _} = owner_viewer()
+    {:ok, id} = Terminals.open(ctx.machine.id, viewer, @size)
+    # One that is open here is not taken up a second time.
+    assert {:error, :failed} = Terminals.take_up(ctx.machine.id, id, viewer, @size, 0)
+    pid = shell_pid(id)
+    server_gone(ctx, id)
+    start_supervised!({LoopyardRunner.Link, ctx.link})
+    eventually(fn -> Machines.attached?(ctx.machine.id) end, "the machine linking again")
+
+    assert {:error, :not_owner} =
+             Terminals.take_up(ctx.machine.id, id, member_viewer(), @size, 0)
+
+    assert {:error, :unknown_machine} = Terminals.take_up("nowhere", id, viewer, @size, 0)
+    assert {:error, :failed} = Terminals.take_up(ctx.machine.id, id, viewer, @size, -1)
+    assert alive?(pid)
+
+    # Never opened, or ended since: said, and nothing is left open.
+    assert :ok = Terminals.take_up(ctx.machine.id, "never-opened", viewer, @size, 0)
+    assert ended("never-opened") == :not_kept
+    assert Terminals.words(:not_kept, "Mini") == "Mini no longer has that shell."
+
+    assert :ok = Terminals.take_up(ctx.machine.id, id, viewer, @size, 0)
+    assert shell_pid(id) == pid
+    Terminals.close(id)
     eventually(fn -> not alive?(pid) end, "the shell ending with its terminal")
   end
 

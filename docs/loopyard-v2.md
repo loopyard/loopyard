@@ -995,7 +995,18 @@ machine offers a shell; fewer than eight are open on it. Turning the
 switch off, removing the machine, signing the device out or no longer
 being an owner ends an open terminal at once. There is no idle timeout; a
 terminal ends 30 s after its page went away without coming back (a
-socket that reconnects in time takes the same shell back). Runners open no
+socket that reconnects in time takes the same shell back). The server
+restarting does not end one: its process goes without closing the stream
+(`Session.terminate/2`), the link drops, and the machine's keeper holds
+the shell for two minutes. The page's socket comes back by itself and
+joins with the shell's id and the bytes it had (`resume`, `had`), and
+`Loopyard.Terminals.take_up/5` asks the gate again and opens the same
+shell from that byte, waiting up to a minute for the machine to link. A
+restart that brings new files reloads the page; the id and the count are
+kept for the tab (sessionStorage), and the page loaded anew is given the
+last 1 MiB the shell wrote again (the keeper keeps 4 MiB), which draws
+the screen it had. A shell the machine no longer has is said ("no longer
+has that shell") and Reconnect opens a new one. Runners open no
 streams, so a machine's key cannot open a shell anywhere, its own machine
 included.
 
