@@ -57,7 +57,9 @@ defmodule LoopyardWeb.KernelPagesTest do
      "Getting the software, 3 of 12", false},
     {"loading", nil, :first_boot, [{:loading, @bundle}], "Loading", false},
     {"on trial", nil, :first_boot, [{:trial, @bundle}], "Starting a1a1a1a1", false},
-    {"running", @bundle, :good, [], "Running a1a1a1a1", false},
+    # At rest and linked: the same words as a machine with no kernel; which
+    # software is the quiet line under it.
+    {"running", @bundle, :good, [], "Up to date", false},
     {"went back", @before, {:rolled_back, @bundle, "its entry raised: no such module"}, [],
      "Went back to b2b2b2b2: its entry raised: no such module", true},
     {"refused", @before, :good,
@@ -109,8 +111,10 @@ defmodule LoopyardWeb.KernelPagesTest do
 
     said(ctx, cut.hash, :good, [])
     [page: page, list: list] = both(ctx)
-    assert line(page, ctx, :page) =~ "Running 2.0.7 (#{binary_part(cut.hash, 0, 8)})"
-    assert line(list, ctx, :list) =~ "Running 2.0.7"
+    assert line(page, ctx, :page) =~ "Up to date"
+    assert line(page, ctx, :page) =~ "software 2.0.7 (#{binary_part(cut.hash, 0, 8)})"
+    refute line(page, ctx, :page) =~ "Running 2.0.7"
+    assert line(list, ctx, :list) =~ "Up to date"
   end
 
   test "a machine with no kernel, linked and with nothing waiting for it, is up to date", ctx do
@@ -166,7 +170,8 @@ defmodule LoopyardWeb.KernelPagesTest do
 
     Kernels.progress(ctx.id, {:good, @bundle})
     {:ok, page, _} = live(ctx.conn, ~p"/machines/#{ctx.id}")
-    assert line(page, ctx, :page) =~ "Running a1a1a1a1"
+    assert line(page, ctx, :page) =~ "Up to date"
+    assert line(page, ctx, :page) =~ "software a1a1a1a1"
     refute line(page, ctx, :page) =~ "kept running"
   end
 

@@ -241,8 +241,8 @@ which is what launchd does after the runner stops itself.
     running … from disk" (the seed the program carries) and the kernel
     dials nothing; `machine.pem` holds the key whose ending the terminal
     shows. Allow: within a second "kernel: linked to LAN (direct)", then
-    the runner attaches. The page says "Running 2.0.0-dev (hash)" and
-    under it "Kernel xxxxxxxx · software …". An agent there answers.
+    the runner attaches. The page says "Up to date" and
+    under it "Kernel xxxxxxxx · software 2.0.0-dev (hash)". An agent there answers.
 23. **A bundle while idle, and while an agent runs.** Cut a bundle from
     the unpacked release under another name (`Keel.Bundle.cut/3` with the
     `Loopyard.Bundle` options) and start the server with
@@ -295,7 +295,7 @@ from the network address over https (`curl -k`, the door's TLS 1.3).
     another bundle. Restart the server on it, the machine idle: the kernel
     says "getting …", "trying …", "… was called good", with no program
     taken ("taking it over the link" never appears) and the machine's VM
-    the same; its page says Running the new bundle; ports as in 28.
+    the same; its page says Up to date with the new bundle named under it; ports as in 28.
 31. **From 5d83e59c, through a broken program.** As 26, with a port
     registered on the old build, and a broken program (15) in the server's
     `downloads/`. Restart the server on this build: the port answers 502
@@ -401,8 +401,8 @@ What only the owner can do, on his own Macs, in this order:
    -u)/ai.loopyard2.runner`.
 4. **The kernel, under launchd.** After 3, on that Mac: `tail
    ~/.loopyard-runner/runner.log` says "kernel: running … from disk",
-   "kernel: linked to …" and the runner attached; its page says Running
-   … with "Kernel xxxxxxxx · software …". `launchctl print
+   "kernel: linked to …" and the runner attached; its page says Up to
+   date with "Kernel xxxxxxxx · software …" under it. `launchctl print
    gui/$(id -u)/ai.loopyard2.runner` shows one run since the switch (the
    kernel swaps bundles in place and does not restart).
 5. **Ports from that Mac, from a phone.** An agent there serves a page;

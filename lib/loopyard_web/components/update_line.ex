@@ -57,6 +57,12 @@ defmodule LoopyardWeb.UpdateLine do
                   "place and note where they are. They carry on after."
           }
 
+        # At rest on what it runs, linked, with nothing to take: the one
+        # wording for that state, whether a kernel runs its software or
+        # not. Which software is the quiet line under it.
+        software && software[:running] == true && look != nil && look.attached ->
+          say("Up to date")
+
         software ->
           %{software | action: software.action && {"update", elem(software.action, 1)}}
           |> Map.take([:line, :tone, :action, :confirm])

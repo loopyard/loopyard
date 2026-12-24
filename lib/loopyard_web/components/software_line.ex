@@ -23,7 +23,8 @@ defmodule LoopyardWeb.SoftwareLine do
 
   @doc """
   What to say: `%{line, tone, action, confirm, detail}` (and `rest: true`
-  when nothing is on the move), or nil. The Machines pages show it
+  when nothing is on the move, `running: true` when it rests on a bundle
+  it runs), or nil. The Machines pages show it
   through `LoopyardWeb.UpdateLine`, which owns the one thing to press.
   `kernel` is `Loopyard.Kernels.get/1`'s (or nil), `update` the runner's
   "update" fact (or nil), `bundle` this server's (`Loopyard.Bundle.current/0`),
@@ -132,7 +133,7 @@ defmodule LoopyardWeb.SoftwareLine do
         say("Starting #{label.(hash)}" <> kept_running(kept))
 
       {:good, hash} ->
-        rest("Running #{label.(hash)}")
+        running("Running #{label.(hash)}")
 
       {:rolled_back, _from, to, why} when is_binary(to) ->
         %{say("Went back to #{label.(to)}: #{why}", :warn) | action: {"retry", "Try again"}}
@@ -150,7 +151,7 @@ defmodule LoopyardWeb.SoftwareLine do
         say("Starting #{label.(running)}" <> kept_running(kept))
 
       nil when is_binary(running) ->
-        rest("Running #{label.(running)}")
+        running("Running #{label.(running)}")
 
       nil ->
         rest("Checked in")
@@ -172,6 +173,11 @@ defmodule LoopyardWeb.SoftwareLine do
 
   # At rest on what it runs: nothing is on the move.
   defp rest(line), do: Map.put(say(line), :rest, true)
+
+  # At rest and running a bundle. Which one is the detail's to say: where
+  # the machine is linked and has nothing to take, its line is the words
+  # every machine has for that (`LoopyardWeb.UpdateLine`, "Up to date").
+  defp running(line), do: Map.put(rest(line), :running, true)
 
   defp say(line, tone \\ nil), do: %{line: line, tone: tone, action: nil, confirm: nil}
 
