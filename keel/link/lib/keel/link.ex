@@ -113,6 +113,8 @@ defmodule Keel.Link do
       # let go until the next ask; `:asking` while that dial is out.
       unknown: false,
       fetching: nil,
+      # The processes working for it (`at_work/2`).
+      at_work: [],
       later: false,
       peer: nil,
       watch: nil,
@@ -172,7 +174,9 @@ defmodule Keel.Link do
   end
 
   def handle_info({:tether, _ref, _}, s), do: {:noreply, s}
-  def handle_info({:EXIT, _pid, _reason}, s), do: {:noreply, s}
+
+  def handle_info({:EXIT, pid, _reason}, s),
+    do: {:noreply, %{s | at_work: List.delete(s.at_work, pid)}}
 
   def handle_info(:tick, s) do
     Process.send_after(self(), :tick, 1_000)
@@ -217,7 +221,8 @@ defmodule Keel.Link do
   def handle_info({:fetched, _, _, _}, s), do: {:noreply, s}
 
   # What was offered while a stack was on trial is asked for again after it.
-  def handle_info({Stack, event}, %{later: true} = s) when elem(event, 0) in [:good, :rolled_back] do
+  def handle_info({Stack, event}, %{later: true} = s)
+      when elem(event, 0) in [:good, :rolled_back] do
     send(self(), :ask_again)
     {:noreply, tell(%{s | later: false}, event)}
   end
@@ -240,6 +245,11 @@ defmodule Keel.Link do
 
   @impl true
   def terminate(_reason, s) do
+    for pid <- s.at_work, ref = Process.monitor(pid) do
+      Process.exit(pid, :kill)
+      receive do: ({:DOWN, ^ref, _, _, _} -> :ok)
+    end
+
     # The connection may be gone already, when the VM or the layer stops.
     try do
       stop(s)
@@ -265,14 +275,19 @@ defmodule Keel.Link do
     link = self()
     %{peer: peer, stack: stack} = s
 
-    Task.start(fn ->
+    at_work(s, fn ->
       # The boot layer may be busy switching: asked here, not in the link.
       %{about: about, running: running, state: state} = Stack.info(stack)
       message = {:hello, about, running, state}
       send(link, {:answer, peer, state, Tether.call(peer, message, @hello_ms)})
     end)
+  end
 
-    s
+  # Beside the link, for what takes a while, and never longer than it: the
+  # link after this one writes to the same files.
+  defp at_work(s, fun) do
+    {:ok, pid} = Task.start_link(fun)
+    %{s | at_work: [pid | s.at_work]}
   end
 
   defp answered(s, state, {:ok, :keep}), do: taken(s, state)
@@ -364,7 +379,7 @@ defmodule Keel.Link do
     link = self()
     %{peer: peer, stack: stack} = s
 
-    Task.start(fn ->
+    at_work(%{s | fetching: id}, fn ->
       store = Stack.info(stack).store
       Store.mkdir_private!(Path.join(store, "downloads"))
 
@@ -397,8 +412,6 @@ defmodule Keel.Link do
 
       send(link, {:fetched, id, offer, result})
     end)
-
-    %{s | fetching: id}
   end
 
   defp layer(stack, store, peer, %{"hash" => hash, "size" => size}, told) do

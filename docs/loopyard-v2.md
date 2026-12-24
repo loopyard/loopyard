@@ -628,7 +628,8 @@ layer asks for it (`runtime` in its manifest).
 **What the link does** (`Keel.Link`): dials the server, says what runs,
 fetches layers the server offers, and hands them to the boot layer
 (`Keel.Stack.consider/2`, `take/3`). It passes on "good" and "now". It
-decides nothing about what runs.
+decides nothing about what runs. What it does beside itself (asking,
+fetching) ends with it, so the link after it is alone with the files.
 
 **The trap, and the way out.** A bad link layer cuts the machine off from
 what could fix it. So the boot layer trusts no layer to say it is well: a

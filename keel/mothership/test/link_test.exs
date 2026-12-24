@@ -94,6 +94,27 @@ defmodule Keel.LinkTest do
     assert_receive {:kernel, _, %{step: {:rolled_back, ^hash, nil, _}}}, 20_000
   end
 
+  test "nothing of a link outlives it: what it was fetching stops with it", ctx do
+    bundle = TestBundles.demo("good", ctx.out)
+    start(ctx)
+    link = Process.whereis(Keel.Link)
+    # The boot layer does not answer, so the work it began hangs in there.
+    :sys.suspend(Stack)
+    TestMothership.offer(bundle)
+    send(link, :ask_again)
+    [_ | _] = pids = eventually_at_work(link, 100)
+    stop_supervised!(Keel.Link)
+    refute Enum.any?(pids, &Process.alive?/1)
+    :sys.resume(Stack)
+  end
+
+  defp eventually_at_work(link, n) do
+    case :sys.get_state(link).at_work do
+      [] when n > 0 -> Process.sleep(20) && eventually_at_work(link, n - 1)
+      pids -> pids
+    end
+  end
+
   test "a bundle never called good goes back to the good one", ctx do
     first = TestBundles.demo("good", ctx.out, name: "first")
     start(ctx)
