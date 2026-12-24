@@ -422,6 +422,37 @@ defmodule Loopyard.BinLiveTest do
       assert length(moved(ctx)) == 2
     end
 
+    test "a server slow to stop is waited for, before its home is touched", ctx do
+      assert {_, 0} = live(ctx, ["deploy", "good"])
+      # The server is a process that holds the port (says lsof) and ends a
+      # second after it is asked: `sleep` is a real one for this test.
+      File.write!(Path.join(ctx.fakes, "sleep"), "#!/bin/sh\nexec /bin/sleep 0.2\n")
+      gone = Path.join(ctx.fake, "gone")
+
+      port =
+        Port.open({:spawn_executable, "/bin/sh"}, args: ["-c", "/bin/sleep 2; date > #{gone}"])
+
+      {:os_pid, pid} = Port.info(port, :os_pid)
+
+      File.write!(Path.join(ctx.fakes, "lsof"), """
+      #!/bin/sh
+      [ ! -e "$FAKE/running" ] || echo #{pid}
+      """)
+
+      # The first the home is asked about: which format the build reads.
+      kept = Path.join(ctx.home, ".loopyard-releases")
+      to = Path.join(kept, String.trim(File.read!(Path.join(kept, "previous"))))
+
+      File.write!(to, """
+      #!/bin/sh
+      # good
+      if [ -e "$FAKE/gone" ]; then echo after >"$FAKE/order"; else echo before >"$FAKE/order"; fi
+      """)
+
+      assert {_, 0} = live(ctx, ["rollback"])
+      assert File.read!(Path.join(ctx.fake, "order")) == "after\n"
+    end
+
     test "rollback undoes migrate steps for the build it goes to, when that says its format",
          ctx do
       {_, 0} = live(ctx, ["deploy", "good"])

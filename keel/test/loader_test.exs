@@ -89,6 +89,25 @@ defmodule Keel.LoaderTest do
     end
   end
 
+  test "the same code cut in two VMs is one bundle" do
+    # A flag's name is an atom before Elixir is loaded: each VM holds these
+    # in its own order, as two builds' do.
+    cut = fn atoms ->
+      code = """
+      ebin = to_string(:code.lib_dir(:elixir, :ebin))
+      IO.write(:erlang.phash2(Keel.Bundle.consolidate([ebin])))
+      """
+
+      flags = ["--erl", Enum.map_join(atoms, " ", &"-#{&1} 1")]
+      paths = Enum.flat_map(:code.get_path(), &["-pa", to_string(&1)])
+      {out, 0} = System.cmd("elixir", flags ++ paths ++ ["-e", code])
+      out
+    end
+
+    atoms = ~w(tuple fun negation union optional bitmap)
+    assert cut.(atoms) == cut.(Enum.reverse(atoms))
+  end
+
   test "consolidated/ holds only protocols", ctx do
     bin = elem(:code.get_object_code(Keel.Store), 1)
 

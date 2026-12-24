@@ -60,12 +60,29 @@ came_up() {
   return 1
 }
 
+server() { lsof -tiTCP:"$PORT" -sTCP:LISTEN 2>/dev/null | head -1 || true; }
+
+# Wait up to $2 seconds for the process $1 to end.
+ended() {
+  n=0
+  while [ -n "$1" ] && kill -0 "$1" 2>/dev/null; do
+    [ $n -lt "$2" ] || return 1
+    sleep 1; n=$((n + 1))
+  done
+}
+
+# $1 is the server's process, when one was there. It lets go of the port
+# first and may wait half a minute for open pages after that; until it has
+# ended its home is in use, and no other server starts there.
 stop() {
   if [ -x "$BIN" ]; then "$BIN" server stop >/dev/null 2>&1 || true; fi
   sleep 2
   # A server that did not hear that is ended by its port.
-  pid=$(lsof -tiTCP:"$PORT" -sTCP:LISTEN 2>/dev/null | head -1 || true)
-  [ -z "$pid" ] || { kill "$pid" 2>/dev/null || true; sleep 2; }
+  pid=$(server)
+  [ -z "$pid" ] || ended "$pid" 10 || kill "$pid" 2>/dev/null || true
+  for pid in "$1" "$pid"; do
+    ended "$pid" 60 || say "The server before it (pid $pid) has still not ended."
+  done
 }
 
 start() {
@@ -126,6 +143,7 @@ through_agent() {
 # under the runner and are there when the server is back.
 # With $2, the build that ran before it: its migrate steps are undone first.
 run() {
+  running=$(server)
   case "$keeper" in
     agent)
       # Started by loopyard-live before the agent was written: that job
@@ -140,7 +158,7 @@ run() {
       launchctl remove "$job" 2>/dev/null || true
       ;;
   esac
-  stop
+  stop "$running"
   [ -z "${2:-}" ] || undo "$2" "$1"
   cp "$KEPT/$1" "$BIN.new" && chmod +x "$BIN.new" && mv "$BIN.new" "$BIN"
   start

@@ -169,14 +169,35 @@ defmodule Keel.Bundle do
     end
   end
 
-  @doc "Every protocol on `paths`, consolidated with every implementation on them."
+  @doc """
+  Every protocol on `paths`, consolidated with every implementation on
+  them. The same code cut twice is the same bundle.
+  """
   def consolidate(paths) do
     paths = Enum.map(paths, &String.to_charlist/1)
 
     for protocol <- Protocol.extract_protocols(paths), into: %{} do
       {:ok, bin} = Protocol.consolidate(protocol, Protocol.extract_impls(protocol, paths))
-      {"consolidated/#{protocol}.beam", bin}
+      {"consolidated/#{protocol}.beam", ordered(bin)}
     end
+  end
+
+  # What Elixir's compiler keeps for itself in a module is a map written in
+  # whatever order this VM holds it; written again in a fixed one.
+  defp ordered(bin) do
+    {:ok, _module, chunks} = :beam_lib.all_chunks(bin)
+
+    {:ok, bin} =
+      :beam_lib.build_module(
+        for {name, data} <- chunks do
+          if name == ~c"ExCk",
+            do:
+              {name, data |> :erlang.binary_to_term() |> :erlang.term_to_binary([:deterministic])},
+            else: {name, data}
+        end
+      )
+
+    bin
   end
 
   defp write(file, entries) do
