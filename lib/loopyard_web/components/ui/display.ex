@@ -203,7 +203,9 @@ defmodule LoopyardWeb.UI.Display do
         class={[row_class(@small, @tone), "focus-ring", hover_class()]}
         {@rest}
       >
-        <.row_inside icon={@icon} trail={@trail} chevron={@chevron} tone={@tone} inner={@inner_block} />
+        <.row_inside icon={@icon} trail={@trail} chevron={@chevron} tone={@tone}>
+          {render_slot(@inner_block)}
+        </.row_inside>
       </.link>
       <button
         :if={!@link? and @press?}
@@ -211,10 +213,14 @@ defmodule LoopyardWeb.UI.Display do
         class={[row_class(@small, @tone), "focus-ring w-full text-left", hover_class()]}
         {@rest}
       >
-        <.row_inside icon={@icon} trail={@trail} chevron={@chevron} tone={@tone} inner={@inner_block} />
+        <.row_inside icon={@icon} trail={@trail} chevron={@chevron} tone={@tone}>
+          {render_slot(@inner_block)}
+        </.row_inside>
       </button>
       <div :if={!@link? and !@press?} class={row_class(@small, @tone)} {@rest}>
-        <.row_inside icon={@icon} trail={@trail} chevron={@chevron} tone={@tone} inner={@inner_block} />
+        <.row_inside icon={@icon} trail={@trail} chevron={@chevron} tone={@tone}>
+          {render_slot(@inner_block)}
+        </.row_inside>
       </div>
     </li>
     """
@@ -235,14 +241,16 @@ defmodule LoopyardWeb.UI.Display do
 
   attr :icon, :list, required: true
   attr :trail, :list, required: true
-  attr :inner, :list, required: true
   attr :chevron, :boolean, required: true
   attr :tone, :atom, required: true
+  # A slot is handed on as itself: under another name LiveView takes what it
+  # says as never changed, and the row goes stale on a live page.
+  slot :inner_block, required: true
 
   defp row_inside(assigns) do
     ~H"""
     {render_slot(@icon)}
-    <span class="min-w-0 flex-1 truncate">{render_slot(@inner)}</span>
+    <span class="min-w-0 flex-1 truncate">{render_slot(@inner_block)}</span>
     <span :if={@trail != []} class="flex-none">{render_slot(@trail)}</span>
     <span :if={@chevron} aria-hidden="true" class={["flex-none", @tone != :link && faint_class()]}>
       ›
@@ -1363,6 +1371,7 @@ defmodule LoopyardWeb.UI.Display do
       :peaks,
       :layers,
       :server,
+      :package,
       :sort,
       :person
     ]
@@ -1423,6 +1432,7 @@ defmodule LoopyardWeb.UI.Display do
       "M2 19 9 7l7 12H2Zm11-5 3-5 6 10h-6M6 12l3 1.5 3-1.5M18 4a1.5 1.5 0 1 1-3 0 1.5 1.5 0 1 1 3 0Z"
 
   defp line(:layers), do: "m12 2 10 5-10 5L2 7Zm-10 10 10 5 10-5M2 17l10 5 10-5"
+  defp line(:package), do: "M12 3 4 7v10l8 4 8-4V7zM4 7l8 4 8-4M12 11v10"
   defp line(:server), do: "M4 3h16v10H4zM12 13v3M3 16h18v5H3zM7 18.5h.01M10 18.5h.01M15 18.5h2"
   defp line(:dictation), do: line(:mic)
 
