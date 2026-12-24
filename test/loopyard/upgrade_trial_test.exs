@@ -258,8 +258,19 @@ defmodule Loopyard.UpgradeTrialTest do
     assert LoopyardRunner.Programs.build_of(ctx.exe) == "C"
     assert LoopyardRunner.Programs.build_of(Upgrade.previous(ctx.exe)) == "A"
     System.cmd("kill", ["-9", c])
-    start(ctx)
+    c = start(ctx)
     wait_until(fn -> builds(ctx) == ["B", "A", "C", "C"] end, "the native one from its place")
+    System.cmd("kill", ["-9", c])
+
+    # A server put back on the build before gives its machines that one.
+    staged(ctx, packed(ctx, "D", "run", :script), "D", 60)
+    d = start(ctx)
+    wait_until(fn -> List.last(builds(ctx)) == "D" end, "a script after the native one")
+    assert :ok = Upgrade.promote(ctx.exe)
+    System.cmd("kill", ["-9", d])
+    start(ctx)
+    wait_until(fn -> Enum.take(builds(ctx), -2) == ["D", "D"] end, "the script from its place")
+    assert LoopyardRunner.Programs.build_of(ctx.exe) == "D"
   end
 
   test "acknowledged, the switch cut short: the next start finishes it", ctx do
