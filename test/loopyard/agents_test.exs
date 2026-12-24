@@ -999,6 +999,18 @@ defmodule Loopyard.AgentsTest do
     :ok = Agents.set_effort(agent.id, "high")
     assert Agents.get(agent.id).effort == "high"
 
+    # The bridge below is a stand-in, but the runner still looks for the
+    # program it names after `--` (codex-acp) and fetches it first when the
+    # machine has none. This test once passed only where the person's own
+    # tools folder happened to hold one; it keeps a stand-in of its own.
+    tools = Application.fetch_env!(:loopyard_runner, :tools_dir)
+    kept = Path.join([tools, "codex-acp", "0.0.1"])
+    program = Path.join([kept, "node_modules", ".bin", "codex-acp"])
+    File.mkdir_p!(Path.dirname(program))
+    File.write!(program, "#!/bin/sh\nexit 0\n")
+    File.chmod!(program, 0o755)
+    on_exit(fn -> File.rm_rf!(kept) end)
+
     # A bridge that answers the initial request with the new session id.
     script = ~S"""
     read -r request
