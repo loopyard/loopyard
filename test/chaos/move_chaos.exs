@@ -1,0 +1,1415 @@
+# Moving an agent to another machine, under everything that goes wrong.
+#
+# A throwaway mothership and two real runners, each its own program with
+# its own home under one scratch folder in /tmp, the runners reaching the
+# mothership through a small proxy here that can cut, stall, slow and
+# corrupt what passes. After every case the same things are checked, and
+# one table is printed at the end.
+#
+#     test/chaos/run [case ...]          every case, or the ones named
+#
+# (`test/chaos/run` sets the environment and a node name for this script.)
+# Nothing outside the scratch folder is written, no port in 4000-4199 is
+# used, and only programs started here are ever signalled.
+
+defmodule Chaos.Proxy do
+  @moduledoc """
+  A TCP proxy between a runner and the mothership's machine link, with a
+  mode that can be changed while it runs: `:pass`, `:down` (every
+  connection closed, new ones refused), `:stall` (connections kept, nothing
+  passes), `{:slow, bytes_a_second}`, `{:corrupt, after_bytes}` and
+  `{:cut, after_bytes}` (once that much more has gone to the mothership,
+  one byte is changed, or the connection is closed; then it passes again).
+  """
+  def start(name, port, to_port) do
+    :ets.insert(:chaos, {{:mode, name}, :pass})
+    :ets.insert(:chaos, {{:up, name}, 0})
+
+    {:ok, listen} =
+      :gen_tcp.listen(port, [:binary, active: false, reuseaddr: true, ip: {127, 0, 0, 1}])
+
+    spawn_link(fn -> accept(name, listen, to_port) end)
+    :ok
+  end
+
+  def mode(name), do: :ets.lookup_element(:chaos, {:mode, name}, 2)
+
+  def set(name, mode) do
+    :ets.insert(:chaos, {{:up, name}, 0})
+    :ets.insert(:chaos, {{:mode, name}, mode})
+
+    if mode == :down do
+      for {_, sock} <- :ets.take(:chaos_socks, {:socks, name}), do: :gen_tcp.close(sock)
+    end
+
+    :ok
+  end
+
+  def passed(name), do: :ets.lookup_element(:chaos, {:up, name}, 2)
+
+  defp accept(name, listen, to_port) do
+    {:ok, client} = :gen_tcp.accept(listen)
+
+    if mode(name) == :down do
+      :gen_tcp.close(client)
+    else
+      case :gen_tcp.connect({127, 0, 0, 1}, to_port, [:binary, active: false], 2_000) do
+        {:ok, server} ->
+          :ets.insert(:chaos_socks, {{:socks, name}, client})
+          :ets.insert(:chaos_socks, {{:socks, name}, server})
+          spawn(fn -> pump(name, :up, client, server) end)
+          spawn(fn -> pump(name, :down, server, client) end)
+
+        _ ->
+          :gen_tcp.close(client)
+      end
+    end
+
+    accept(name, listen, to_port)
+  end
+
+  defp pump(name, way, from, to) do
+    case :gen_tcp.recv(from, 0, 250) do
+      {:ok, data} ->
+        if pass(name, way, data, to) == :ok, do: pump(name, way, from, to), else: shut(from, to)
+
+      {:error, :timeout} ->
+        pump(name, way, from, to)
+
+      {:error, _} ->
+        shut(from, to)
+    end
+  end
+
+  defp shut(from, to) do
+    :gen_tcp.close(from)
+    :gen_tcp.close(to)
+  end
+
+  defp pass(name, way, data, to) do
+    case mode(name) do
+      :pass ->
+        count(name, way, data)
+        :gen_tcp.send(to, data)
+
+      :down ->
+        :closed
+
+      :stall ->
+        Process.sleep(100)
+        pass(name, way, data, to)
+
+      {:slow, rate} ->
+        # In pieces of a tenth of a second's worth, each waited for.
+        piece = max(div(rate, 10), 1)
+
+        case data do
+          <<now::binary-size(^piece), rest::binary>> ->
+            count(name, way, now)
+
+            with :ok <- :gen_tcp.send(to, now) do
+              Process.sleep(100)
+              pass(name, way, rest, to)
+            end
+
+          _ ->
+            count(name, way, data)
+            Process.sleep(div(byte_size(data) * 1000, rate))
+            :gen_tcp.send(to, data)
+        end
+
+      {kind, after_bytes} when kind in [:corrupt, :cut] ->
+        if way == :up and count(name, way, data) >= after_bytes do
+          :ets.insert(:chaos, {{:mode, name}, :pass})
+
+          case kind do
+            :cut ->
+              :closed
+
+            :corrupt ->
+              at = div(byte_size(data), 2)
+              <<head::binary-size(^at), byte, tail::binary>> = data
+              :gen_tcp.send(to, <<head::binary, Bitwise.bxor(byte, 0x5A), tail::binary>>)
+          end
+        else
+          :gen_tcp.send(to, data)
+        end
+    end
+  end
+
+  defp count(name, :up, data), do: :ets.update_counter(:chaos, {:up, name}, byte_size(data))
+  defp count(_name, :down, _data), do: 0
+end
+
+defmodule Chaos.World do
+  @moduledoc "The three programs, their folders, and the calls into the mothership."
+
+  @here Path.expand("../..", __DIR__)
+  @cookie "lychaos#{:os.getpid()}"
+
+  def root, do: :persistent_term.get(:chaos_root)
+  def port, do: :persistent_term.get(:chaos_port)
+  def dir(parts), do: Path.join([root() | List.wrap(parts)])
+  def here, do: @here
+
+  # The mothership's node. Every call into it goes through here.
+  def node_m, do: :"lychaosm#{port()}@#{host()}"
+  defp host, do: node() |> to_string() |> String.split("@") |> List.last()
+
+  def m(mod, fun, args \\ [], ms \\ 60_000) do
+    case :rpc.call(node_m(), mod, fun, args, ms) do
+      {:badrpc, why} -> {:badrpc, why}
+      other -> other
+    end
+  end
+
+  def r(name, mod, fun, args \\ [], ms \\ 30_000),
+    do: :rpc.call(:"lychaos#{name}#{port()}@#{host()}", mod, fun, args, ms)
+
+  # A program of ours: started under sh so its pid is the program's own,
+  # its output kept in a file, its pid remembered so only it is signalled.
+  def spawn_os(name, dir, env, argv) do
+    log = dir("#{name}.log")
+    line = Enum.map_join(argv, " ", &sh/1)
+
+    port =
+      Port.open({:spawn_executable, "/bin/sh"}, [
+        :binary,
+        args: ["-c", "exec #{line} >> #{sh(log)} 2>&1 < /dev/null"],
+        cd: dir,
+        env:
+          for(
+            {k, v} <- env,
+            do: {String.to_charlist(k), if(v, do: String.to_charlist(v), else: false)}
+          )
+      ])
+
+    {:os_pid, pid} = Port.info(port, :os_pid)
+    :ets.insert(:chaos, {{:pid, name}, pid})
+    :ets.insert(:chaos, {{:port, name}, port})
+    pid
+  end
+
+  defp sh(text), do: "'" <> String.replace(to_string(text), "'", "'\\''") <> "'"
+
+  def pid(name), do: :ets.lookup_element(:chaos, {:pid, name}, 2)
+
+  def alive?(name) do
+    case :ets.lookup(:chaos, {:pid, name}) do
+      [{_, pid}] -> match?({_, 0}, System.cmd("kill", ["-0", "#{pid}"], stderr_to_stdout: true))
+      [] -> false
+    end
+  end
+
+  # Only ever a pid this script started.
+  def kill(name, signal \\ "KILL") do
+    if alive?(name),
+      do: System.cmd("kill", ["-#{signal}", "#{pid(name)}"], stderr_to_stdout: true)
+
+    wait(fn -> not alive?(name) end, "#{name} gone", 20_000)
+  end
+
+  defp base_env(home) do
+    real = System.user_home!()
+
+    %{
+      "HOME" => home,
+      "XDG_DATA_HOME" => Path.join(home, "xdg"),
+      "MIX_HOME" => System.get_env("MIX_HOME") || Path.join(real, ".mix"),
+      "HEX_HOME" => System.get_env("HEX_HOME") || Path.join(real, ".hex"),
+      "MIX_ENV" => "test",
+      "LOOPYARD_RELAY" => "/nonexistent",
+      "LOOPYARD_TEST_PORT" => "#{port()}",
+      "LOOPYARD_EXE" => nil,
+      "LOOPYARD_BUILD" => nil
+    }
+  end
+
+  def start_mothership do
+    home = dir("m/home")
+    File.mkdir_p!(home)
+
+    boot = """
+    Application.put_env(:loopyard, :home, #{inspect(dir("m/data"))}, persistent: true)
+    Application.put_env(:loopyard, :claude_cmd, #{inspect(dir("claude-cmd"))}, persistent: true)
+    Application.put_env(:loopyard, :local_runner, false, persistent: true)
+    {:ok, _} = Application.ensure_all_started(:loopyard)
+    """
+
+    File.write!(dir("m/boot.exs"), boot)
+
+    spawn_os("m", @here, base_env(home), [
+      "elixir",
+      "--sname",
+      "lychaosm#{port()}",
+      "--cookie",
+      @cookie,
+      "-S",
+      "mix",
+      "run",
+      "--no-start",
+      "--no-halt",
+      dir("m/boot.exs")
+    ])
+
+    Node.set_cookie(String.to_atom(@cookie))
+
+    wait(
+      fn ->
+        Node.connect(node_m()) == true and is_integer(m(Loopyard.RunnerLink, :link_port)) and
+          is_list(m(Loopyard.Machines, :list))
+      end,
+      "the mothership up",
+      180_000
+    )
+  end
+
+  # A runner as its own program. The command line's join needs https, which
+  # this throwaway server does not have, so the runner is started the way
+  # `loopyard runner start` starts it once it has joined: its own key in its
+  # own folder, the server's pin, the machine link's address (the proxy).
+  def start_runner(name) do
+    home = dir("#{name}/home")
+    state = dir("#{name}/state")
+    File.mkdir_p!(home)
+    File.mkdir_p!(state)
+    File.mkdir_p!(dir("#{name}/work"))
+    proxy = :persistent_term.get({:chaos_proxy, name})
+    File.write!(dir("#{name}/pin"), :erlang.term_to_binary(m(Loopyard.ServerKey, :pin)))
+
+    boot = """
+    Application.put_env(:loopyard_runner, :state_dir, #{inspect(state)})
+    Application.put_env(:loopyard_runner, :roots, [#{inspect(dir("#{name}/work"))}])
+    Application.put_env(:loopyard_runner, :refused, ["shell", "screen", "awake"])
+    key = LoopyardRunner.MachineKey.ensure()
+    File.write!(#{inspect(dir("#{name}/certificate"))}, :erlang.term_to_binary(key.certificate))
+    wait = fn wait -> if File.exists?(#{inspect(dir("#{name}/allowed"))}), do: :ok, else: (Process.sleep(100); wait.(wait)) end
+    wait.(wait)
+    :ok =
+      LoopyardRunner.attach(
+        url: "http://127.0.0.1:#{port()}",
+        pin: :erlang.binary_to_term(File.read!(#{inspect(dir("#{name}/pin"))})),
+        key: key,
+        link: {"127.0.0.1", #{proxy}},
+        machine: #{inspect(name)}
+      )
+    """
+
+    File.write!(dir("#{name}/boot.exs"), boot)
+
+    spawn_os(name, Path.join(@here, "runner"), base_env(home), [
+      "elixir",
+      "--sname",
+      "lychaos#{name}#{port()}",
+      "--cookie",
+      @cookie,
+      "-S",
+      "mix",
+      "run",
+      "--no-halt",
+      dir("#{name}/boot.exs")
+    ])
+  end
+
+  # A machine joins as its runner does: it asks with a one-time code,
+  # showing its key, and an owner allows it. The code is never printed.
+  def join(name) do
+    File.rm(dir("#{name}/allowed"))
+    File.rm(dir("#{name}/certificate"))
+    start_runner(name)
+
+    certificate =
+      wait(
+        fn ->
+          match?({:ok, _}, File.read(dir("#{name}/certificate"))) &&
+            :erlang.binary_to_term(File.read!(dir("#{name}/certificate")))
+        end,
+        "#{name}'s key",
+        180_000
+      )
+
+    {:ok, request} =
+      m(Loopyard.Machines, :ask, [m(Loopyard.Machines, :invite), name, certificate])
+
+    {:ok, machine} = m(Loopyard.Machines, :allow, [request.id, owner()])
+    File.write!(dir("#{name}/allowed"), "")
+    wait(fn -> m(Loopyard.Machines, :attached?, [machine.id]) end, "#{name} attached", 60_000)
+    :persistent_term.put({:chaos_machine, name}, machine)
+    machine
+  end
+
+  def machine(name), do: :persistent_term.get({:chaos_machine, name})
+
+  def owner do
+    Enum.find(m(Loopyard.People, :list), &(&1.name == "Chaos owner")) ||
+      elem(m(Loopyard.People, :create, ["Chaos owner", "owner"]), 1)
+  end
+
+  def attached?(name), do: m(Loopyard.Machines, :attached?, [machine(name).id]) == true
+
+  def wait(fun, what, ms \\ 30_000) do
+    until = System.monotonic_time(:millisecond) + ms
+    wait_until(fun, what, until)
+  end
+
+  defp wait_until(fun, what, until) do
+    value =
+      try do
+        fun.()
+      catch
+        _, _ -> nil
+      end
+
+    cond do
+      value -> value
+      System.monotonic_time(:millisecond) > until -> throw({:never, what})
+      true -> Process.sleep(50) && wait_until(fun, what, until)
+    end
+  end
+
+  # Everything started here that is still running: the three programs, and
+  # the keepers their agents run under (found by this run's scratch folder
+  # in their command lines, which no other program has).
+  def ours do
+    {out, _} = System.cmd("ps", ["-axo", "pid=,command="])
+
+    for line <- String.split(out, "\n", trim: true),
+        String.contains?(line, root()),
+        [pid, command] = String.split(String.trim(line), " ", parts: 2),
+        pid != "#{:os.getpid()}",
+        do: {String.to_integer(pid), command}
+  end
+
+  def stop_all do
+    for name <- ["one", "two"], alive?(name) do
+      try do
+        r(name, LoopyardRunner.Procs, :end_all, [], 10_000)
+      catch
+        _, _ -> :ok
+      end
+    end
+
+    for name <- ["one", "two", "m"], do: kill(name, "TERM")
+    Process.sleep(500)
+    # Whatever of ours outlived them (keepers are made to): named by this
+    # run's folder, so never anyone else's.
+    for {pid, _command} <- ours(),
+        do: System.cmd("kill", ["-KILL", "#{pid}"], stderr_to_stdout: true)
+  end
+end
+
+defmodule Chaos.Folders do
+  @moduledoc "Real folders to move, and what is in them, hashed."
+
+  # Every entry under `dir`: kind, mode, link target, and a file's bytes.
+  # `.git` is left out when `git: false` (a worktree arrives as a
+  # repository of its own, so its `.git` is another shape by design).
+  def tree(dir, opts \\ []) do
+    skip_git = opts[:git] == false
+
+    for path <- Path.wildcard(Path.join(dir, "**"), match_dot: true),
+        rel = Path.relative_to(path, dir),
+        not (skip_git and (rel == ".git" or String.starts_with?(rel, ".git/"))),
+        into: %{} do
+      stat = File.lstat!(path, time: :posix)
+
+      {rel,
+       case stat.type do
+         :regular -> {:file, stat.mode, stat.mtime, hash_file(path)}
+         :symlink -> {:link, File.read_link!(path)}
+         other -> {other, stat.mode}
+       end}
+    end
+  end
+
+  def hash(dir, opts \\ []),
+    do:
+      :crypto.hash(:sha256, :erlang.term_to_binary(Enum.sort(tree(dir, opts))))
+      |> Base.encode16(case: :lower)
+
+  defp hash_file(path) do
+    path
+    |> File.stream!(1_048_576)
+    |> Enum.reduce(:crypto.hash_init(:sha256), &:crypto.hash_update(&2, &1))
+    |> :crypto.hash_final()
+  end
+
+  def plain(dir, bytes \\ 200_000, files \\ 12) do
+    File.mkdir_p!(Path.join(dir, "lib/deep/er"))
+    File.mkdir_p!(Path.join(dir, "empty"))
+    each = max(div(bytes, files), 1)
+
+    # Half of each file is random and half is text, so it packs about as
+    # real work does: neither all noise nor all the same.
+    for n <- 1..files do
+      sub = if files > 200, do: "lib/deep/er/d#{rem(n, 200)}", else: "lib/deep/er"
+      if files > 200, do: File.mkdir_p!(Path.join(dir, sub))
+      half = div(each, 2)
+
+      text =
+        :binary.copy("defmodule Thing#{n} do\n  def value, do: #{n}\nend\n", div(half, 40) + 1)
+
+      File.write!(Path.join([dir, sub, "f#{n}.bin"]), [
+        :crypto.strong_rand_bytes(half),
+        binary_part(text, 0, min(half, byte_size(text)))
+      ])
+    end
+
+    File.write!(Path.join(dir, ".env"), "SECRET=not-one\n")
+    File.write!(Path.join(dir, "run.sh"), "#!/bin/sh\necho hi\n")
+    File.chmod!(Path.join(dir, "run.sh"), 0o755)
+    File.ln_s!("lib/deep", Path.join(dir, "link"))
+    dir
+  end
+
+  def git(dir, args) do
+    env = [
+      {"GIT_CONFIG_GLOBAL", "/dev/null"},
+      {"GIT_CONFIG_SYSTEM", "/dev/null"},
+      {"GIT_AUTHOR_NAME", "Chaos"},
+      {"GIT_AUTHOR_EMAIL", "chaos@example.invalid"},
+      {"GIT_COMMITTER_NAME", "Chaos"},
+      {"GIT_COMMITTER_EMAIL", "chaos@example.invalid"}
+    ]
+
+    {out, code} = System.cmd("git", ["-C", dir | args], env: env, stderr_to_stdout: true)
+    if code != 0, do: throw({:git, args, out})
+    String.trim(out)
+  end
+
+  def repo(dir, bytes \\ 200_000) do
+    plain(dir, bytes)
+    git(dir, ["init", "-q", "-b", "main"])
+    File.write!(Path.join(dir, ".gitignore"), ".env\nbuild/\n")
+    git(dir, ["add", "-A"])
+    git(dir, ["commit", "-q", "-m", "first"])
+    # Uncommitted, staged and ignored work, all of which must arrive.
+    File.write!(Path.join(dir, "run.sh"), "#!/bin/sh\necho changed\n")
+    File.write!(Path.join(dir, "new.txt"), "staged\n")
+    git(dir, ["add", "new.txt"])
+    File.mkdir_p!(Path.join(dir, "build"))
+    File.write!(Path.join(dir, "build/out.o"), :crypto.strong_rand_bytes(5_000))
+    dir
+  end
+
+  # An org folder: a repository, and a worktree of it with uncommitted work.
+  # The worktree is what is given back.
+  def worktree(org, bytes \\ 200_000) do
+    main = repo(Path.join(org, "app"), bytes)
+    tree = Path.join(org, "app-feature")
+    git(main, ["worktree", "add", "-q", "-b", "feature", tree])
+    File.write!(Path.join(tree, "feature.txt"), "not committed\n")
+    File.write!(Path.join(tree, "run.sh"), "#!/bin/sh\necho feature\n")
+    tree
+  end
+
+  def status(dir),
+    do:
+      {git(dir, ["status", "--porcelain"]), git(dir, ["rev-parse", "HEAD"]), git(dir, ["diff"]),
+       git(dir, ["diff", "--cached"])}
+end
+
+defmodule Chaos do
+  import Chaos.World
+  alias Chaos.{Folders, Proxy}
+
+  @agents Loopyard.Agents
+
+  # ---- an agent with a real folder on machine "one"
+
+  def scene(name, kind \\ :plain, opts \\ []) do
+    from = opts[:on] || "one"
+    to = if from == "one", do: "two", else: "one"
+    base = dir("#{from}/work/#{name}")
+    bytes = opts[:bytes] || 200_000
+
+    {folder, watched} =
+      case kind do
+        :plain ->
+          {Folders.plain(base, bytes, opts[:files] || 12), [base]}
+
+        :repo ->
+          {Folders.repo(base, bytes), [base]}
+
+        :worktree ->
+          {Folders.worktree(base, bytes),
+           [Path.join(base, "app"), Path.join(base, "app-feature")]}
+      end
+
+    {:ok, agent} =
+      m(@agents, :create, [
+        %{
+          "folder" => folder,
+          "name" => name,
+          "machine_id" => machine(from).id,
+          "account_id" => :persistent_term.get(:chaos_account).id
+        }
+      ])
+
+    target = dir("#{to}/work/#{name}" <> if(kind == :worktree, do: "/app-feature", else: ""))
+
+    scene = %{
+      name: name,
+      kind: kind,
+      id: agent.id,
+      from: from,
+      to: to,
+      folder: folder,
+      target: target,
+      watched: watched
+    }
+
+    case opts[:state] || :idle do
+      :never -> :ok
+      :idle -> talk(scene, "hello")
+      :working -> work(scene)
+    end
+
+    Map.put(scene, :before, snapshot(scene))
+  end
+
+  def snapshot(scene), do: Map.new(scene.watched, &{&1, Folders.hash(&1)})
+
+  def view(id), do: m(@agents, :view, [id])
+  def agent(id), do: m(@agents, :get, [id])
+  def said(id), do: for(%{kind: :text, text: text} <- view(id).items, do: text)
+  def notes(id), do: for(%{kind: :note, text: text} <- view(id).items, is_binary(text), do: text)
+
+  # A turn, answered: what the stand-in said back, which names its session.
+  def talk(scene, text) do
+    had = length(said(scene.id))
+    :ok = m(@agents, :send_message, [scene.id, text])
+    wait(fn -> length(said(scene.id)) > had end, "an answer to #{text}", 40_000)
+    wait(fn -> view(scene.id).status.phase != :working end, "the turn over", 20_000)
+    List.last(said(scene.id))
+  end
+
+  def session(text),
+    do:
+      text |> to_string() |> String.split(" session ") |> List.last() |> String.split(" ") |> hd()
+
+  # A turn that does not end by itself.
+  def work(scene) do
+    :ok = m(@agents, :send_message, [scene.id, "slow build"])
+    wait(fn -> view(scene.id).status.phase == :working end, "the agent working", 40_000)
+    Process.sleep(300)
+  end
+
+  def plan(scene, opts \\ %{}) do
+    m(
+      @agents,
+      :move_plan,
+      [scene.id, machine(scene.to).id, Map.merge(%{"path" => scene.target}, opts)],
+      120_000
+    )
+  end
+
+  def move(scene, opts \\ %{}) do
+    plan = plan(scene, opts)
+
+    if plan["ok"] == true,
+      do: m(@agents, :move_machine, [scene.id, plan]),
+      else: {:error, plan["problem"] || first_problem(plan)}
+  end
+
+  def first_problem(plan),
+    do: Enum.find_value(plan["checks"] || [], "not allowed", &(&1["ok"] == false && &1["text"]))
+
+  def step(id, name) do
+    case view(id) do
+      %{move: %{steps: steps}} -> Enum.find_value(steps, &(&1.id == name && &1.state))
+      _ -> nil
+    end
+  end
+
+  def outcome(id) do
+    case view(id) do
+      %{move: %{outcome: outcome}} -> outcome
+      _ -> nil
+    end
+  end
+
+  def at(scene, name, ms \\ 60_000),
+    do: wait(fn -> step(scene.id, name) in [:live, :done] end, "step #{name}", ms)
+
+  def settled(scene, ms \\ 90_000),
+    do:
+      wait(
+        fn -> outcome(scene.id) not in [nil, :going] && outcome(scene.id) end,
+        "the move settled",
+        ms
+      )
+
+  def moved?(scene), do: agent(scene.id).machine_id == machine(scene.to).id
+
+  # ---- the checks made after every case
+
+  def arriving do
+    for name <- ["one", "two"],
+        path <- Path.wildcard(dir("#{name}/**/.loopyard-arriving-*"), match_dot: true),
+        do: path
+  end
+
+  def ledgers do
+    for name <- ["one", "two"], path <- Path.wildcard(dir("#{name}/state/moves/*.json")), do: path
+  end
+
+  # Processes in the three programs that are still carrying, packing or unpacking.
+  def busy do
+    look = fn mods ->
+      for pid <- Process.list(),
+          {:current_stacktrace, stack} <- [Process.info(pid, :current_stacktrace)],
+          Enum.any?(stack, fn {mod, _, _, _} -> mod in mods end),
+          do: pid
+    end
+
+    there = fn node, mods ->
+      case :rpc.call(node, :erlang, :apply, [look, [mods]], 10_000) do
+        list when is_list(list) -> length(list)
+        _ -> 0
+      end
+    end
+
+    host = node() |> to_string() |> String.split("@") |> List.last()
+
+    there.(node_m(), [Loopyard.Moves]) +
+      Enum.sum(
+        for name <- ["one", "two"], alive?(name) do
+          there.(:"lychaos#{name}#{port()}@#{host}", [
+            LoopyardRunner.Pack,
+            LoopyardRunner.Pack.Survey
+          ])
+        end
+      )
+  end
+
+  def check(scene, expect) do
+    # Everything is given a moment to be put back before it is looked at.
+    quiet =
+      try do
+        wait(fn -> arriving() == [] and busy() == 0 and ledgers() == [] end, "quiet", 20_000)
+        true
+      catch
+        _ -> false
+      end
+
+    moved = moved?(scene)
+    record = agent(scene.id)
+    move = view(scene.id)[:move]
+
+    a = snapshot(scene) == scene.before
+
+    b =
+      cond do
+        moved and scene.kind == :worktree ->
+          Folders.hash(scene.target, git: false) == Folders.hash(scene.folder, git: false) and
+            Folders.status(scene.target) == Folders.status(scene.folder) and
+            Folders.git(scene.target, ["fsck", "--no-progress"]) |> is_binary()
+
+        moved ->
+          Folders.hash(scene.target) == Folders.hash(scene.folder)
+
+        true ->
+          arriving() == [] and (expect[:target_kept] || not File.exists?(scene.target))
+      end
+
+    # Startable on exactly one machine, with what was said still there.
+    before = said(scene.id)
+
+    c =
+      try do
+        m(@agents, :move_seen, [scene.id])
+        if view(scene.id).status.phase == :working, do: m(@agents, :stop, [scene.id])
+        wait(fn -> view(scene.id).status.phase != :working end, "it stopped", 20_000)
+        word = "ping#{System.unique_integer([:positive])}"
+        answer = talk(scene, word)
+        # The same session carried on, where it had one, not a new one.
+        same = before == [] or session(answer) == session(List.last(before))
+
+        if not same,
+          do: IO.puts("   a new session: #{session(answer)}, was #{session(List.last(before))}")
+
+        now = said(scene.id)
+        on = agent(scene.id).machine_id
+        folder = m(@agents, :full_folder, [agent(scene.id)])
+
+        same and Enum.all?(before, &(&1 in now)) and
+          on == if(moved, do: machine(scene.to).id, else: machine(scene.from).id) and
+          folder == if(moved, do: scene.target, else: scene.folder)
+      catch
+        _ -> false
+      end
+
+    d = quiet and m(Loopyard.Moves, :kept, [scene.id]) == nil
+
+    e =
+      case {moved, move} do
+        {true, %{outcome: :done}} ->
+          Enum.any?(notes(scene.id), &(&1 =~ "Continued on #{scene.to}."))
+
+        {false, %{outcome: {:failed, line}}} ->
+          is_binary(line) and line != "" and
+            not Enum.any?(notes(scene.id), &(&1 =~ "Continued on"))
+
+        {false, nil} ->
+          expect[:refused] == true and not Enum.any?(notes(scene.id), &(&1 =~ "Continued on"))
+
+        _ ->
+          false
+      end
+
+    said =
+      case move do
+        %{outcome: {:failed, line}} -> line
+        %{outcome: :done} -> "moved"
+        _ -> expect[:said] || "refused before it began"
+      end
+
+    %{a: a, b: b, c: c, d: d, e: e, moved: moved, said: said, record: record}
+  end
+
+  # The move made again once what was wrong is put right.
+  def rerun(scene, result) do
+    if result.moved do
+      :already
+    else
+      try do
+        wait(fn -> attached?("one") and attached?("two") end, "both machines back", 60_000)
+        scene = Map.put(scene, :before, snapshot(scene))
+
+        case move(scene) do
+          :ok ->
+            settled(scene) == :done and moved?(scene) and
+              Folders.hash(scene.target, git: false) == Folders.hash(scene.folder, git: false)
+
+          other ->
+            {:refused, other}
+        end
+      catch
+        thrown -> {:threw, thrown}
+      end
+    end
+  end
+
+  def row(name, expect, fun) do
+    IO.puts("\n== #{name}")
+    started = System.monotonic_time(:millisecond)
+
+    row =
+      try do
+        {scene, expect2} =
+          case fun.() do
+            {scene, extra} -> {scene, Map.merge(expect, extra)}
+            scene -> {scene, expect}
+          end
+
+        for name <- ["one", "two"], do: Proxy.set(name, :pass)
+        result = check(scene, expect2)
+
+        again =
+          if expect2[:no_rerun], do: :skipped, else: rerun(expect2[:rerun_scene] || scene, result)
+
+        want =
+          case expect2[:moves] do
+            true -> result.moved
+            false -> not result.moved
+            :either -> true
+          end
+
+        %{
+          name: name,
+          want: want,
+          a: result.a,
+          b: result.b,
+          c: result.c,
+          d: result.d,
+          e: result.e,
+          f: again,
+          moved: result.moved,
+          said: result.said
+        }
+      catch
+        thrown ->
+          for name <- ["one", "two"], do: Proxy.set(name, :pass)
+          if System.get_env("CHAOS_DEBUG"), do: debug()
+          %{name: name, error: inspect(thrown, limit: 8, printable_limit: 200)}
+      end
+
+    ms = System.monotonic_time(:millisecond) - started
+    row = Map.put(row, :ms, ms)
+    IO.puts(line(row))
+    :ets.insert(:chaos_rows, {System.unique_integer([:monotonic]), row})
+    row
+  end
+
+  def debug do
+    for agent <- m(@agents, :list), is_map(agent) do
+      id = Map.get(agent, :id) || get_in(agent, [:agent, Access.key(:id)])
+      view = view(id)
+
+      IO.inspect(
+        {id, view[:status], view[:move],
+         for(
+           item <- Enum.take(view.items, -6),
+           do:
+             {item.kind, item[:text] && String.slice(to_string(item[:text]), 0, 300),
+              item[:detail]}
+         )},
+        limit: 60,
+        printable_limit: 600
+      )
+    end
+  catch
+    kind, what -> IO.inspect({kind, what}, limit: 20)
+  end
+
+  defp mark(true), do: "ok"
+  defp mark(:already), do: "-"
+  defp mark(:skipped), do: "-"
+  defp mark(_), do: "FAIL"
+
+  def line(%{error: error} = row), do: "| #{row.name} | ERROR | | | | | | | #{error} |"
+
+  def line(row) do
+    cells = Enum.map([row.a, row.b, row.c, row.d, row.e, row.f], &mark/1)
+
+    "| #{row.name} | #{if row.moved, do: "moved", else: "stayed"}#{if row.want, do: "", else: " (UNEXPECTED)"} | " <>
+      Enum.join(cells, " | ") <> " | #{row.said |> to_string() |> String.slice(0, 110)} |"
+  end
+
+  def table do
+    rows = :chaos_rows |> :ets.tab2list() |> Enum.sort() |> Enum.map(&elem(&1, 1))
+
+    IO.puts("""
+
+    | case | result | a source same | b target whole or nothing | c startable on one | d nothing left | e steps true | f rerun | what it said |
+    |---|---|---|---|---|---|---|---|---|
+    #{Enum.map_join(rows, "\n", &line/1)}
+    """)
+
+    bad =
+      Enum.count(rows, fn row ->
+        row[:error] != nil or not row.want or
+          Enum.any?([row.a, row.b, row.c, row.d, row.e, row.f], &(mark(&1) == "FAIL"))
+      end)
+
+    IO.puts("#{length(rows)} cases, #{bad} with a failed check.")
+    bad
+  end
+end
+
+defmodule Chaos.Cases do
+  import Chaos
+  import Chaos.World
+  alias Chaos.{Folders, Proxy}
+
+  @agents Loopyard.Agents
+  # Slow enough that a step can be caught, fast enough to finish.
+  @slow {:slow, 400_000}
+  @mid 4_000_000
+
+  defp n, do: System.unique_integer([:positive])
+
+  # A move under way and slowed, caught while it is sending.
+  defp sending(kind \\ :plain, opts \\ []) do
+    scene = scene("c#{n()}", kind, Keyword.merge([bytes: @mid], opts))
+    Proxy.set("one", @slow)
+    :ok = move(scene)
+    at(scene, "send")
+    wait(fn -> Proxy.passed("one") > 300_000 end, "bytes on their way", 30_000)
+    scene
+  end
+
+  def all do
+    [
+      # ---- the plain moves, idle first
+      {"idle, plain folder", %{moves: true}, fn -> go(scene("p#{n()}", :plain)) end},
+      {"idle, repository with uncommitted and ignored work", %{moves: true},
+       fn -> go(scene("r#{n()}", :repo)) end},
+      {"idle, worktree in an org folder", %{moves: true},
+       fn -> go(scene("w#{n()}", :worktree)) end},
+      {"never started", %{moves: true}, fn -> go(scene("n#{n()}", :plain, state: :never)) end},
+      {"mid-turn: finishes up, stops, moves, starts there", %{moves: true},
+       fn -> go(scene("t#{n()}", :repo, state: :working)) end},
+
+      # ---- 1. the link, on each side
+      {"old machine's link cut while sending, back after 5 s", %{moves: :either},
+       fn -> cut("one", :down, 5_000) end},
+      {"new machine's link cut while sending, back after 5 s", %{moves: :either},
+       fn -> cut("two", :down, 5_000) end},
+      {"old machine's link stalls (nothing passes), back after 2 min", %{moves: :either},
+       fn -> cut("one", :stall, 120_000) end},
+      {"new machine's link stalls (nothing passes), back after 2 min", %{moves: :either},
+       fn -> cut("two", :stall, 120_000) end},
+      {"new machine's link cut and not back until the checks are made", %{moves: :either},
+       fn -> cut("two", :down, :never) end},
+      {"old machine's link cut and not back until the checks are made", %{moves: :either},
+       fn -> cut("one", :down, :never) end},
+
+      # ---- 2. the mothership
+      {"mothership stopped while sending, started again", %{moves: false},
+       fn -> mothership(fn -> m(:init, :stop, []) end) end},
+      {"mothership killed (-9) while sending, started again", %{moves: false},
+       fn -> mothership(fn -> kill("m") end) end},
+
+      # ---- 3. a runner killed
+      {"old machine's runner killed (-9) while packing and sending", %{moves: false},
+       fn -> runner_killed("one") end},
+      {"new machine's runner killed (-9) while unpacking", %{moves: false},
+       fn -> runner_killed("two") end},
+
+      # ---- 4. what arrives is not what was sent
+      {"a byte changed on the way", %{moves: false}, fn -> damaged({:corrupt, 600_000}) end},
+      {"the stream cut short", %{moves: false}, fn -> damaged({:cut, 600_000}) end},
+
+      # ---- 5. the new machine's disk
+      {"new machine's disk fills during the move", %{moves: false}, &disk_full/0},
+      {"it would not fit: refused before anything is sent", %{moves: false, refused: true},
+       &too_big/0},
+
+      # ---- 6. the place it is going changes
+      {"the path there is taken while it is sending", %{moves: false, target_kept: true},
+       &path_appears/0},
+      {"the folder it is going into is removed while it is sending", %{moves: false},
+       &parent_removed/0},
+
+      # ---- 7. the source changes
+      {"a file changes while it is being packed", %{moves: false}, &source_changes/0},
+
+      # ---- 8. the person
+      {"Cancel while it finishes up", %{moves: false}, fn -> cancel_at("finish") end},
+      {"Cancel while it is sending", %{moves: false}, fn -> cancel_at("send") end},
+      {"Move pressed twice, from two windows", %{moves: true}, &twice/0},
+      {"the page reloaded throughout: the steps never go back", %{moves: true}, &reloads/0},
+
+      # ---- 9. more than one
+      {"two agents in one folder: one moves, the other stays and still works", %{moves: true},
+       &shared/0},
+      {"the same agent asked to move twice at once", %{moves: true}, &both/0},
+
+      # ---- 10. a machine removed
+      {"new machine removed from Loopyard while sending", %{moves: false, no_rerun: true},
+       &target_removed/0},
+
+      # ---- how fast (this computer to itself, through the proxy)
+      {"200 MB in 20,000 small files", %{moves: true},
+       fn ->
+         timed(scene("many#{n()}", :plain, bytes: 200_000_000, files: 20_000, state: :never))
+       end},
+      {"300 MB in 3 large files", %{moves: true},
+       fn -> timed(scene("large#{n()}", :plain, bytes: 300_000_000, files: 3, state: :never)) end},
+
+      # ---- 11. slow
+      {"100 KB/s the whole way, another agent answering meanwhile", %{moves: true}, &slow/0},
+
+      # ---- last, since the old machine does not come back
+      {"old machine removed from Loopyard after the move", %{moves: true, no_rerun: true},
+       &source_removed/0}
+    ]
+  end
+
+  defp source_removed do
+    scene = go(scene("c#{n()}", :plain))
+    m(Loopyard.Machines, :remove, [machine("one").id])
+    Process.sleep(1_500)
+    scene
+  end
+
+  defp timed(scene) do
+    plan = plan(scene)
+    started = System.monotonic_time(:millisecond)
+    :ok = m(@agents, :move_machine, [scene.id, plan])
+    settled(scene, 900_000)
+    ms = max(System.monotonic_time(:millisecond) - started, 1)
+    sent = get_in(view(scene.id), [:move, :steps]) |> Enum.find(&(&1.id == "send"))
+
+    IO.puts(
+      "   #{div(plan["bytes"], 1_000_000)} MB in #{plan["files"]} files moved in #{Float.round(ms / 1000, 1)} s: " <>
+        "#{Float.round(plan["bytes"] / 1_000_000 / (ms / 1000), 1)} MB/s (#{sent && sent.detail})"
+    )
+
+    scene
+  end
+
+  defp go(scene) do
+    :ok = move(scene)
+    settled(scene)
+    scene
+  end
+
+  defp cut(side, how, back) do
+    scene = sending()
+    Proxy.set(side, how)
+
+    case back do
+      :never ->
+        settled(scene, 200_000)
+
+      ms ->
+        Process.sleep(ms)
+        Proxy.set(side, :pass)
+        settled(scene, 200_000)
+    end
+
+    scene
+  end
+
+  defp mothership(stop) do
+    scene = sending()
+    stop.()
+    wait(fn -> not alive?("m") end, "the mothership gone", 30_000)
+    Process.sleep(1_000)
+    Proxy.set("one", :pass)
+    start_mothership()
+    wait(fn -> attached?("one") and attached?("two") end, "the machines back", 90_000)
+    wait(fn -> is_map(view(scene.id)) end, "the agent back", 30_000)
+    wait(fn -> m(Loopyard.Moves, :kept, [scene.id]) == nil end, "the move put back", 60_000)
+    scene
+  end
+
+  defp runner_killed(side) do
+    scene = sending()
+    kill(side)
+    settled(scene, 200_000)
+    Process.sleep(1_000)
+    start_runner(side)
+    wait(fn -> attached?(side) end, "#{side} back", 120_000)
+    scene
+  end
+
+  defp damaged(how) do
+    scene = scene("c#{n()}", :plain, bytes: @mid)
+    Proxy.set("one", how)
+    :ok = move(scene)
+    settled(scene, 200_000)
+    scene
+  end
+
+  # A small disk of its own, mounted inside what the new machine allows.
+  defp small_disk do
+    image = dir("small.dmg")
+    mount = dir("two/work/small")
+
+    unless File.exists?(Path.join(mount, ".mounted")) do
+      File.mkdir_p!(mount)
+
+      {_, 0} =
+        System.cmd(
+          "hdiutil",
+          ["create", "-size", "24m", "-fs", "APFS", "-volname", "lysmall", image],
+          stderr_to_stdout: true
+        )
+
+      {_, 0} =
+        System.cmd("hdiutil", ["attach", image, "-mountpoint", mount, "-nobrowse"],
+          stderr_to_stdout: true
+        )
+
+      File.write!(Path.join(mount, ".mounted"), "")
+      :persistent_term.put(:chaos_disk, mount)
+    end
+
+    File.rm(Path.join(mount, "filler"))
+    mount
+  end
+
+  defp disk_full do
+    mount = small_disk()
+    scene = scene("d#{n()}", :plain, bytes: 6_000_000)
+    scene = %{scene | target: Path.join(mount, scene.name)}
+    plan = plan(scene)
+    true = plan["ok"]
+    # Room when it was looked at, none by the time it arrives.
+    free = plan["free"]
+
+    {_, _} =
+      System.cmd(
+        "mkfile",
+        ["-n", "#{max(free - 2_000_000, 1_000_000)}", Path.join(mount, "filler")],
+        stderr_to_stdout: true
+      )
+
+    File.write(Path.join(mount, "filler2"), :binary.copy(<<0>>, 1_000_000))
+
+    {_, 0} =
+      System.cmd("sh", [
+        "-c",
+        "dd if=/dev/urandom of='#{Path.join(mount, "filler")}' bs=1m count=#{max(div(free, 1_048_576) - 2, 1)} 2>/dev/null; true"
+      ])
+
+    :ok = m(@agents, :move_machine, [scene.id, plan])
+    settled(scene, 120_000)
+    File.rm(Path.join(mount, "filler"))
+    File.rm(Path.join(mount, "filler2"))
+    {scene, %{rerun_scene: scene}}
+  end
+
+  defp too_big do
+    mount = small_disk()
+    scene = scene("b#{n()}", :plain, bytes: 40_000_000, files: 8)
+    scene = %{scene | target: Path.join(mount, scene.name)}
+    plan = plan(scene)
+    false = plan["ok"]
+    {:error, _} = m(@agents, :move_machine, [scene.id, plan])
+    fits = %{scene | target: dir("two/work/#{scene.name}")}
+    {scene, %{said: first_problem(plan), rerun_scene: fits}}
+  end
+
+  defp path_appears do
+    scene = sending()
+    File.mkdir_p!(scene.target)
+    File.write!(Path.join(scene.target, "mine.txt"), "here first\n")
+    Proxy.set("one", :pass)
+    settled(scene)
+
+    kept =
+      File.read!(Path.join(scene.target, "mine.txt")) == "here first\n" and
+        File.ls!(scene.target) == ["mine.txt"]
+
+    true = kept
+    again = %{scene | target: scene.target <> "-2"}
+    {scene, %{rerun_scene: again}}
+  end
+
+  defp parent_removed do
+    scene = scene("c#{n()}", :plain, bytes: @mid)
+    scene = %{scene | target: dir("two/work/sub#{n()}/#{scene.name}")}
+    File.mkdir_p!(Path.dirname(scene.target))
+    Proxy.set("one", @slow)
+    :ok = move(scene)
+    at(scene, "send")
+    wait(fn -> Proxy.passed("one") > 300_000 end, "bytes on their way", 30_000)
+    File.rm_rf!(Path.dirname(scene.target))
+    Proxy.set("one", :pass)
+    settled(scene)
+    scene
+  end
+
+  defp source_changes do
+    scene = scene("c#{n()}", :plain, bytes: 200_000)
+    big = Path.join(scene.folder, "big.bin")
+    File.write!(big, :crypto.strong_rand_bytes(12_000_000))
+    Proxy.set("one", @slow)
+
+    writer =
+      spawn(fn ->
+        Stream.repeatedly(fn ->
+          File.write!(big, :crypto.strong_rand_bytes(64), [:append])
+          Process.sleep(20)
+        end)
+        |> Stream.run()
+      end)
+
+    scene = Map.put(scene, :before, %{})
+    :ok = move(scene)
+    settled(scene, 120_000)
+    Process.exit(writer, :kill)
+    Process.sleep(100)
+    # The source is the person's to change; what is checked is that the
+    # move did not change it: it is as the writer left it.
+    {Map.merge(scene, %{before: snapshot(scene)}), %{}}
+  end
+
+  defp cancel_at("finish") do
+    scene = scene("c#{n()}", :plain, state: :never)
+    :ok = m(@agents, :send_message, [scene.id, "slow ignore once"])
+    wait(fn -> view(scene.id).status.phase == :working end, "the agent working", 40_000)
+    scene = Map.put(scene, :before, snapshot(scene))
+    :ok = move(scene)
+    at(scene, "finish")
+    :ok = m(@agents, :move_cancel, [scene.id])
+    settled(scene)
+    scene
+  end
+
+  defp cancel_at("send") do
+    scene = sending()
+    :ok = m(@agents, :move_cancel, [scene.id])
+    settled(scene)
+    scene
+  end
+
+  defp twice do
+    scene = scene("c#{n()}", :plain, bytes: @mid)
+    plan = plan(scene)
+    Proxy.set("one", @slow)
+
+    answers =
+      [1, 2]
+      |> Enum.map(fn _ -> Task.async(fn -> m(@agents, :move_machine, [scene.id, plan]) end) end)
+      |> Task.await_many(30_000)
+
+    # One of them begins it; the other is told it is under way.
+    [:ok, {:error, _}] = Enum.sort_by(answers, &(&1 != :ok))
+    Proxy.set("one", :pass)
+    settled(scene)
+    scene
+  end
+
+  @order ~w(finish stop pack send unpack check place start)
+
+  defp reloads do
+    scene = scene("c#{n()}", :plain, bytes: @mid)
+    Proxy.set("one", {:slow, 800_000})
+    :ok = move(scene)
+
+    # Each look is a page opened afresh: it only has what the server says.
+    looks =
+      Stream.repeatedly(fn ->
+        Process.sleep(100)
+        view(scene.id)[:move]
+      end)
+      |> Enum.reduce_while([], fn move, seen ->
+        if move == nil or move.outcome != :going, do: {:halt, seen}, else: {:cont, [move | seen]}
+      end)
+      |> Enum.reverse()
+
+    done = fn move -> Enum.count(move.steps, &(&1.state == :done)) end
+    counts = Enum.map(looks, done)
+    true = looks != [] and counts == Enum.sort(counts)
+    true = Enum.all?(looks, fn move -> Enum.map(move.steps, & &1.id) == @order end)
+    settled(scene)
+    scene
+  end
+
+  defp shared do
+    scene = scene("c#{n()}", :repo)
+
+    {:ok, other} =
+      m(@agents, :create, [
+        %{
+          "folder" => scene.folder,
+          "name" => "#{scene.name}-other",
+          "machine_id" => machine("one").id,
+          "account_id" => :persistent_term.get(:chaos_account).id
+        }
+      ])
+
+    other = %{scene | id: other.id}
+    work(other)
+    plan = plan(scene)
+    true = Enum.any?(plan["checks"], &(&1["text"] =~ "stays on one"))
+    :ok = m(@agents, :move_machine, [scene.id, plan])
+    settled(scene)
+    # The one that stayed was not stopped: it is still at work, where it was.
+    true = view(other.id).status.phase == :working
+    true = agent(other.id).machine_id == machine("one").id
+    m(@agents, :stop, [other.id])
+    scene
+  end
+
+  defp both do
+    scene = scene("c#{n()}", :plain, bytes: @mid)
+    Proxy.set("one", @slow)
+    :ok = move(scene)
+    at(scene, "send")
+    # Asked again while it moves, to another place: told it is under way.
+    {:error, _} = move(%{scene | target: scene.target <> "-other"})
+    Proxy.set("one", :pass)
+    settled(scene)
+    false = File.exists?(scene.target <> "-other")
+    scene
+  end
+
+  defp target_removed do
+    scene = sending()
+    m(Loopyard.Machines, :remove, [machine("two").id])
+    settled(scene, 120_000)
+    Proxy.set("one", :pass)
+    # Its runner was told to go. It joins again, as a new machine would,
+    # in the same folders: nothing of the move may be in them.
+    wait(fn -> not alive?("two") end, "the removed runner gone", 30_000)
+    File.rm_rf!(dir("two/state"))
+    join("two")
+    {scene, %{}}
+  end
+
+  defp slow do
+    scene = scene("c#{n()}", :plain, bytes: 2_500_000)
+    other = scene("o#{n()}", :plain)
+    Proxy.set("one", {:slow, 100_000})
+    Proxy.set("two", {:slow, 100_000})
+    :ok = move(scene)
+    at(scene, "send")
+    started = System.monotonic_time(:millisecond)
+    talk(other, "meanwhile")
+    took = System.monotonic_time(:millisecond) - started
+    true = outcome(scene.id) == :going
+
+    IO.puts(
+      "   another agent on the old machine answered in #{took} ms while 100 KB/s was being sent"
+    )
+
+    settled(scene, 300_000)
+    {scene, %{}}
+  end
+end
+
+# ---- the run
+
+:ets.new(:chaos, [:named_table, :public])
+:ets.new(:chaos_socks, [:named_table, :public, :bag])
+:ets.new(:chaos_rows, [:named_table, :public])
+
+port = String.to_integer(System.get_env("LOOPYARD_TEST_PORT") || "5600")
+if port in 4000..4199, do: raise("not a port for this")
+root = "/private/tmp/lyc#{port}"
+if File.exists?(root), do: raise("#{root} is there already: remove it first")
+File.mkdir_p!(root)
+:persistent_term.put(:chaos_root, root)
+:persistent_term.put(:chaos_port, port)
+:persistent_term.put({:chaos_proxy, "one"}, port + 11)
+:persistent_term.put({:chaos_proxy, "two"}, port + 12)
+
+# The stand-in for Claude Code, keeping its sessions under the home of the
+# machine it runs on, as the real one does.
+fake = Path.join(Chaos.World.here(), "test/support/fake_claude_sessions")
+
+File.write!(
+  Path.join(root, "claude-cmd"),
+  "#!/bin/sh\nFAKE_CLAUDE_HOME=\"$HOME/.claude\" exec '#{fake}' \"$@\"\n"
+)
+
+File.chmod!(Path.join(root, "claude-cmd"), 0o755)
+
+wanted = System.argv()
+
+code =
+  try do
+    Chaos.World.start_mothership()
+    link = Chaos.World.m(Loopyard.RunnerLink, :link_port)
+    Chaos.Proxy.start("one", port + 11, link)
+    Chaos.Proxy.start("two", port + 12, link)
+    Chaos.World.join("one")
+    Chaos.World.join("two")
+
+    {:ok, account} =
+      Chaos.World.m(Loopyard.Accounts, :add, [
+        "chaos",
+        "sk-ant-tok-a-" <> String.duplicate("x", 40)
+      ])
+
+    :persistent_term.put(:chaos_account, account)
+    IO.puts("A mothership on :#{port} and two machines, in #{root}.")
+
+    for {name, expect, fun} <- Chaos.Cases.all(),
+        wanted == [] or Enum.any?(wanted, &String.contains?(name, &1)) do
+      Chaos.row(name, expect, fun)
+    end
+
+    Chaos.table()
+  catch
+    thrown ->
+      IO.puts("The run stopped: #{inspect(thrown, limit: 10, printable_limit: 300)}")
+      1
+  after
+    Chaos.World.stop_all()
+
+    if mount = :persistent_term.get(:chaos_disk, nil),
+      do: System.cmd("hdiutil", ["detach", mount, "-force"], stderr_to_stdout: true)
+
+    left = Chaos.World.ours()
+    IO.puts("Programs of this run still alive at the end: #{length(left)}")
+  end
+
+System.halt(if code == 0, do: 0, else: 1)

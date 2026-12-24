@@ -1,0 +1,15 @@
+#!/bin/sh
+# The chaos run for moving an agent to another machine (move_chaos.exs).
+#   test/chaos/run [words of case names ...]
+# A port outside 4000-4199 (default 5600; LOOPYARD_CHAOS_PORT moves it).
+# Everything is kept under /private/tmp/lyc<port>, which must not exist.
+set -e
+cd "$(dirname "$0")/../.."
+port="${LOOPYARD_CHAOS_PORT:-5600}"
+PATH=$(echo "$PATH" | tr ':' '\n' | grep -v ".local/share/loopyard" | paste -sd: -)
+export PATH LANG=en_US.UTF-8 LC_ALL=en_US.UTF-8
+export MIX_ENV=test LOOPYARD_TEST_PORT="$port" LOOPYARD_RELAY=/nonexistent
+export XDG_DATA_HOME="/private/tmp/lyc$port/xdg"
+(cd runner && mix compile >/dev/null)
+mix compile >/dev/null
+exec elixir --sname "lychaosctl$port" --cookie "lychaos$$" -S mix run --no-start test/chaos/move_chaos.exs "$@"
