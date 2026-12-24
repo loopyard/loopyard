@@ -448,6 +448,66 @@ defmodule Loopyard.MovesTest do
     assert listing(ctx.to) == before
   end
 
+  describe "finishing up is the drain an update of the machine uses (Loopyard.Agents.Pause)" do
+    setup do
+      was = Application.get_env(:loopyard, :update_interrupt_ms)
+
+      on_exit(fn ->
+        if was,
+          do: Application.put_env(:loopyard, :update_interrupt_ms, was),
+          else: Application.delete_env(:loopyard, :update_interrupt_ms)
+      end)
+    end
+
+    defp pause_of(id) do
+      [{pid, _}] = Registry.lookup(Loopyard.Agents.Registry, id)
+      :sys.get_state(pid).pause
+    end
+
+    test "its waits are that drain's: an agent that does not settle in time is stopped as it is, and moved",
+         ctx do
+      Application.put_env(:loopyard, :update_interrupt_ms, 400)
+      agent = moving_agent(ctx)
+      :ok = Agents.send_message(agent.id, "slow ignore once")
+
+      eventually(
+        fn -> match?([%{status: :running}], items(agent.id, :tool)) end,
+        "a running tool"
+      )
+
+      assert :ok = Agents.move_machine(agent.id, plan(agent, ctx), :drain)
+      # The pause is the move's: the screens are not told of an update.
+      assert %{why: :move, stage: :interrupting} = pause_of(agent.id)
+      assert Agents.view(agent.id).status.update == nil
+      assert steps(agent.id)["finish"] == :live
+
+      arrived(agent, ctx)
+      assert pause_of(agent.id) == nil
+      assert %{"finish" => :done, "stop" => :done, "place" => :done} = steps(agent.id)
+      # It never settled, so it was never asked for its note.
+      refute Enum.any?(notes(agent.id), &(elem(&1, 0) =~ "note of where it is"))
+      # Nothing of an update is kept with it, nor said in its conversation.
+      assert Agents.get(agent.id).paused == nil
+      refute Enum.any?(notes(agent.id), &(elem(&1, 0) =~ "update of its machine"))
+    end
+
+    test "Stop now ends the wait at once", ctx do
+      agent = moving_agent(ctx)
+      :ok = Agents.send_message(agent.id, "slow ignore once")
+
+      eventually(
+        fn -> match?([%{status: :running}], items(agent.id, :tool)) end,
+        "a running tool"
+      )
+
+      assert :ok = Agents.move_machine(agent.id, plan(agent, ctx), :drain)
+      assert %{hurry: true} = Agents.view(agent.id).move
+      assert :ok = Agents.move_hurry(agent.id)
+      arrived(agent, ctx)
+      assert %{"finish" => :done, "stop" => :done} = steps(agent.id)
+    end
+  end
+
   test "cancelled while it finishes up, it simply stays; a move kept through a restart is put back",
        ctx do
     agent = moving_agent(ctx)

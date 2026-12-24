@@ -1517,8 +1517,12 @@ A start folder that holds several projects lists them, the ones the agent
 worked in chosen (read from its steps). After Move the agent's page shows
 eight steps from what the machines say: finishing up, stopped, packing,
 sending, unpacking, checking, putting in place, starting. An agent at work
-is first asked to note where it is (the drain an account move uses); one
-at rest skips that. Cancel works until it is being put in place. On
+comes to its stopping place the way it does for an update of its machine,
+through the same code (`Loopyard.Agents.Pause`, the pause marked as the
+move's): sub-agents and background commands are given a while, the turn is
+interrupted, a note is asked for, each wait is bounded, and "Stop now" ends
+the waiting. One at rest skips that. Cancel works until it is being put in
+place. On
 arrival the agent is told where it now runs and that tools, runtimes,
 services and paths may differ (`Loopyard.Inference.Handoff.arrival_prompt/7`).
 
