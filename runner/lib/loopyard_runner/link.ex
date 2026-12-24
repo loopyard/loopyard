@@ -1158,7 +1158,8 @@ defmodule LoopyardRunner.Link do
            state.build,
            upgrade.build,
            upgrade.sha,
-           state.deadline_s
+           state.deadline_s,
+           LoopyardRunner.UnderKernel.linked?()
          ) do
       :ok ->
         if state.kept.() do
@@ -1322,28 +1323,39 @@ defmodule LoopyardRunner.Link do
 
   defp now, do: System.monotonic_time(:millisecond)
 
+  @again_ms 5_000
+
   defp promote(%{build: build} = state) do
     if upgradable?(state) and LoopyardRunner.Upgrade.on_trial?(state.exe, build) do
-      case LoopyardRunner.Upgrade.promote(state.exe) do
-        :ok ->
-          Logger.info(
-            "runner: the server acknowledged build #{build}; it is this machine's program now " <>
-              "(the one before is kept as #{LoopyardRunner.Upgrade.previous(state.exe)})"
-          )
-
-          # Only now: what this machine would have gone back to until here
-          # was not touched.
-          exe = state.exe
-          Task.start(fn -> LoopyardRunner.Programs.clean(exe) end)
-
-          send_term(state, {:update, %{}})
-
-        {:error, text} ->
-          Logger.warning("runner: build #{build} was acknowledged, but #{text}")
-          state
+      if LoopyardRunner.Upgrade.waits_for(state.exe) do
+        Process.send_after(self(), :promote, @again_ms)
+        state
+      else
+        promoted(state)
       end
     else
       state
+    end
+  end
+
+  defp promoted(%{build: build} = state) do
+    case LoopyardRunner.Upgrade.promote(state.exe) do
+      :ok ->
+        Logger.info(
+          "runner: the server acknowledged build #{build}; it is this machine's program now " <>
+            "(the one before is kept as #{LoopyardRunner.Upgrade.previous(state.exe)})"
+        )
+
+        # Only now: what this machine would have gone back to until here
+        # was not touched.
+        exe = state.exe
+        Task.start(fn -> LoopyardRunner.Programs.clean(exe) end)
+
+        send_term(state, {:update, %{}})
+
+      {:error, text} ->
+        Logger.warning("runner: build #{build} was acknowledged, but #{text}")
+        state
     end
   end
 end

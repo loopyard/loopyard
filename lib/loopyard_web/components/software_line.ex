@@ -42,6 +42,9 @@ defmodule LoopyardWeb.SoftwareLine do
       program ->
         Map.put(program, :detail, detail)
 
+      not linked?(kernel) and trying(standing) ->
+        trying(standing) |> say() |> Map.put(:detail, detail)
+
       not linked?(kernel) and unheard(standing) ->
         Map.put(waits_for(server, standing), :detail, detail)
 
@@ -127,6 +130,18 @@ defmodule LoopyardWeb.SoftwareLine do
 
   defp linked?(%{connected: true}), do: true
   defp linked?(_), do: false
+
+  # What its boot layer tries while the kernel link is not up, which it says
+  # over the machine link: it may be the link's own new code that is tried.
+  defp trying(%{"stack" => %{"what" => what, "stack" => id} = stack})
+       when what in ["trying", "loading"] and is_binary(id) and byte_size(id) >= 8 do
+    name = stack["name"]
+
+    "Trying " <>
+      if(is_binary(name), do: "#{String.slice(name, 0, 64)} (#{short(id)})", else: short(id))
+  end
+
+  defp trying(_), do: nil
 
   # Why the kernel link is not up, as the machine says it over the machine
   # link: what each address answered. Nil when it does not say.

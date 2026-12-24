@@ -67,6 +67,9 @@ defmodule LoopyardRunner.UnderKernel do
     end
   end
 
+  @doc "Whether the kernel under this runner is linked to the server."
+  def linked?, do: match?(%{"up" => true}, Keel.Link.standing())
+
   @doc """
   What the boot layer does or waits for (`Keel.Stack.standing/0`) and how
   the link stands (`Keel.Link.standing/0`), or nil with no boot layer: said

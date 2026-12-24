@@ -175,6 +175,23 @@ defmodule Loopyard.UpgradeTrialTest do
              "the server did not acknowledge it within 2 seconds"
   end
 
+  test "seen by the server, its kernel not linked where the one before was: gone back from, and why",
+       ctx do
+    install(ctx, packed(ctx, "A", "run"))
+    next = packed(ctx, "B", "run")
+    staged(ctx, next, "B", 2)
+    :ok = Upgrade.ready(ctx.exe, "A", "B", "sha", 2, true)
+    pid = start(ctx)
+    wait_until(fn -> builds(ctx) == ["B"] end, "the new program starting")
+    assert Upgrade.waits_for(ctx.exe, true) == nil
+    assert Upgrade.waits_for(ctx.exe, false) == "its kernel did not link to the server"
+    wait_until(fn -> not alive?(pid) end, "the watch ending it", 15_000)
+
+    start(ctx)
+    wait_until(fn -> builds(ctx) == ["B", "A"] end, "the old program again")
+    assert Upgrade.report(ctx.exe, "A")["reason"] == "its kernel did not link to the server"
+  end
+
   test "killed mid-trial: back on the old one; a later trial is not ended by the old watch",
        ctx do
     install(ctx, packed(ctx, "A", "run"))

@@ -184,6 +184,20 @@ defmodule LoopyardWeb.KernelPagesTest do
       page = elem(live(ctx.conn, ~p"/machines/#{ctx.id}"), 1)
       line(page, ctx, :page) =~ "Waiting to hear from #{LoopyardWeb.Flow.name()} (#{why})"
     end)
+
+    # Its link is one of the layers: a new one is tried with no link up.
+    Machines.vitals(ctx.id, %{
+      "procs" => [],
+      "software" => %{
+        "stack" => %{"what" => "trying", "stack" => @bundle, "name" => "2.0.9", "why" => nil},
+        "link" => %{"up" => false, "why" => why}
+      }
+    })
+
+    eventually(fn ->
+      page = elem(live(ctx.conn, ~p"/machines/#{ctx.id}"), 1)
+      line(page, ctx, :page) =~ "Trying 2.0.9 (a1a1a1a1)"
+    end)
   end
 
   test "what happened lately is under the line: tried, changed on disk, put back, gone back from",

@@ -88,7 +88,9 @@ trial() {
     (
       sleep "$wait_s"
       if grep -qx "claim=$claim" "$t.trying" 2>/dev/null && mv "$t.trying" "$t.expired" 2>/dev/null; then
-        printf 'reason=%s\n' "the server did not acknowledge it within $wait_s seconds" >>"$t.expired"
+        # The new program may have said itself what it waited for.
+        grep -q '^reason=' "$t.expired" ||
+          printf 'reason=%s\n' "the server did not acknowledge it within $wait_s seconds" >>"$t.expired"
         kill -TERM "$pid" 2>/dev/null || exit 0
         sleep 20
         kill -KILL "$pid" 2>/dev/null || true
