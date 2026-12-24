@@ -808,7 +808,8 @@ defmodule Loopyard.Agents.Server do
         _from,
         %{pause: %{stage: stage} = pause, move: nil} = state
       )
-      when stage != :starting and not is_map_key(pause, :why),
+      when stage != :starting and not is_map_key(pause, :why)
+      when stage != :starting and :erlang.map_get(:why, pause) != :move,
       do: {:reply, {:error, "Its machine is being updated. Try again in a moment."}, state}
 
   def handle_call({:move, to, mode}, _from, state) do
