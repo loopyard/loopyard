@@ -544,7 +544,7 @@ defmodule Loopyard.Moves do
           end
 
         note(
-          "#{said(u, plan)} is a worktree of #{u["of"]}: on #{to.name} it joins the same repository, #{repo}, as a worktree. Its files and what is staged arrive as they are; #{commits}."
+          "#{said(u, plan)} is a worktree of #{u["of"]}. On #{to.name} it joins the same repository, #{repo}: #{commits}."
         )
     end
   end
