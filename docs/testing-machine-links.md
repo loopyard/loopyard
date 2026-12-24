@@ -507,6 +507,51 @@ on real Macs in F 9.
 5. **The log.** `grep screen <home>/server.log`: one line at each open,
    refusal and end, with who, which machine, how long and why. No bytes.
 
+## I. Update all machines
+
+The pass of `docs/loopyard-v2.md`, "Update all machines", for real: a
+throwaway server (`--lan`, its own port and range, `HOME`, `--home` and
+`XDG_DATA_HOME` in `/tmp`) and two machines joined as in A 4 with scratch
+`HOME` and `XDG_DATA_HOME`. The coding agent is the stand-in
+(`test/support/fake_claude`), as versions of Claude Code kept in each
+home's `.local/share/loopyard-tools/claude/VERSION/claude` (a two-line
+script that sets `FAKE_CLAUDE_VERSION` and runs it), with an account
+whose token is not real (as `demo/seed.py` writes one). Which version
+every machine runs is the pin in the server's `settings.json`
+(`agent_versions.claude.pin`, with `checked` set to now for each piece so
+the server looks for no real release); the file is read every time, so
+editing it names another.
+
+1. **One by one, and each carries on.** Agents on every machine: one
+   mid-turn (`slow …`), one with a sub-agent (`sub …`), one between
+   turns, one waiting on a question (`ask …`). Name a newer version: every
+   row says "Behind: Claude Code V" and the pass line "3 of 3 machines are
+   behind". Update all machines: the pass line counts "Updating NAME, n of
+   3 done", the server's own machine first, then as they joined; the row
+   at work says "Draining 1 agent". Each working agent's record has the
+   interrupt, "Asked the agent for a note of where it is, before the
+   update", its answer, "Stopped for an update of its machine. …", a start
+   with `resume: true` on the new version in the same session, and "Told
+   the agent the update is done, and to carry on". The one with a
+   sub-agent is given a minute first. The one waiting keeps its process
+   and its request, and answers afterwards.
+2. **Written meanwhile.** A message sent to an agent being drained shows
+   as "Sent after the update" and is delivered after it carries on (and
+   after a server restart, if one falls in between).
+3. **The second machine stops it.** On the second machine only, the next
+   version is a script that exits 1. Name it, Update all machines: the
+   first machines move and their agents carry on; the second is drained,
+   its runner says the version does not run, the pass line turns amber
+   "Stopped at NAME: Claude Code V is not ready: It is there, but does not
+   run. 2 of 3 up to date" and its agent is not left held.
+4. **Try again.** Put that version right on the second machine and press
+   Try again on its page: its runner asks the version afresh, the pass is
+   done within seconds and the agent carries on on it.
+5. **A new bundle meanwhile.** Package again with a change in runner code
+   and restart the server on it: `mix package` names the same kernel and
+   another bundle; each machine takes it by itself as it attaches, its
+   agents mid-turn kept by their keepers (no pass is needed for that).
+
 ## In the automated suite
 
 What the checks above prove by hand, the suite proves on every run
@@ -610,3 +655,8 @@ loopback.
 | 2026-12-21 | G 6, 7 | pass | Turn off in a second tab ended the first ("Terminal is turned off for …", log "ended after 12s: off"); a machine joined with Without a terminal said Set up without it, no switch, and its page said how to change it |
 | 2026-12-21 | G 8 command line | pass | own machine and the scratch one: prompt, `30 100` in 15 to 17 ms, resize to `45 120` seen, `exit 5` gave 5, `icanon` and `echo` after; unknown name listed both machines, exit 1; a new bundle (ea2943e1) for the same kernel was taken by the scratch machine with no program |
 | 2026-12-21 | G 9 log | pass | "terminal … opened on … by this Mac's command line" and "… ended after 1s: the shell exited (5)"; no bytes |
+| 2026-12-23 | I 1 update all, one by one | pass | packed program, throwaway server on 5710, its own machine and two scratch machines, five stand-in agents on Claude Code 1.0.0; 1.1.0 named, Update all machines: own machine and the first scratch one each drained, proven and picked up within 3 s, the third after the minute its sub-agent was given; every working agent left its note, started again with `resume: true` on 1.1.0 in the same session and was told to carry on; the agent waiting on a question kept its process and request and answered after four passes, three bundle changes and four server restarts |
+| 2026-12-23 | I 2 written meanwhile | pass | "Sent after the update" on the agent's page while it drained; delivered when it carried on |
+| 2026-12-23 | I 3 the second machine stops it | fail, fixed, pass | 1.2.0 exits 1 on the last machine only: the first two moved and carried on, the pass stopped there with "2 of 3 up to date". Found: the process started for the pick up ended at once and its agent stayed "Updating" for the five minutes the pick up may take (fixed: `Pause.ended/1` at `:starting`); the proof could be read from what the runner said of the version before (fixed: a version there and not yet spoken for is waited on); the line said "Went back:" of a version that had gone nowhere |
+| 2026-12-23 | I 4 try again | fail, fixed, pass | a version that did not run was asked again only after ten minutes (fixed: asked afresh when the server names its versions again, and Try again waits for that answer); then: version put right, Try again, done in 3 s, the agent on 1.2.0 in the same session |
+| 2026-12-23 | I 5 a new bundle meanwhile | pass | four builds, kernel 4fcf296b each time, bundles ddd7c8bf, 8b98d8b1 (twice: a server-only change cut the same bundle) and b9a01d6c (the runner change of I 4); both scratch machines got, tried and called each good as they attached with agents mid-turn, which went on |

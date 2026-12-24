@@ -1327,7 +1327,11 @@ from before does not send): program => version => whether it answered its
 version command, with every program that can be asked named even with
 nothing under it, so a version that is there and not yet spoken for is
 waited on rather than taken as proven (found in the real run: what a
-runner said of the version before is no proof of the next). It is runner code, so it travels as a bundle:
+runner said of the version before is no proof of the next). A version
+that did not answer is asked again after ten minutes, or as soon as the
+server names its versions again, which Try again does, waiting
+`:update_retry_grace_ms` for the fresh answer. The real run is
+`docs/testing-machine-links.md`, I. It is runner code, so it travels as a bundle:
 no new program, no change to the kernel, Keel or Tether.
 
 Not done here: the pass does not hold a machine back from taking a bundle
