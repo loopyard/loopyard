@@ -599,7 +599,7 @@ defmodule Loopyard.Moves do
             throw({:failed, line})
 
           {:error, line} ->
-            Logger.info("move #{plan["id"]}: the session record did not arrive: #{line}")
+            Logger.warning("move #{plan["id"]}: the session record did not arrive: #{line}")
             {left, beside, resumed?}
         end
       end)
