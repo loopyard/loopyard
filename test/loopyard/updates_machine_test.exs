@@ -14,6 +14,7 @@ defmodule Loopyard.UpdatesMachineTest do
     Loopyard.Settings.put("agent_versions", %{})
 
     for {key, ms} <- [
+          update_finish_ms: 300,
           update_wind_ms: 300,
           update_interrupt_ms: 1_500,
           update_drain_ms: 4_000,

@@ -5,7 +5,13 @@
 //
 // One shell per open. When the link drops the page says so and offers
 // Reconnect, which opens a new shell; a socket that comes back by itself
-// within 30 seconds takes the same shell back (`resume`).
+// takes the same shell back (`resume`): from the server if it still has
+// the terminal (30 seconds), else from the machine, whose keeper holds
+// the shell through a server restart, from the byte this page had
+// (`had`). A restart that brings new files reloads the page, so the
+// shell's id and that count are kept for the tab (sessionStorage), and
+// the page loaded anew asks for the same shell with the last of what it
+// wrote (`fresh`).
 import {Terminal} from "../vendor/xterm/xterm.mjs"
 import {FitAddon} from "../vendor/xterm/addon-fit.mjs"
 import css from "../vendor/xterm/xterm.css"
@@ -83,6 +89,29 @@ export function mount(el, Socket) {
   let id = null
   let over = false
   let ctrl = false
+  // Bytes had from this shell, from its first.
+  let had = 0
+  // A page loaded anew, asking for the shell the tab had; `anew` until
+  // that shell has shown something here.
+  let fresh = false
+  let anew = false
+
+  const KEPT = `loopyard-terminal:${machine}`
+  const keep = () => {
+    try {
+      if (id) sessionStorage.setItem(KEPT, JSON.stringify({id, had}))
+      else sessionStorage.removeItem(KEPT)
+    } catch (_) { /* no storage: only a reload loses the shell */ }
+  }
+  const kept = () => {
+    try {
+      const k = JSON.parse(sessionStorage.getItem(KEPT) || "null")
+      return k && typeof k.id === "string" && Number.isInteger(k.had) ? k : null
+    } catch (_) { return null }
+  }
+  // As the page goes: where a reload takes it up from.
+  const going = () => keep()
+  window.addEventListener("pagehide", going)
 
   // Shown by style, not `hidden`: a class that sets display outranks it.
   const say = (text, offer) => {
@@ -94,6 +123,8 @@ export function mount(el, Socket) {
   const end = (text) => {
     over = true
     id = null
+    fresh = false
+    keep()
     if (channel) channel.leave()
     channel = null
     say(text, true)
@@ -109,33 +140,66 @@ export function mount(el, Socket) {
     channel.push("i", encoder.encode(data).buffer)
   }
 
-  const open = () => {
+  const open = (again) => {
     over = false
-    id = null
-    say("Opening a shell…", false)
+    id = again ? again.id : null
+    had = again ? again.had : 0
+    fresh = !!again
+    anew = !!again
+    say(again ? "Taking the shell up again…" : "Opening a shell…", false)
     // Asked again at every join: a socket that came back takes the same
     // shell back; the first join opens one.
     channel = socket.channel(`terminal:${machine}`, () =>
-      id ? {resume: id} : {rows: term.rows, cols: term.cols})
+      id
+        ? {resume: id, had, fresh, rows: term.rows, cols: term.cols}
+        : {rows: term.rows, cols: term.cols})
     const mine = channel
 
     mine.on("opened", (m) => {
       id = m.id
+      had = 0
+      keep()
       say(null)
       term.focus()
     })
     mine.on("refused", (m) => end(m.text))
-    mine.on("o", (bytes) => {
-      const data = new Uint8Array(bytes)
+    const shown = (data) => {
+      anew = false
+      had += data.length
       term.write(data, () => mine === channel && mine.push("a", {n: data.length}))
-    })
+    }
+    mine.on("o", (bytes) => shown(new Uint8Array(bytes)))
+    // Over long-poll, which carries no binary frame this way: base64.
+    mine.on("ob", (m) => shown(Uint8Array.from(atob(m.b), (c) => c.charCodeAt(0))))
     mine.on("x", (m) => end(m.status ? `The shell ended (exit ${m.status}).` : "The shell ended."))
-    mine.on("e", (m) => end(m.text))
+    // The shell a page loaded anew asked for is not to be had any more
+    // (it ended while the tab was elsewhere): a new one, without a word.
+    mine.on("e", (m) => {
+      if (!anew || mine !== channel) return end(m.text)
+      mine.leave()
+      channel = null
+      open()
+    })
     mine.onError(() => {
       if (mine === channel && !over) say("The link to Loopyard dropped. Trying again…", true)
     })
     mine.join(20000)
-      .receive("ok", (r) => { if (r && r.resumed) say(null) })
+      .receive("ok", (r) => {
+        if (!r || r.resumed === undefined) return
+        if (r.resumed) {
+          // Taken up from the machine: its bytes come from `from` on.
+          if (Number.isInteger(r.from)) had = r.from
+          fresh = false
+          keep()
+          say(null)
+          term.focus()
+        } else if (fresh) {
+          // The tab's shell is not to be had: a new one.
+          mine.leave()
+          channel = null
+          open()
+        }
+      })
       .receive("error", (r) => end((r && r.reason) || "Could not open a terminal."))
       .receive("timeout", () => say("Loopyard is slow to answer…", true))
   }
@@ -179,11 +243,14 @@ export function mount(el, Socket) {
   })
   resized.observe(screen)
 
-  open()
+  open(kept())
 
   return {
     destroy() {
       resized.disconnect()
+      window.removeEventListener("pagehide", going)
+      id = null
+      keep()
       if (channel) channel.leave()
       socket.disconnect()
       term.dispose()

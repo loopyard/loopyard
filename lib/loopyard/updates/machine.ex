@@ -35,6 +35,16 @@ defmodule Loopyard.Updates.Machine do
     |> Enum.map(& &1.id)
   end
 
+  @doc """
+  What this server offers a machine's runner now, as one word: its bundle
+  and its program. A deploy that changes either is another offer, which
+  each machine takes only in its turn (`Loopyard.Updates.may_take?/1`).
+  """
+  def offer_key do
+    bundle = with(%{hash: hash} <- Loopyard.Bundle.current(), do: hash, else: (_ -> "-"))
+    "#{bundle}/#{Loopyard.LocalRunner.build() || "-"}"
+  end
+
   @doc "What machine `id` is called."
   def name(id), do: with(%{name: name} <- Machines.get(id), do: name, else: (_ -> "A machine"))
 
@@ -156,21 +166,7 @@ defmodule Loopyard.Updates.Machine do
     end
   end
 
-  # Whether the machine's runner says version `v` of `kind` runs: true,
-  # false, `:unsaid` (it says so for this agent, and has not yet for this
-  # version) or nil when it never says (a runner from before it did, or
-  # an agent with no version command).
-  defp runs(facts, kind, v) do
-    with %{program: program} <- Installs.tool(kind),
-         %{} = versions <- get_in(facts, ["acp", "runs", program]) do
-      case versions[v] do
-        ran when is_boolean(ran) -> ran
-        _ -> :unsaid
-      end
-    else
-      _ -> nil
-    end
-  end
+  defp runs(facts, kind, v), do: Harnesses.runs(facts, kind, v)
 
   # The coding agent and version of each agent running there that is not
   # waiting on a person: `{kind, version}`.
@@ -196,6 +192,12 @@ defmodule Loopyard.Updates.Machine do
   agent waits on a person for: an approval its runner holds, or a
   process no keeper holds).
   """
+  # A deploy's runner code, rolled out by itself: nobody is held. The
+  # machine is taken only when its switch would cut nothing (every
+  # process there is held by a keeper, and no agent waits on an answer its
+  # runner holds), and is otherwise left for when that is so.
+  def drain(id, :roll), do: if(ready?(id), do: :ok, else: {:pass_over, "waiting"})
+
   def drain(id, mode) do
     agents = agents(id)
     statuses = Enum.map(agents, &{&1, Agents.status(&1)})
@@ -243,9 +245,117 @@ defmodule Loopyard.Updates.Machine do
     end
   end
 
+  @doc """
+  Whether machine `id` can take new runner code now with nothing cut: it
+  has said what it runs (its vitals), every process there is held by a
+  keeper, and no agent waits on an answer its runner holds.
+  """
+  def ready?(id) do
+    case machine(id) do
+      %{attached: true, vitals: %{"procs" => rows}} when is_list(rows) ->
+        Enum.all?(rows, &(is_map(&1) and (&1["kept"] == true or &1["exited"] == true))) and
+          not Enum.any?(agents(id), &((Agents.status(&1)[:proposals] || 0) > 0))
+
+      _ ->
+        false
+    end
+  end
+
+  @doc """
+  The agents on machine `id` whose process is running now, and when:
+  what `rolled/2` looks for again after the switch.
+  """
+  def live(id) do
+    %{
+      at: System.os_time(:millisecond),
+      agents:
+        for(
+          agent <- agents(id),
+          Agents.status(agent).phase in [:ready, :working],
+          do: agent.id
+        )
+    }
+  end
+
+  @doc """
+  Whether machine `id` has shown the runner code it took in its turn
+  works: `:proven` once its runner is attached on what this server offers
+  and every agent that was running there (`live/1`) has been picked up by
+  the new runner, `{:failed, why}` when it went back or a process was lost
+  in the switch, else `:waiting`.
+  """
+  def rolled(id, live) do
+    case look(id) do
+      nil ->
+        {:failed, "The machine is gone."}
+
+      %{back: back} when is_binary(back) ->
+        {:failed, back}
+
+      %{attached: false} ->
+        :waiting
+
+      %{software: %{}} ->
+        :waiting
+
+      _ ->
+        cond do
+          Enum.any?(agents(id), &(Agents.status(&1).online == false)) ->
+            :waiting
+
+          (lost = lost(live)) != [] ->
+            names = lost |> Enum.map(& &1.name) |> Enum.join(", ")
+
+            {:failed,
+             "Its new runner did not take back #{if length(lost) == 1, do: "an agent's process", else: "#{length(lost)} agents' processes"} (#{names})."}
+
+          true ->
+            :proven
+        end
+    end
+  end
+
+  # The agents whose process the runner no longer had after the switch
+  # (their record says so, since the switch began).
+  defp lost(%{at: at, agents: ids}) do
+    for id <- ids,
+        %{} = agent <- [Agents.get(id)],
+        Agents.status(agent).phase == :idle,
+        Loopyard.Agents.Log.read(id)
+        |> Enum.take(-30)
+        |> Enum.any?(&(&1["k"] == "note" and &1["e"] == "gone" and (&1["t"] || 0) >= at)),
+        do: agent
+  end
+
+  defp lost(_), do: []
+
+  @doc """
+  Whether machine `id`, given its turn, says it waits for its agents
+  before it switches (a process started there since it was looked at).
+  """
+  def waits?(id) do
+    case machine(id) do
+      %{machine: %{local: true}, facts: %{"update" => %{"state" => "waiting"}}} -> true
+      %{facts: %{"update" => %{"state" => "waiting"}}} -> true
+      _ -> match?(%{step: {:waiting, _}}, Kernels.get(id))
+    end
+  end
+
   @doc "How many agents on machine `id` are still coming to a stopping place."
   def draining(id),
     do: Enum.count(agents(id), &(Agents.status(&1)[:update] == :draining))
+
+  @doc """
+  How many agents on machine `id` are being let finish what they are at
+  before anything is asked of them: what Stop now (`hurry/1`) skips.
+  """
+  def finishing(id), do: Enum.count(agents(id), &(Agents.status(&1)[:finishing] == true))
+
+  @doc "Stop now: the agents on machine `id` being let finish are interrupted and asked for their notes."
+  def hurry(id) do
+    for agent <- agents(id), Agents.status(agent)[:finishing] == true, do: Agents.hurry(agent.id)
+    :ok
+  end
 
   @doc "Whether every agent on machine `id` is held."
   def drained?(id), do: draining(id) == 0
@@ -267,6 +377,13 @@ defmodule Loopyard.Updates.Machine do
   what it says of having failed is from before, until it has tried. Else
   `:ok`.
   """
+  # Its turn in the roll: offered what waits for it, to take when nothing
+  # would be cut. Nothing is forced and nothing is tried again.
+  def switch(id, :roll) do
+    with %{software: %{}} <- look(id), do: Machines.offer_build(id, :idle)
+    :ok
+  end
+
   def switch(id, by) do
     case look(id) do
       %{attached: attached, software: software, agents: agents} ->

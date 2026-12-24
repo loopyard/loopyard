@@ -71,3 +71,8 @@ config :loopyard_runner,
 # The machines of a test share one disk, so a worktree's repository "on the
 # new machine" would be the one it leaves. Tests of joining turn this on.
 config :loopyard_runner, pack_git: false
+
+# Machines take this server's runner code as they attach, as the tests of
+# each way of taking it expect: the roll that gives each machine its turn
+# after a deploy (`Loopyard.Updates`) is turned on by the tests about it.
+config :loopyard, update_roll: false

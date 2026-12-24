@@ -442,6 +442,12 @@ defmodule Loopyard.Agents do
   """
   def pause(id, mode \\ :hand) when mode in [:hand, :quiet], do: call(id, {:pause, mode})
 
+  @doc """
+  Stop now: an agent whose turn is being let finish before an update is
+  interrupted and asked for its note at once (`Loopyard.Agents.Pause.hurry/2`).
+  """
+  def hurry(id), do: call(id, :pause_hurry)
+
   @doc "Let an agent held for an update carry on."
   def pick_up(id), do: call(id, :pick_up)
 

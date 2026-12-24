@@ -11,6 +11,15 @@ defmodule Loopyard.Updates do
     * **By itself**: a machine that has been behind for longer than
       `:update_after_ms` (a day) is taken at the next moment none of its
       agents is mid-turn. Never mid-turn without the hand.
+    * **After a deploy** (the roll): this server's runner code (a bundle,
+      or a program) goes out in the same order, by itself, with nobody
+      drained: each machine takes it when nothing there would be cut
+      (its keepers hold every process), and must show it works (attached
+      on it, every agent picked up again) before the next is offered it.
+      A machine is offered this server's runner code only once its turn
+      has come (`may_take?/1`, asked by `Loopyard.KernelLink`,
+      `Loopyard.Machines` and `Loopyard.LocalRunner`), so a bad bundle
+      meets one machine, not all of them.
 
   This server's own machine goes first, then the others as they joined.
   A machine that is not linked is passed over and catches up when it
@@ -20,9 +29,9 @@ defmodule Loopyard.Updates do
   (`LoopyardWeb.UpdateLine`). Whatever happens to a machine, its agents
   are picked up again: none is left held.
 
-  Nothing here holds a machine back from taking a bundle or a version by
-  itself when nothing would be cut (`Loopyard.Kernels`, `Loopyard.Harnesses`,
-  `Loopyard.LocalRunner`): the pass is for what that leaves behind.
+  Coding agent versions are still taken by each machine by itself when
+  nothing would be cut (`Loopyard.Harnesses`); the hand pass is for what
+  that leaves behind.
 
   The pass, and since when each machine has been behind, are kept on disk
   (`updates.json`), so a server started again mid-pass goes on with the
@@ -47,12 +56,40 @@ defmodule Loopyard.Updates do
   @doc "Bring machine `id` up to date: `:ok`, or `:going` when a pass already is."
   def update(server \\ __MODULE__, id), do: GenServer.call(server, {:start, [id], :hand})
 
+  @gate {__MODULE__, :cleared}
+
+  @doc """
+  Whether machine `id` may be offered this server's runner code now: its
+  turn in a pass has come (or passed) since this server last changed what
+  it offers. Asked wherever a bundle or a program is offered. Where the
+  roll is off (`config :loopyard, update_roll: false`, as tests that are
+  not about it have it), always.
+  """
+  def may_take?(server \\ __MODULE__, id) do
+    if server != __MODULE__ or Application.get_env(:loopyard, :update_roll, true) do
+      case :persistent_term.get({@gate, server}, nil) do
+        {_key, %MapSet{} = cleared} -> MapSet.member?(cleared, id)
+        _ -> false
+      end
+    else
+      true
+    end
+  end
+
+  @doc """
+  Stop now: the machine being drained does not wait for its agents' turns
+  to finish by themselves any longer. They are interrupted, asked for
+  their notes and stopped, as when their time runs out.
+  """
+  def stop_now(server \\ __MODULE__), do: GenServer.call(server, :stop_now)
+
   @doc """
   Where things stand: `%{pass:, machines:}`. `pass` is the `Loopyard.Pass`
   going on or last finished (or nil); `machines` is, by id, `%{look:,
-  since:, draining:}`: how it stands (`Loopyard.Updates.Machine.look/1`),
-  since when it has been behind (unix seconds, or nil) and how many of its
-  agents are coming to a stopping place.
+  since:, draining:, finishing:}`: how it stands
+  (`Loopyard.Updates.Machine.look/1`), since when it has been behind (unix
+  seconds, or nil), how many of its agents are coming to a stopping place,
+  and how many of those are still being let finish their turn.
   """
   def view(server \\ __MODULE__) do
     GenServer.call(server, :view)
@@ -89,11 +126,27 @@ defmodule Loopyard.Updates do
       # before, until it has tried: not taken as a failure until then
       # (unix seconds).
       grace: nil,
+      # What this server offers its machines' runners (`steps.offer_key/0`),
+      # and the machines whose turn to take it has come. Kept on disk: a
+      # server started again on the same build holds nobody back twice.
+      key: nil,
+      cleared: MapSet.new(),
+      # Where the roll of this offer stopped (a machine's id), or nil: it
+      # does not begin again by itself while that machine is still behind.
+      roll_stopped: nil,
+      # The agents running on the machine being rolled, as it was offered
+      # its turn: looked for again after its switch.
+      live: %{},
+      started: now(),
+      name: Keyword.get(opts, :name, __MODULE__),
+      # Whether this server's runner code is rolled out in turns at all.
+      # (nil: as `config :loopyard, update_roll:` says now.)
+      roll?: Keyword.get(opts, :roll?),
       timer: nil,
       told: nil
     }
 
-    state = read(state)
+    state = state |> read() |> offered()
     # Agents held by a pass that is no more carry on.
     state.steps.release(state.pass && Pass.going?(state.pass) && state.pass.at)
     {:ok, schedule(state, Keyword.get(opts, :first_ms, 1_000))}
@@ -122,6 +175,18 @@ defmodule Loopyard.Updates do
   end
 
   def handle_call(:look, _from, state), do: {:reply, :ok, advance(state)}
+
+  def handle_call(
+        :stop_now,
+        _from,
+        %{pass: %Pass{state: :going, at: id, step: :draining}} = state
+      )
+      when is_binary(id) do
+    state.steps.hurry(id)
+    {:reply, :ok, soon(state)}
+  end
+
+  def handle_call(:stop_now, _from, state), do: {:reply, :ok, state}
 
   @impl true
   def handle_info(:tick, state), do: {:noreply, advance(%{state | timer: nil})}
@@ -168,15 +233,45 @@ defmodule Loopyard.Updates do
 
     schedule(
       %{state | again: false},
-      if(state.pass && Pass.going?(state.pass),
-        do: min(state.tick_ms, 1_000),
-        else: state.tick_ms
-      )
+      cond do
+        state.pass && Pass.going?(state.pass) -> min(state.tick_ms, 1_000)
+        roll_pending?(state) -> min(state.tick_ms, 2_000)
+        true -> state.tick_ms
+      end
     )
+  end
+
+  # What this server offers now: another offer than the one the machines
+  # were cleared for (a deploy) holds every machine back again, until its
+  # turn.
+  defp offered(state) do
+    key = state.steps.offer_key()
+
+    state =
+      if key == state.key,
+        do: state,
+        else: write(%{state | key: key, cleared: MapSet.new(), roll_stopped: nil})
+
+    gate(state)
+  end
+
+  defp gate(state) do
+    if :persistent_term.get({@gate, state.name}, nil) != {state.key, state.cleared},
+      do: :persistent_term.put({@gate, state.name}, {state.key, state.cleared})
+
+    state
+  end
+
+  # Its turn has come: from now on it is offered what this server has.
+  defp clear(state, id) do
+    if MapSet.member?(state.cleared, id),
+      do: state,
+      else: gate(write(%{state | cleared: MapSet.put(state.cleared, id)}))
   end
 
   # How each machine stands now, and since when it has been behind.
   defp looked(state) do
+    state = offered(state)
     ids = state.steps.order()
     looks = for id <- ids, look = state.steps.look(id), into: %{}, do: {id, look}
     now = now()
@@ -214,6 +309,16 @@ defmodule Loopyard.Updates do
 
   defp catch_up(state), do: state
 
+  # The roll is only about this server's runner code: a machine behind on
+  # a coding agent's version alone is not its to take.
+  defp status(%{pass: %Pass{by: :roll}} = state, id) do
+    case state.looks[id] do
+      %{attached: true, software: nil} -> :current
+      %{attached: true} -> :behind
+      _ -> :away
+    end
+  end
+
   defp status(state, id) do
     case state.looks[id] do
       %{attached: true, behind: []} -> :current
@@ -244,7 +349,7 @@ defmodule Loopyard.Updates do
         steps.pick_up(id)
         step(%{state | pass: Pass.pass_over(pass, id, "away")})
 
-      steps.drained?(id) or late?(pass, :update_drain_wait_ms, 300_000) ->
+      steps.drained?(id) or late?(pass, :update_drain_wait_ms, drain_wait_ms()) ->
         state = switch(state, id)
         step(%{state | pass: Pass.switching(pass, id, now())})
 
@@ -258,7 +363,7 @@ defmodule Loopyard.Updates do
     state = if state.again, do: switch(%{state | again: false}, id), else: state
 
     proof =
-      case steps.proof(id) do
+      case proof(state, id) do
         {:failed, _} = failed ->
           if state.grace && now() < state.grace, do: :waiting, else: failed
 
@@ -267,24 +372,16 @@ defmodule Loopyard.Updates do
       end
 
     case proof do
-      :proven ->
-        steps.pick_up(id)
-        step(%{state | pass: Pass.proved(pass, id, now())})
+      # Given its turn in the roll, it says it waits for its agents (one
+      # started a process no keeper holds since it was looked at): let go
+      # of, to take it by itself when nothing would be cut.
+      :waiting when pass.by == :roll ->
+        if steps.waits?(id),
+          do: step(%{state | pass: Pass.pass_over(pass, id, "waiting")}),
+          else: waiting(state, id)
 
-      {:failed, why} ->
-        Logger.warning("updates: the pass stops at #{steps.name(id)}: #{why}")
-        steps.pick_up(id)
-        step(%{state | pass: Pass.failing(pass, id, why, now())})
-
-      :waiting ->
-        if late?(pass, :update_switch_ms, 600_000) do
-          why = "#{steps.name(id)} did not come back on what it was given in time."
-          Logger.warning("updates: the pass stops: #{why}")
-          steps.pick_up(id)
-          step(%{state | pass: Pass.failing(pass, id, why, now())})
-        else
-          state
-        end
+      other ->
+        proved(state, id, other)
     end
   end
 
@@ -303,7 +400,50 @@ defmodule Loopyard.Updates do
 
   defp step(state), do: state
 
+  defp proof(%{pass: %Pass{by: :roll}} = state, id), do: state.steps.rolled(id, state.live[id])
+  defp proof(state, id), do: state.steps.proof(id)
+
+  defp proved(%{pass: pass} = state, id, proof) do
+    steps = state.steps
+
+    case proof do
+      :proven ->
+        steps.pick_up(id)
+        step(%{state | pass: Pass.proved(pass, id, now())})
+
+      {:failed, why} ->
+        Logger.warning("updates: the pass stops at #{steps.name(id)}: #{why}")
+        steps.pick_up(id)
+        step(%{state | pass: Pass.failing(pass, id, why, now())})
+
+      :waiting ->
+        waiting(state, id)
+    end
+  end
+
+  defp waiting(%{pass: pass} = state, id) do
+    steps = state.steps
+
+    if late?(pass, :update_switch_ms, 600_000) do
+      why = "#{steps.name(id)} did not come back on what it was given in time."
+      Logger.warning("updates: the pass stops: #{why}")
+      steps.pick_up(id)
+      step(%{state | pass: Pass.failing(pass, id, why, now())})
+    else
+      state
+    end
+  end
+
+  # The machine's turn: from here on it is offered what this server has
+  # (`may_take?/1`), and is told to take it.
   defp switch(state, id) do
+    state = clear(state, id)
+
+    state =
+      if state.pass.by == :roll,
+        do: %{state | live: Map.put(state.live, id, state.steps.live(id))},
+        else: state
+
     case state.steps.switch(id, state.pass.by) do
       :retried -> %{state | grace: now() + div(env(:update_retry_grace_ms, 20_000), 1000)}
       _ -> %{state | grace: nil}
@@ -311,7 +451,12 @@ defmodule Loopyard.Updates do
   end
 
   defp drain(%{pass: pass} = state, id) do
-    mode = if pass.by == :itself, do: :quiet, else: :hand
+    mode =
+      case pass.by do
+        :itself -> :quiet
+        :roll -> :roll
+        _ -> :hand
+      end
 
     case state.steps.drain(id, mode) do
       # With nothing to wait for, it switches in the same look.
@@ -329,10 +474,25 @@ defmodule Loopyard.Updates do
   defp ended(%{pass: pass} = state) do
     state.steps.release(nil)
 
-    if pass.state == :stopped and pass.by == :itself,
-      do: %{state | stopped_at: now()},
-      else: state
+    cond do
+      pass.state == :stopped and pass.by == :itself ->
+        %{state | stopped_at: now()}
+
+      # The pass stopped at a machine (the roll, or one a person began):
+      # the rest keep what they run, and are not offered this build by
+      # themselves while that one is still behind on it.
+      pass.state == :stopped ->
+        write(%{state | roll_stopped: pass.stopped.machine})
+
+      true ->
+        state
+    end
   end
+
+  # Longer than any one agent's drain may take (its turn let finish, what
+  # it left going, the interrupt, the note, the stop), so the machine is
+  # not switched under an agent still being let finish.
+  defp drain_wait_ms, do: Loopyard.Agents.Pause.longest() + 60_000
 
   defp late?(pass, key, default),
     do: (now() - (pass.since || now())) * 1000 >= env(key, default)
@@ -348,6 +508,10 @@ defmodule Loopyard.Updates do
       pass && Pass.going?(pass) ->
         state
 
+      roll_due?(state) ->
+        Logger.info("updates: rolling this server's runner code out, one machine at a time")
+        step(%{state | pass: Pass.new(state.steps.order(), by: :roll, now: now), again: false})
+
       state.stopped_at && now - state.stopped_at < after_s ->
         state
 
@@ -357,6 +521,9 @@ defmodule Loopyard.Updates do
               at = state.since[id],
               is_integer(at) and now - at >= after_s,
               match?(%{attached: true, back: nil}, state.looks[id]),
+              # Its runner code comes in its turn of the roll, not here.
+              not roll?(state) or MapSet.member?(state.cleared, id) or
+                match?(%{software: nil}, state.looks[id]),
               state.steps.quiet?(id),
               do: id
 
@@ -366,17 +533,51 @@ defmodule Loopyard.Updates do
     end
   end
 
+  # The roll begins by itself when a linked machine runs other runner code
+  # than this server offers, has not had its turn, did not go back from it,
+  # and can take it now with nothing cut. After this server starts, the
+  # machines are first given a moment to link again, so that its own goes
+  # first and the rest in their order. Not while the machine an earlier
+  # roll of this build stopped at is still behind.
+  defp roll_due?(state) do
+    roll?(state) and settled?(state) and not stopped_roll?(state) and
+      Enum.any?(state.looks, fn {id, look} ->
+        match?(%{attached: true, software: %{back: nil}}, look) and
+          not MapSet.member?(state.cleared, id) and state.steps.ready?(id)
+      end)
+  end
+
+  defp roll?(%{roll?: nil}), do: Application.get_env(:loopyard, :update_roll, true)
+  defp roll?(%{roll?: roll?}), do: roll?
+
+  defp settled?(state),
+    do: (now() - state.started) * 1000 >= env(:update_roll_settle_ms, 20_000)
+
+  defp stopped_roll?(%{roll_stopped: nil}), do: false
+
+  defp stopped_roll?(%{roll_stopped: id} = state),
+    do: match?(%{software: %{}}, state.looks[id])
+
+  # A machine waits for its turn of the roll: looked at again soon, since
+  # what makes it ready (its vitals) is not said to this process.
+  defp roll_pending?(state) do
+    roll?(state) and not stopped_roll?(state) and
+      Enum.any?(state.looks, fn {id, look} ->
+        match?(%{attached: true, software: %{back: nil}}, look) and
+          not MapSet.member?(state.cleared, id)
+      end)
+  end
+
   # --- what the screens are told ---
 
   defp shown(state) do
     machines =
       for {id, look} <- state.looks, into: %{} do
-        draining =
-          if state.pass && state.pass.at == id && state.pass.step == :draining,
-            do: state.steps.draining(id),
-            else: 0
+        draining? = state.pass && state.pass.at == id && state.pass.step == :draining
+        draining = if draining?, do: state.steps.draining(id), else: 0
+        finishing = if draining?, do: state.steps.finishing(id), else: 0
 
-        {id, %{look: look, since: state.since[id], draining: draining}}
+        {id, %{look: look, since: state.since[id], draining: draining, finishing: finishing}}
       end
 
     %{pass: state.pass, machines: machines}
@@ -398,7 +599,22 @@ defmodule Loopyard.Updates do
   defp read(state) do
     with {:ok, text} <- File.read(state.file), {:ok, %{} = kept} <- Jason.decode(text) do
       since = for {id, at} <- kept["since"] || %{}, is_integer(at), into: %{}, do: {id, at}
-      %{state | pass: Pass.load(kept["pass"]), since: since, stopped_at: kept["stopped_at"]}
+
+      cleared =
+        case kept["cleared"] do
+          list when is_list(list) -> MapSet.new(Enum.filter(list, &is_binary/1))
+          _ -> MapSet.new()
+        end
+
+      %{
+        state
+        | pass: Pass.load(kept["pass"]),
+          since: since,
+          stopped_at: kept["stopped_at"],
+          key: if(is_binary(kept["key"]), do: kept["key"]),
+          cleared: cleared,
+          roll_stopped: if(is_binary(kept["roll_stopped"]), do: kept["roll_stopped"])
+      }
     else
       _ -> state
     end
@@ -408,7 +624,10 @@ defmodule Loopyard.Updates do
     kept = %{
       "pass" => state.pass && Pass.dump(state.pass),
       "since" => state.since,
-      "stopped_at" => state.stopped_at
+      "stopped_at" => state.stopped_at,
+      "key" => state.key,
+      "cleared" => MapSet.to_list(state.cleared),
+      "roll_stopped" => state.roll_stopped
     }
 
     Loopyard.write_private!(state.file, Jason.encode_to_iodata!(kept, pretty: true))

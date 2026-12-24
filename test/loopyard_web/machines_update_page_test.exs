@@ -173,7 +173,13 @@ defmodule LoopyardWeb.MachinesUpdatePageTest do
   end
 
   test "a machine with working agents: draining, switching, picking up, then up to date", ctx do
-    for {key, ms} <- [update_wind_ms: 1_500, update_interrupt_ms: 1_500, update_drain_ms: 4_000] do
+    for {key, ms} <- [
+          # Longer than the test: only Stop now moves it on.
+          update_finish_ms: 120_000,
+          update_wind_ms: 1_500,
+          update_interrupt_ms: 1_500,
+          update_drain_ms: 4_000
+        ] do
       Application.put_env(:loopyard, key, ms)
       on_exit(fn -> Application.delete_env(:loopyard, key) end)
     end
@@ -204,8 +210,21 @@ defmodule LoopyardWeb.MachinesUpdatePageTest do
     {:ok, page, _} = live(ctx.conn, "/machines/#{ctx.machine.id}")
     page |> element("#machine-update-action", "Update") |> render_click()
 
-    eventually(fn -> row(view, ctx.machine) == "Draining 1 agent" end, "draining said")
+    # Its turn is let finish first, and the page says so, with the one way
+    # to skip the wait, here and on the machine's own page.
+    eventually(
+      fn -> row(view, ctx.machine) == "Letting 1 agent finish its turn" end,
+      "letting it finish said"
+    )
+
     assert pass_line(view) =~ "Updating #{ctx.machine.name}, "
+    assert Agents.status(Agents.get(agent.id)).phase == :working
+    assert has_element?(view, "#update-stop-now", "Stop now")
+    refute has_element?(view, "#update-all")
+    {:ok, page, _} = live(ctx.conn, "/machines/#{ctx.machine.id}")
+    assert has_element?(page, "#machine-update-action", "Stop now")
+
+    view |> element("#update-stop-now") |> render_click()
 
     # Held, and the version not there yet.
     eventually(fn -> row(view, ctx.machine) == "Switching" end, "switching said", 600)
@@ -229,7 +248,7 @@ defmodule LoopyardWeb.MachinesUpdatePageTest do
   end
 
   test "the agent's page: what is written while it is held says it goes after the update", ctx do
-    for {key, ms} <- [update_interrupt_ms: 1_500, update_drain_ms: 4_000] do
+    for {key, ms} <- [update_finish_ms: 300, update_interrupt_ms: 1_500, update_drain_ms: 4_000] do
       Application.put_env(:loopyard, key, ms)
       on_exit(fn -> Application.delete_env(:loopyard, key) end)
     end

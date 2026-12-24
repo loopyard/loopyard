@@ -12,6 +12,12 @@ defmodule Loopyard.Terminals.Session do
   then opens the same shell again from the bytes it has had (`from:`),
   so nothing is lost or shown twice. What is typed meanwhile waits here
   (at most `@typed_max` bytes; more is not taken).
+
+  This server restarting ends this process and not the shell: the page
+  that comes back asks for the same shell by its id and the bytes it had
+  (`Terminals.take_up/5`), and a new one of these takes it up the same
+  way, for as long as the machine keeps a shell let go of
+  (`LoopyardRunner.Shell`, two minutes).
   """
   use GenServer, restart: :temporary
   require Logger
@@ -42,10 +48,16 @@ defmodule Loopyard.Terminals.Session do
   end
 
   @impl true
-  def init(%{id: id, machine: machine, viewer: viewer, size: size, pid: viewer_pid}) do
+  def init(%{id: id, machine: machine} = args) do
     Process.flag(:trap_exit, true)
-    {:ok, _} = Registry.register(Loopyard.Terminals.Registry, id, machine)
 
+    case Registry.register(Loopyard.Terminals.Registry, id, machine) do
+      {:ok, _} -> init(args, Map.get(args, :from))
+      {:error, _} -> {:stop, :taken}
+    end
+  end
+
+  defp init(%{id: id, machine: machine, viewer: viewer, size: size, pid: viewer_pid}, from) do
     state = %{
       id: id,
       machine: machine,
@@ -63,14 +75,16 @@ defmodule Loopyard.Terminals.Session do
       opened_at: nil,
       # Bytes had from the shell, all streams together: where it is
       # taken up again.
-      got: 0,
+      got: from || 0,
       # While the link is down: the deadline, and what was typed.
       dropped: nil,
       typed: [],
-      typed_size: 0
+      typed_size: 0,
+      # Asked for again after this server restarted, and not yet had.
+      taken_up: false
     }
 
-    {:ok, state, {:continue, :open}}
+    {:ok, state, {:continue, if(from, do: :take_up, else: :open)}}
   end
 
   @impl true
@@ -101,6 +115,25 @@ defmodule Loopyard.Terminals.Session do
         send(state.viewer_pid, {:terminal, state.id, {:refused, reason}})
         {:stop, :normal, state}
     end
+  end
+
+  # A shell this server opened before it restarted, which the machine's
+  # keeper still holds: taken up from the byte its page had, as after a
+  # dropped link, once the machine is linked again.
+  def handle_continue(:take_up, state) do
+    Machines.subscribe()
+    People.subscribe()
+
+    with {:viewer, {:person, _, device}} <- {:viewer, state.viewer},
+         do: Phoenix.PubSub.subscribe(Loopyard.PubSub, People.socket_id(device))
+
+    Logger.info(
+      "terminal #{state.id} on #{Terminals.machine_words(state.machine)} asked for again by " <>
+        "#{Terminals.who_words(state.viewer)}, from byte #{state.got}"
+    )
+
+    now = System.monotonic_time(:millisecond)
+    reopen(%{state | opened_at: now, dropped: now + @back_ms, taken_up: true}, true)
   end
 
   defp carry(state, peer, stream) do
@@ -342,7 +375,7 @@ defmodule Loopyard.Terminals.Session do
                 "#{Terminals.machine_words(state.machine)} from byte #{state.got}"
             )
 
-            state = carry(%{state | dropped: nil}, peer, stream)
+            state = carry(%{state | dropped: nil, taken_up: false}, peer, stream)
 
             if state.typed_size > 0,
               do: send(state.writer, {:in, IO.iodata_to_binary(state.typed)})
@@ -350,12 +383,12 @@ defmodule Loopyard.Terminals.Session do
             {:noreply, %{state | typed: [], typed_size: 0}}
 
           {:error, why} when why in [:ended, :needs_update] ->
-            finish(state, :link)
+            finish(state, if(state.taken_up, do: :not_kept, else: :link))
 
           _not_yet ->
             cond do
               System.monotonic_time(:millisecond) >= state.dropped ->
-                finish(state, :link)
+                finish(state, if(state.taken_up, do: :not_kept, else: :link))
 
               timer? ->
                 Process.send_after(self(), :retry, @retry_ms)
@@ -393,7 +426,10 @@ defmodule Loopyard.Terminals.Session do
 
   @impl true
   def terminate(reason, state) do
-    if state.stream, do: Stream.reset(state.stream, :closed)
+    # This server stopping is not the person closing it: the stream goes
+    # with the link, and the machine's keeper holds the shell for the
+    # page to ask for again (`Terminals.take_up/5`).
+    if state.stream && reason != :shutdown, do: Stream.reset(state.stream, :closed)
 
     if state.opened_at do
       why =

@@ -44,13 +44,15 @@ defmodule Loopyard.Pass do
             state: :going,
             stopped: nil,
             started: nil,
-            # `:hand` (a person pressed it: working agents are drained) or
-            # `:itself` (never mid-turn).
+            # `:hand` (a person pressed it: working agents are drained),
+            # `:itself` (never mid-turn) or `:roll` (this server's runner
+            # code after a deploy: nobody is drained, a machine takes it
+            # only when nothing would be cut).
             by: :hand
 
   @type t :: %__MODULE__{}
 
-  @doc "A pass over `order`. Options: `by` (`:hand`, `:itself`), `now` (unix seconds)."
+  @doc "A pass over `order`. Options: `by` (`:hand`, `:itself`, `:roll`), `now` (unix seconds)."
   def new(order, opts \\ []) do
     %__MODULE__{
       order: order,
@@ -217,7 +219,12 @@ defmodule Loopyard.Pass do
           _ -> nil
         end,
       started: m["started"],
-      by: if(m["by"] == "itself", do: :itself, else: :hand)
+      by:
+        case m["by"] do
+          "itself" -> :itself
+          "roll" -> :roll
+          _ -> :hand
+        end
     }
   end
 

@@ -85,6 +85,21 @@ defmodule LoopyardRunner.Tools.Codex do
   end
 
   @doc """
+  Whether the codex-acp at `path` runs here: it says its version, and so
+  does the Codex it carries (`codex` beside it), both with the Node agents
+  use (`run_env/0`). That proves the package, Node and Codex's own program
+  for this machine are there and start, which being on disk does not.
+  """
+  def runs?(path) do
+    codex = Path.join(Path.dirname(path), "codex")
+
+    says? =
+      &match?({:ok, {_out, 0}}, LoopyardRunner.OS.Probe.run(&1, ["--version"], 15_000, run_env()))
+
+    says?.(path) and (not File.exists?(codex) or says?.(codex))
+  end
+
+  @doc """
   The newest codex-acp, from the npm registry itself (its `latest` tag),
   so a server with no npm or Node can learn it.
   """
@@ -169,9 +184,20 @@ defmodule LoopyardRunner.Tools.Codex do
            env: [{"PATH", Path.dirname(npm) <> ":" <> OS.path()}]
          ) do
       {out, 0} ->
-        case out |> String.split("\n", trim: true) |> List.last() do
-          v when is_binary(v) -> with :ok <- version?(String.trim(v)), do: {:ok, String.trim(v)}
-          _ -> {:error, "npm has no #{spec}."}
+        # npm's own words come with it ("npm notice New minor version of
+        # npm available!", a warning about a setting), after the answer as
+        # well as before: the answer is the line that is a version.
+        lines = out |> String.split("\n", trim: true) |> Enum.map(&String.trim/1)
+
+        case Enum.filter(lines, &(version?(&1) == :ok)) |> List.last() do
+          v when is_binary(v) ->
+            {:ok, v}
+
+          nil ->
+            case Enum.reject(lines, &String.starts_with?(&1, "npm ")) |> List.last() do
+              v when is_binary(v) -> version?(v)
+              _ -> {:error, "npm has no #{spec}."}
+            end
         end
 
       {out, _} ->

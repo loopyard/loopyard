@@ -220,6 +220,9 @@ defmodule Loopyard.Application do
       {:stop, opts} ->
         put_home(opts)
         runner = opts[:agents] && Single.stop(Loopyard.path(["runner", "runner.sock"]))
+        # Its agents' processes are held by keepers, which outlive the
+        # runner by design: asked to stop the agents too, they are ended.
+        if opts[:agents], do: Loopyard.LocalRunner.end_kept()
 
         case {Single.stop(server_socket()), runner} do
           {:ok, :ok} ->

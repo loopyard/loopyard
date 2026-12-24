@@ -995,7 +995,23 @@ machine offers a shell; fewer than eight are open on it. Turning the
 switch off, removing the machine, signing the device out or no longer
 being an owner ends an open terminal at once. There is no idle timeout; a
 terminal ends 30 s after its page went away without coming back (a
-socket that reconnects in time takes the same shell back). Runners open no
+socket that reconnects in time takes the same shell back). The server
+restarting does not end one: its process goes without closing the stream
+(`Session.terminate/2`), the link drops, and the machine's keeper holds
+the shell for two minutes. The page's socket comes back by itself and
+joins with the shell's id and the bytes it had (`resume`, `had`), and
+`Loopyard.Terminals.take_up/5` asks the gate again and opens the same
+shell from that byte, waiting up to a minute for the machine to link. A
+restart that brings new files reloads the page; the id and the count are
+kept for the tab (sessionStorage), and the page loaded anew is given the
+last 1 MiB the shell wrote again (the keeper keeps 4 MiB), which draws
+the screen it had. A shell the machine no longer has is said ("no longer
+has that shell") and Reconnect opens a new one; a page loaded anew
+opens a new one without a word. A socket that fell back to long-poll
+while the server was away (the page does that by itself after three
+seconds) gets the shell's bytes as base64 (`ob`), since long-poll carries
+no binary frame to a page. A machine not linked just now is not a page
+without a terminal: its socket says so, with Reconnect. Runners open no
 streams, so a machine's key cannot open a shell anywhere, its own machine
 included.
 
@@ -1257,18 +1273,27 @@ taken through three steps (`Loopyard.Updates.Machine`).
 
 1. **Drain.** Every agent on the machine is held still
    (`Loopyard.Agents.pause/2`, all of it in `Loopyard.Agents.Pause`, which
-   the agent's server only carries out). A working agent is interrupted,
-   asked for a note of where it is (`Handoff.update_drain_prompt/0`: the
-   same agent carries on after, on the same account) and its process is
-   stopped. One with a sub-agent or background command going gives those a
-   minute to finish first (`:update_wind_ms`). One between turns is
-   stopped; one between turns with something in the background is asked
-   for the note, which says to wind it down. One waiting on the person (a
-   question, an approval) is left exactly as it is, process and card. Each
-   wait is bounded (`:update_interrupt_ms` 20 s, `:update_drain_ms` 3 min,
-   `:update_stop_ms` 20 s): an agent that has not settled is stopped as it
-   is, and its record says so. While held no turn starts: what the person
-   writes is kept in the durable queue ("Sent after the update").
+   the agent's server only carries out). Nothing new starts, and what is
+   going is let finish before anything is cut. A working agent's turn is
+   given a while to finish by itself (`:update_finish_ms`, three minutes),
+   sub-agents and all; a turn that ends in that time is never interrupted,
+   and the agent is stopped between turns with nothing said to it. What a
+   turn left going in the background, or what goes on between turns, gets
+   its own while (`:update_wind_ms`, a minute). Only when the time runs
+   out is the agent interrupted, asked for a note of where it is
+   (`Handoff.update_drain_prompt/0`: the same agent carries on after, on
+   the same account) and stopped. **Stop now**, on the Machines page and
+   the machine's own while the row says "Letting 2 agents finish their
+   turns", skips the wait (`Loopyard.Updates.stop_now/0`,
+   `Pause.hurry/2`). One between turns with nothing going is stopped. One
+   waiting on the person (a question, an approval) is left exactly as it
+   is, process and card, also when it came to wait while its turn was let
+   finish. Each wait is bounded (`:update_interrupt_ms` 20 s,
+   `:update_drain_ms` 3 min, `:update_stop_ms` 20 s): an agent that has
+   not settled is stopped as it is, and its record says so. From the
+   first moment no turn starts: what the person writes is kept in the
+   durable queue ("Sent after the update"). An update given up on while a
+   turn is still being let finish leaves that turn alone.
 2. **Switch.** The machine is told to take what waits for it, with the
    mechanisms that were there: its own machine's program
    (`LocalRunner.replace_now/0`), a bundle over the kernel link
@@ -1316,7 +1341,8 @@ started again mid-pass goes on with the same machine at the same step,
 and asks once more what it had asked (each step is safe to ask twice).
 
 **The Machines page** (`LoopyardWeb.UpdateLine`): per machine one line (Up
-to date / Behind: what, for how long / Draining 2 agents / Switching /
+to date / Behind: what, for how long / Letting 2 agents finish their
+turns / Draining 2 agents / Switching /
 Picking up / Went back from what, and why), the software's own line while it is on the
 move, and one line for the pass ("Updating Mac mini, 1 of 3 done",
 "Stopped at Mac mini: why. 1 of 3 up to date; the rest were not touched").
@@ -1334,11 +1360,37 @@ server names its versions again, which Try again does, waiting
 `docs/testing-machine-links.md`, I. It is runner code, so it travels as a bundle:
 no new program, no change to the kernel, Keel or Tether.
 
-Not done here: the pass does not hold a machine back from taking a bundle
-by itself (so a broken bundle is still met, and gone back from, by each
-idle machine on its own); an approval a runner holds is still cut by a
-runner stop, which is why such a machine is passed over rather than
-switched (#151); Codex's bridge has no version command asked.
+**The runner's own code goes the same way.** A deploy's runner code (a
+bundle, or a new program for a machine without a kernel) is not taken by
+every machine as it attaches: each offer asks `Updates.may_take?/1`
+(`Loopyard.KernelLink`'s `offer:`, `Machines.offer_on_attach/4`,
+`LocalRunner.follow_build/1`), and a machine is cleared one at a time by
+a pass of its own (`by: :roll`), which starts by itself
+`:update_roll_settle_ms` (20 s) after the server did, with no button:
+keepers hold every process, so nothing is drained and no turn is cut. A
+machine with a process no keeper holds, or an approval its runner holds,
+is not cleared until that is over (the roll waits and looks every two
+seconds). The order is the pass's: this server's own machine first, then
+the others as they joined. A machine is proven before the next is
+cleared: attached on the new build, nothing gone back, its agents online,
+and none of them noted as lost since the switch (`Machine.rolled/2`). A
+machine not linked is passed over, and takes the build when it attaches
+once the roll has reached it or is done. A machine that goes back **stops
+the roll**: the rest keep the code they have (they are never cleared for
+that build), the Machines page says where it stopped and why, and Try
+again on that machine's page, or the next deploy (another build is
+another roll: `Machine.offer_key/0`), starts it again. What is cleared is
+kept in `updates.json` (`key`, `cleared`, `roll_stopped`), so a server
+restarted mid-roll goes on where it was. `config :loopyard, update_roll:
+false` (the test config) lets every machine take the build as it
+attaches, as before.
+
+Not done here: an approval a runner holds is still cut by a runner stop,
+which is why such a machine is passed over rather than switched (#151).
+Codex has no version command of its own bridge beyond `--version`: a
+version counts as running when `codex-acp --version` and the `codex`
+beside it both answer (`LoopyardRunner.Tools.Codex.runs?/1`), which does
+not prove a turn works.
 
 ### Not built yet
 
@@ -1519,9 +1571,10 @@ eight steps from what the machines say: finishing up, stopped, packing,
 sending, unpacking, checking, putting in place, starting. An agent at work
 comes to its stopping place the way it does for an update of its machine,
 through the same code (`Loopyard.Agents.Pause`, the pause marked as the
-move's): sub-agents and background commands are given a while, the turn is
-interrupted, a note is asked for, each wait is bounded, and "Stop now" ends
-the waiting. One at rest skips that. Cancel works until it is being put in
+move's): its turn is given a while to finish by itself, and one that does
+is never interrupted; what it left going is given a while; only then is
+it interrupted and asked for a note, each wait bounded, and "Stop now"
+ends the waiting. One at rest skips that. Cancel works until it is being put in
 place. A move asked for while the agent's machine is being updated
 waits, saying so on the agent's page, and is worked out again and begun
 when the update is over. On

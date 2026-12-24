@@ -329,6 +329,41 @@ defmodule LoopyardRunner.ToolsUpdateTest do
     assert Tools.runs() == %{"answering" => %{}}
   end
 
+  test "Codex says whether a version runs: codex-acp and the Codex beside it say their versions",
+       %{dir: dir} do
+    put = fn v, name, script ->
+      path = Path.join([dir, "tools", "codex-acp", v, "node_modules", ".bin", name])
+      File.mkdir_p!(Path.dirname(path))
+      File.write!(path, script)
+      File.chmod!(path, 0o755)
+      path
+    end
+
+    says = "#!/bin/sh\n[ \"$1\" = --version ] && echo 1.0.0 && exit 0\nexit 9\n"
+    good = put.("1.0.0", "codex-acp", says)
+    put.("1.0.0", "codex", says)
+    # The bridge is there and answers, but the Codex it carries does not
+    # start on this machine (its program for another system, say).
+    half = put.("1.1.0", "codex-acp", says)
+    put.("1.1.0", "codex", "#!/bin/sh\nexit 126\n")
+    # The bridge itself does not start.
+    bad = put.("1.2.0", "codex-acp", "#!/bin/sh\nexit 1\n")
+    # A package that carries no `codex` beside the bridge: the bridge's word.
+    alone = put.("1.3.0", "codex-acp", says)
+
+    assert Tools.Codex.runs?(good)
+    refute Tools.Codex.runs?(half)
+    refute Tools.Codex.runs?(bad)
+    assert Tools.Codex.runs?(alone)
+
+    # And it is in the report the mothership reads, as Claude Code's is.
+    Application.delete_env(:loopyard_runner, :tools)
+    Tools.follow(%{"codex-acp" => "1.0.0"})
+    assert %{"runs" => %{"codex-acp" => %{"1.0.0" => true}}} = Tools.report()
+    Tools.follow(%{"codex-acp" => "1.1.0"})
+    assert %{"runs" => %{"codex-acp" => %{"1.1.0" => false}}} = Tools.report()
+  end
+
   test "an agent installed first on a led machine gets the version named, not the newest", %{
     dir: dir
   } do

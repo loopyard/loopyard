@@ -241,8 +241,8 @@ which is what launchd does after the runner stops itself.
     running … from disk" (the seed the program carries) and the kernel
     dials nothing; `machine.pem` holds the key whose ending the terminal
     shows. Allow: within a second "kernel: linked to LAN (direct)", then
-    the runner attaches. The page says "Running 2.0.0-dev (hash)" and
-    under it "Kernel xxxxxxxx · software …". An agent there answers.
+    the runner attaches. The page says "Up to date" and
+    under it "Kernel xxxxxxxx · software 2.0.0-dev (hash)". An agent there answers.
 23. **A bundle while idle, and while an agent runs.** Cut a bundle from
     the unpacked release under another name (`Keel.Bundle.cut/3` with the
     `Loopyard.Bundle` options) and start the server with
@@ -295,7 +295,7 @@ from the network address over https (`curl -k`, the door's TLS 1.3).
     another bundle. Restart the server on it, the machine idle: the kernel
     says "getting …", "trying …", "… was called good", with no program
     taken ("taking it over the link" never appears) and the machine's VM
-    the same; its page says Running the new bundle; ports as in 28.
+    the same; its page says Up to date with the new bundle named under it; ports as in 28.
 31. **From 5d83e59c, through a broken program.** As 26, with a port
     registered on the old build, and a broken program (15) in the server's
     `downloads/`. Restart the server on this build: the port answers 502
@@ -401,8 +401,8 @@ What only the owner can do, on his own Macs, in this order:
    -u)/ai.loopyard2.runner`.
 4. **The kernel, under launchd.** After 3, on that Mac: `tail
    ~/.loopyard-runner/runner.log` says "kernel: running … from disk",
-   "kernel: linked to …" and the runner attached; its page says Running
-   … with "Kernel xxxxxxxx · software …". `launchctl print
+   "kernel: linked to …" and the runner attached; its page says Up to
+   date with "Kernel xxxxxxxx · software …" under it. `launchctl print
    gui/$(id -u)/ai.loopyard2.runner` shows one run since the switch (the
    kernel swaps bundles in place and does not restart).
 5. **Ports from that Mac, from a phone.** An agent there serves a page;
@@ -476,6 +476,14 @@ Sign in as the owner in a browser of its own (`agent-browser --session …
 9. **The log.** `grep terminal <home>/server.log`: one line at each open
    and end, with who, which machine, how long and why. None of what was
    typed or shown.
+10. **The server restarts under it.** With `top` running in a terminal on
+   a joined machine, `server stop` and start it again. The page is not
+   reloaded: it says the link to Loopyard dropped, then `top` goes on
+   drawing where it was, in the same shell (`echo $$` before and after).
+   The server's log says "asked for again … from byte N" and "taken up
+   again … from byte N". Reload the page while the server is away or
+   just back: the same shell, its last screens drawn again. A reload
+   after the shell is gone (more than two minutes) opens a new one.
 
 ## H. Screen sharing
 
@@ -547,10 +555,72 @@ editing it names another.
 4. **Try again.** Put that version right on the second machine and press
    Try again on its page: its runner asks the version afresh, the pass is
    done within seconds and the agent carries on on it.
-5. **A new bundle meanwhile.** Package again with a change in runner code
-   and restart the server on it: `mix package` names the same kernel and
-   another bundle; each machine takes it by itself as it attaches, its
-   agents mid-turn kept by their keepers (no pass is needed for that).
+5. **A new bundle goes one machine at a time.** Package again with a
+   change in runner code and restart the server on it: `mix package`
+   names the same kernel and another bundle. About twenty seconds after
+   the server started, with no button, the pass line says "Updating NAME,
+   n of 3 done": the server's own machine first, then the others as they
+   joined, each a few seconds, its agents kept by their keepers and
+   answering afterwards in the same session. A machine not linked is
+   passed over and takes it when it attaches.
+6. **A broken bundle stops at the first machine.** Cut a bundle whose
+   entry is a module that is not there (D 24) and start the server with
+   `LOOPYARD_BUNDLE=<it>`: the first joined machine takes it and goes
+   back ("went back to …: its entry raised UndefinedFunctionError"), the
+   pass line turns amber "Stopped at NAME: …; the rest were not touched",
+   and the other machines' logs show no fetch at all.
+
+## J. The real coding agents through a restart
+
+The real Claude Code and the real Codex (through codex-acp), with no
+account: a stand-in for their APIs on loopback
+(`python3 test/support/fake_inference_api.py PORT LOG`), which decides a
+turn by the person's words: `use ports` calls Loopyard's `list_ports`,
+`use confirm` calls `confirm` (a card on the server's page), `slow N`
+says nothing for N seconds, anything else is echoed. A throwaway server
+as in I, with `HOME`, `--home` and `XDG_DATA_HOME` under `/tmp`; never
+the owner's `~/.claude` or `~/.codex`.
+
+- **Claude Code.** An account whose token is not real (as
+  `demo/seed.py` writes one), and in the scratch `HOME`
+  `.claude/settings.json` with `{"env": {"ANTHROPIC_BASE_URL":
+  "http://127.0.0.1:PORT", "ENABLE_TOOL_SEARCH": "false"}}`: the child's
+  environment carries only `HOME` and a few more, so the address goes in
+  by its own settings; without the second, Claude Code keeps MCP tools out
+  of the request until it has searched for them, which a stand-in does
+  not do. The binaries are copies of real versions in the scratch
+  `HOME`'s `.local/share/loopyard-tools/claude/VERSION/claude` (a version
+  that is not there is fetched from the maker, which needs no account).
+- **Codex.** An account of kind `codex` whose key is not real, and
+  `openai_base_url = "http://127.0.0.1:PORT/v1"` in
+  `<server home>/runner/codex/<account>/config.toml`. This Codex first
+  tries a WebSocket and says it fell back; it keeps MCP tools out of the
+  request and calls them from JavaScript given to its `exec` tool
+  (`tools.mcp__loopyard__confirm(...)`), and asks a model to review each
+  such call first, which the stand-in allows in the shape it asks for.
+
+1. **Before.** A message to each agent is echoed; `use ports` answers "No
+   ports are open in Loopyard for this agent."; `use confirm` puts the
+   card on the agent's page, and Approve gives the agent "Approved: …".
+2. **A new runner adopts it.** Kill the machine's runner (a pid this run
+   started): the next one logs "took back N processes from their
+   keepers". Ninety seconds later the page has no "lost its Loopyard
+   tools" line, `use confirm` works as in 1, and the record shows no new
+   start and the same session id.
+3. **A version move between turns.** Name another version that is there
+   (`agent_versions.<kind>.pin`): the record says "Moving from … to …,
+   the version every machine runs, between turns", a start with `resume:
+   true`, the same session id, and 1 holds again.
+4. **A drain, a switch and a pick up.** With the agent in a `slow` turn,
+   name a version the machine does not have and press Update all
+   machines: "Letting 1 agent finish its turn" with Stop now; pressed,
+   the record has the interrupt, the note asked for, "Stopped for an
+   update of its machine. The agent left a note first.", a start with
+   `resume: true` on the new version in the same session, and "the
+   update is done". 1 holds again.
+5. **The runner's own code.** I 5 with these agents on the server's own
+   machine and on a joined one, one of them mid-turn: afterwards no new
+   start in any record, and 1 holds for each.
 
 ## In the automated suite
 
@@ -578,7 +648,7 @@ loopback.
 | `machine_link_security_test.exs`, "a machine's program" | Parts go only to a machine let in by its key on the link (direct or relayed), never to a run turned away or the local runner, and only of a build held here; a runner with another server's pin takes nothing; bytes that do not match the link's hash are not kept, not run, and refused; what is staged is 0700/0600 and a link at the staging paths is not written through. |
 | `machine_update_page_test.exs` | The build in What it is; behind on this server's build with the one Update (which says what happens to its agents), calm while taking or switching, Updating rather than Offline while it is away switching, failure in amber with Try again, ready for a start by hand, and nothing to press for a member. |
 | `pass_test.exs` | The pass alone: one machine at a time in order through its three steps, a machine up to date not touched, a failure stops it after its agents are picked up, passed over and catching up on attach (also after it is done), passed over for an answer or a turn, machines removed, and read back from disk at every step. |
-| `agent_pause_test.exs` | With the real runner link and the stand-in for Claude: a working agent leaves a note, stops and carries on in the same session; what is written meanwhile is delivered after, in order; a sub-agent's while; a background command named after; an approval left as it is with the same request; one that will not settle stopped as it is; between turns; no process; never mid-turn in quiet mode; picked up before it settled; held across its server starting again. |
+| `agent_pause_test.exs` | With the real runner link and the stand-in for Claude: a turn that finishes by itself in its time is never interrupted and no turn starts meanwhile; Stop now skips the wait; the time running out interrupts; given up on while its turn is let finish, it goes on; a working agent leaves a note, stops and carries on in the same session; what is written meanwhile is delivered after, in order; a sub-agent's while; a background command named after; an approval left as it is with the same request; one that will not settle stopped as it is; between turns; no process; never mid-turn in quiet mode; picked up before it settled; held across its server starting again. |
 | `updates_test.exs` | The pass as `Loopyard.Updates` runs it over stand-in machines: order, each step waited for, three machines with the second failing, a machine that does not come back, not linked and catching up, one machine by hand, passed over for an answer, by itself only after the set time and never mid-turn, and started again mid-pass. |
 | `updates_machine_test.exs` | The real steps on the test machine: behind on a named Claude Code, an agent mid-turn drained and picked up on the new version in the same session, one waiting on an approval left with the same request, a version that does not run stops the pass, an agent that will not settle. |
 | `machines_update_page_test.exs`, `update_line_test.exs` | Each machine's line and the pass's line, as words and on the page: behind and up to date, Update all machines over three stand-in machines with the second going back, a machine with a working agent through draining, switching and up to date, a member cannot press, and the agent's page while held. |
@@ -660,3 +730,12 @@ loopback.
 | 2026-12-23 | I 3 the second machine stops it | fail, fixed, pass | 1.2.0 exits 1 on the last machine only: the first two moved and carried on, the pass stopped there with "2 of 3 up to date". Found: the process started for the pick up ended at once and its agent stayed "Updating" for the five minutes the pick up may take (fixed: `Pause.ended/1` at `:starting`); the proof could be read from what the runner said of the version before (fixed: a version there and not yet spoken for is waited on); the line said "Went back:" of a version that had gone nowhere |
 | 2026-12-23 | I 4 try again | fail, fixed, pass | a version that did not run was asked again only after ten minutes (fixed: asked afresh when the server names its versions again, and Try again waits for that answer); then: version put right, Try again, done in 3 s, the agent on 1.2.0 in the same session |
 | 2026-12-23 | I 5 a new bundle meanwhile | pass | four builds, kernel 4fcf296b each time, bundles ddd7c8bf, 8b98d8b1 (twice: a server-only change cut the same bundle) and b9a01d6c (the runner change of I 4); both scratch machines got, tried and called each good as they attached with agents mid-turn, which went on |
+| 2026-12-23 | J 1 to 5, Claude Code | pass | real Claude Code 2.1.346, 2.1.357 and 2.1.340 against the stand-in API, a throwaway server on 6810: `list_ports` and `confirm` (card, Approve, "Approved: Fake deploy") before and after a killed runner (three times), a move 2.1.346 to 2.1.357 between turns, a drain mid-turn with Stop now onto 2.1.340 (fetched from the maker), and two rolls of new runner code, on the server's own machine and on a joined kernel machine with a turn running; one session id each throughout, no "lost its tools" line |
+| 2026-12-23 | J 1 to 5, Codex | pass, one found and fixed | real codex-acp 2.16.1 and 2.17.0 (Codex 0.179.0): the same through a killed runner, a move 2.16.1 to 2.17.0 between turns and both rolls, one session id. The drain mid-turn ran (interrupt, note, stop, pick up with `resume: true`), but the switch stopped the pass with "Codex 2.16.1 is not ready: npm notice is not a version": npm's own notice after the version was read as the version (fixed, `Tools.Codex.npm_version/2`) |
+| 2026-12-23 | I 5 one machine at a time | pass | three builds in turn: about 20 s after the server started the pass went the server's own machine, the first joined, the second, each attached on the new build before the next was offered it (logs: the second's "getting" follows the first's "attached"); 72 s and 49 s for three machines on a Mac at load 190, where the packed `runner mcp` check took 8 s instead of 0.3 |
+| 2026-12-23 | I 6 a broken bundle | pass | entry `LoopyardRunner.NotThereAtAll`: the first joined machine got it and "went back to 069379d0a663: its entry raised UndefinedFunctionError" 0.6 s later, attached again in 1.1 s; the second machine's log has no "getting" at all; the page: "Stopped at …: It went back from 2.0.0-dev: its entry raised UndefinedFunctionError. 1 of 3 up to date; the rest were not touched", that machine "Went back to 069379d0", the other "Behind: software 2.0.0-dev" |
+| 2026-12-23 | G 10 the server restarts under a terminal | fail, fixed, pass | `top` in a terminal on a joined machine, the server stopped and started: found that the page took the shell up but drew nothing, because its socket had fallen back to long-poll while the server was away and long-poll carries no binary frame to a page (fixed: `ob`, base64), and that the page lost its terminal when it came back before the machine had linked (fixed: not linked is no longer a page without a terminal). Then: taken up from byte 29644 four seconds after the start, `top`'s clock running, shell pid 9442 before and after, and again through that machine's bundle switch |
+| 2026-12-23 | G 10 reloaded meanwhile | pass | the page reloaded 14 s after the server came back: "asked for again … from byte 0", the screen drawn again from the keeper's history, `top` (pid 20777 under the same shell) running on; a tab whose shell had ended opened a new one without a word |
+| 2026-12-23 | I 6, put right | found, fixed | started again on the good build: all three "up to date", but the machine that had gone back still said "Went back to 2.0.0-dev (069379d0)" in amber, of the software that was by then the right one (fixed in `SoftwareLine`: gone back to what the server offers now is at rest; by a test, not run again for real) |
+| 2026-12-23 | `server stop --agents` | found, fixed | it said "Loopyard and this machine's agents have stopped" while the three real agents ran on under their keepers (fixed: `LocalRunner.end_kept/1`; run against that same folder it ended the 3 keepers and all 11 processes under them) |
+

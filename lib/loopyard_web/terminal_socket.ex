@@ -37,14 +37,22 @@ defmodule LoopyardWeb.TerminalChannel do
   topic names, and says `opened`, or `refused` with what to say. Joined
   with `resume` (the socket dropped and came back), it takes that
   terminal back if it is still there, within 30 s, for the same device.
+  If it is not (this server restarted), `had`, `rows` and `cols` beside
+  it ask the machine for the same shell from that byte
+  (`Terminals.take_up/5`); `fresh` says the page was loaded anew and has
+  nothing drawn, so it is only ever taken up from the machine.
 
   In: `i`, the bytes typed (binary); `r`, `{rows, cols}`; `a`, `{n}`, the
-  bytes the page has drawn. Out: `o`, bytes (binary); `x`, `{status}`,
+  bytes the page has drawn. Out: `o`, bytes (binary; over long-poll `ob`,
+  `{b}`, the same bytes as base64); `x`, `{status}`,
   the shell exited; `e`, `{text}`, it ended otherwise.
   """
   use Phoenix.Channel
 
   alias Loopyard.{Machines, Terminals}
+
+  # What a page loaded anew is shown again of what its shell wrote.
+  @again_bytes 1_048_576
 
   @impl true
   def join("terminal:" <> machine, params, socket) do
@@ -53,9 +61,25 @@ defmodule LoopyardWeb.TerminalChannel do
 
     case params do
       %{"resume" => id} when is_binary(id) ->
-        case Terminals.attach(id, viewer) do
-          {:ok, _size} -> {:ok, %{"resumed" => true}, assign(socket, terminal: id)}
-          _ -> {:ok, %{"resumed" => false}, ended(socket, :away)}
+        # A page loaded anew has nothing drawn: it wants the shell's last
+        # screens again, which only taking it up from the machine gives.
+        fresh? = params["fresh"] == true
+
+        case !fresh? && Terminals.attach(id, viewer) do
+          {:ok, _size} ->
+            {:ok, %{"resumed" => true}, assign(socket, terminal: id)}
+
+          _ ->
+            case take_up(machine, id, viewer, params) do
+              {:ok, from} ->
+                {:ok, %{"resumed" => true, "from" => from}, assign(socket, terminal: id)}
+
+              _ when fresh? ->
+                {:ok, %{"resumed" => false}, socket}
+
+              _ ->
+                {:ok, %{"resumed" => false}, ended(socket, :away)}
+            end
         end
 
       %{"rows" => rows, "cols" => cols} when is_integer(rows) and is_integer(cols) ->
@@ -66,6 +90,21 @@ defmodule LoopyardWeb.TerminalChannel do
         {:error, %{"reason" => "That is not how a terminal opens."}}
     end
   end
+
+  # The server restarted under the page: the same shell from the machine,
+  # from the bytes the page had. A page loaded anew is given the last of
+  # what the shell wrote again, which the keeper still has (its last
+  # 4 MiB): enough to draw the screen it had.
+  defp take_up(machine, id, viewer, %{"rows" => rows, "cols" => cols, "had" => had} = params)
+       when is_integer(rows) and is_integer(cols) and is_integer(had) do
+    from = if params["fresh"] == true, do: had - @again_bytes, else: had
+    from = max(from, 0)
+
+    with :ok <- Terminals.take_up(machine, id, viewer, %{rows: rows, cols: cols}, from),
+         do: {:ok, from}
+  end
+
+  defp take_up(_machine, _id, _viewer, _params), do: {:error, :failed}
 
   # Said once the join is answered, so the page is listening.
   defp ended(socket, reason) do
@@ -91,8 +130,15 @@ defmodule LoopyardWeb.TerminalChannel do
     {:noreply, socket}
   end
 
+  # Long-poll carries no binary frame to the page (Phoenix puts each
+  # message into a JSON list there), and a page falls back to it by
+  # itself when the server is away for a few seconds, as in a restart: so
+  # there the bytes go as base64 in a message of their own.
   def handle_info({:terminal, id, {:out, bytes}}, %{assigns: %{terminal: id}} = socket) do
-    push(socket, "o", {:binary, bytes})
+    if socket.transport == :longpoll,
+      do: push(socket, "ob", %{"b" => Base.encode64(bytes)}),
+      else: push(socket, "o", {:binary, bytes})
+
     {:noreply, socket}
   end
 

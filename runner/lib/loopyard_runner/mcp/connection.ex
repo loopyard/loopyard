@@ -1,7 +1,8 @@
 defmodule LoopyardRunner.MCP.Connection do
   @moduledoc """
   One lifetime registration per MCP helper, plus a separate socket per call.
-  A disappearing listener can be retried before sending. After sending, only
+  A disappearing listener can be retried before sending, and so is a
+  runner that refused the registration, every half minute. After sending, only
   the runner can replay a proposal, with the same reference, on its link.
   """
 
@@ -35,9 +36,15 @@ defmodule LoopyardRunner.MCP.Connection do
                 :gen_tcp.close(conn)
                 retry(socket, agent, owner, backoff)
 
-              # The runner explicitly refused ownership. Never bypass that decision.
+              # The runner refused: it does not take this for the agent's
+              # own process, as it sees it now. That is never gone around,
+              # but it is asked again later: a runner that has only just
+              # started may not have the agent's process back from its
+              # keeper yet, and one refusal then would leave the agent
+              # said to have lost its tools for good while they answer.
               {:tcp, ^conn, _} ->
                 :gen_tcp.close(conn)
+                retry(socket, agent, owner, refused_ms())
             end
 
           _ ->
@@ -46,6 +53,8 @@ defmodule LoopyardRunner.MCP.Connection do
         end
     end
   end
+
+  defp refused_ms, do: Application.get_env(:loopyard_runner, :tools_refused_ms, 30_000)
 
   defp retry(socket, agent, owner, backoff) do
     receive do

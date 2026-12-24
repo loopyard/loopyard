@@ -4,11 +4,13 @@ defmodule LoopyardWeb.UpdateLine do
   line for the pass over all of them (`Loopyard.Updates`).
 
   A machine's line is one of: Up to date; Behind (what, and for how long);
-  Draining 2 agents; Switching; Picking up; Went back from (what, and why). While its
+  Letting 2 agents finish their turns; Draining 2 agents; Switching; Picking
+  up; Went back from (what, and why). While its
   software itself is on the move, or would not take, the line is the
   software's own (`LoopyardWeb.SoftwareLine`), which says more. There is
   at most one thing to press: Update (Try again after it went back), the
-  one way a machine is brought up to date by hand.
+  one way a machine is brought up to date by hand, or Stop now while its
+  agents' turns are let finish first.
 
   Calm: grey at rest, the warn tone only when a machine went back or the
   pass stopped.
@@ -57,6 +59,12 @@ defmodule LoopyardWeb.UpdateLine do
                   "place and note where they are. They carry on after."
           }
 
+        # At rest on what it runs, linked, with nothing to take: the one
+        # wording for that state, whether a kernel runs its software or
+        # not. Which software is the quiet line under it.
+        software && software[:running] == true && look != nil && look.attached ->
+          say("Up to date")
+
         software ->
           %{software | action: software.action && {"update", elem(software.action, 1)}}
           |> Map.take([:line, :tone, :action, :confirm])
@@ -71,8 +79,35 @@ defmodule LoopyardWeb.UpdateLine do
           nil
       end
 
-    words && Map.put(%{words | action: if(going?, do: nil, else: words.action)}, :detail, detail)
+    action =
+      cond do
+        # While its agents are let finish their turns: the wait can be skipped.
+        going? and pass.at == id and stop_now?(pass, machine) -> {"stop_now", "Stop now"}
+        going? -> nil
+        true -> words && words.action
+      end
+
+    words &&
+      words
+      |> Map.put(:action, action)
+      |> Map.put(:confirm, if(match?({"update", _}, action), do: words.confirm))
+      |> Map.put(:detail, detail)
   end
+
+  @doc """
+  Whether Stop now has something to skip on the machine the pass is at:
+  agents there are still being let finish what they are at.
+  """
+  def stop_now?(%Pass{state: :going, step: :draining}, %{finishing: n}) when is_integer(n),
+    do: n > 0
+
+  def stop_now?(_pass, _machine), do: false
+
+  @doc "The same for the whole pass, as `Loopyard.Updates.view/0` gives it."
+  def stop_now?(%{pass: %Pass{at: id} = pass, machines: standing}) when is_binary(id),
+    do: stop_now?(pass, standing[id])
+
+  def stop_now?(_view), do: false
 
   # Why it is not up to date, as a line: "Went back from 2.0.9: it did not
   # start", "Claude Code 2.1.4 is not ready: It is there, but does
@@ -84,6 +119,13 @@ defmodule LoopyardWeb.UpdateLine do
 
   defp passed(nil, _id), do: nil
   defp passed(pass, id), do: pass.passed[id]
+
+  # Nothing is cut yet: their turns are given time to finish by themselves.
+  defp step_words(:draining, %{draining: n, finishing: n}, _software) when n == 1,
+    do: "Letting 1 agent finish its turn"
+
+  defp step_words(:draining, %{draining: n, finishing: n}, _software) when n > 1,
+    do: "Letting #{n} agents finish their turns"
 
   defp step_words(:draining, %{draining: 1}, _software), do: "Draining 1 agent"
   defp step_words(:draining, %{draining: n}, _software) when n > 1, do: "Draining #{n} agents"
@@ -203,7 +245,7 @@ defmodule LoopyardWeb.UpdateLine do
       <.button
         :if={@owner? and @words.action}
         id="machine-update-action"
-        phx-click="update"
+        phx-click={elem(@words.action, 0)}
         phx-value-id={@id}
         data-confirm={@words.confirm}
       >

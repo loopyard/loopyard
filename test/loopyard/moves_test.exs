@@ -369,6 +369,16 @@ defmodule Loopyard.MovesTest do
 
   test "mid-task: it notes where it is, stops, is carried, and is started there to continue",
        ctx do
+    # Its turn does not end by itself in the time it is given.
+    was = Application.get_env(:loopyard, :update_finish_ms)
+    Application.put_env(:loopyard, :update_finish_ms, 300)
+
+    on_exit(fn ->
+      if was,
+        do: Application.put_env(:loopyard, :update_finish_ms, was),
+        else: Application.delete_env(:loopyard, :update_finish_ms)
+    end)
+
     agent = moving_agent(ctx)
     :ok = Agents.send_message(agent.id, "slow build")
     eventually(fn -> match?([%{status: :running}], items(agent.id, :tool)) end, "a running tool")
@@ -450,12 +460,15 @@ defmodule Loopyard.MovesTest do
 
   describe "finishing up is the drain an update of the machine uses (Loopyard.Agents.Pause)" do
     setup do
-      was = Application.get_env(:loopyard, :update_interrupt_ms)
+      keys = [:update_interrupt_ms, :update_finish_ms]
+      was = Map.new(keys, &{&1, Application.get_env(:loopyard, &1)})
 
       on_exit(fn ->
-        if was,
-          do: Application.put_env(:loopyard, :update_interrupt_ms, was),
-          else: Application.delete_env(:loopyard, :update_interrupt_ms)
+        for {key, value} <- was do
+          if value,
+            do: Application.put_env(:loopyard, key, value),
+            else: Application.delete_env(:loopyard, key)
+        end
       end)
     end
 
@@ -466,6 +479,7 @@ defmodule Loopyard.MovesTest do
 
     test "its waits are that drain's: an agent that does not settle in time is stopped as it is, and moved",
          ctx do
+      Application.put_env(:loopyard, :update_finish_ms, 400)
       Application.put_env(:loopyard, :update_interrupt_ms, 400)
       agent = moving_agent(ctx)
       :ok = Agents.send_message(agent.id, "slow ignore once")
@@ -477,9 +491,16 @@ defmodule Loopyard.MovesTest do
 
       assert :ok = Agents.move_machine(agent.id, plan(agent, ctx), :drain)
       # The pause is the move's: the screens are not told of an update.
-      assert %{why: :move, stage: :interrupting} = pause_of(agent.id)
+      # Its turn is first given a while to finish by itself.
+      assert %{why: :move, stage: :finishing} = pause_of(agent.id)
       assert Agents.view(agent.id).status.update == nil
+      assert Agents.view(agent.id).status.finishing == false
       assert steps(agent.id)["finish"] == :live
+
+      eventually(
+        fn -> match?(%{stage: :interrupting}, pause_of(agent.id)) end,
+        "the turn interrupted once its time ran out"
+      )
 
       arrived(agent, ctx)
       assert pause_of(agent.id) == nil
@@ -489,6 +510,29 @@ defmodule Loopyard.MovesTest do
       # Nothing of an update is kept with it, nor said in its conversation.
       assert Agents.get(agent.id).paused == nil
       refute Enum.any?(notes(agent.id), &(elem(&1, 0) =~ "update of its machine"))
+    end
+
+    test "a turn that ends by itself in that time is not interrupted, and nothing is said to it",
+         ctx do
+      Application.put_env(:loopyard, :update_finish_ms, 20_000)
+      agent = moving_agent(ctx)
+      plan = plan(agent, ctx)
+      :ok = Agents.send_message(agent.id, "later please")
+      eventually(fn -> phase(agent.id) == :working end, "the turn starting")
+
+      assert :ok = Agents.move_machine(agent.id, plan, :drain)
+      assert %{why: :move, stage: :finishing} = pause_of(agent.id)
+      arrived(agent, ctx)
+      assert Enum.any?(said(agent.id), &(&1 =~ "later:"))
+
+      refute Enum.any?(
+               Loopyard.Agents.Log.read(agent.id),
+               &(&1["k"] == "in" and Jason.encode!(&1["m"]) =~ ~s("subtype":"interrupt"))
+             )
+
+      assert %{"finish" => :done, "stop" => :done, "place" => :done} = steps(agent.id)
+      refute Enum.any?(notes(agent.id), &(elem(&1, 0) =~ "note of where it is"))
+      refute Enum.any?(notes(agent.id), &(elem(&1, 0) =~ "interrupted"))
     end
 
     test "Stop now ends the wait at once", ctx do

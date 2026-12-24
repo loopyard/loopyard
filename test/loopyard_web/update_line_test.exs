@@ -20,7 +20,8 @@ defmodule LoopyardWeb.UpdateLineTest do
         agents: []
       },
       since: opts[:since],
-      draining: Keyword.get(opts, :draining, 0)
+      draining: Keyword.get(opts, :draining, 0),
+      finishing: Keyword.get(opts, :finishing, 0)
     }
   end
 
@@ -77,6 +78,29 @@ defmodule LoopyardWeb.UpdateLineTest do
              words(standing(["Loopyard 2.0.9"]), nil, taking)
   end
 
+  test "while its agents' turns are let finish: said so, with Stop now to skip the wait" do
+    assert %{line: "Letting 2 agents finish their turns", action: {"stop_now", "Stop now"}} =
+             words(standing(["Loopyard 2.0.9"], draining: 2, finishing: 2), at(:draining))
+
+    assert %{line: "Letting 1 agent finish its turn", action: {"stop_now", "Stop now"}} =
+             words(standing(["Loopyard 2.0.9"], draining: 1, finishing: 1), at(:draining))
+
+    # One still finishing, one already asked for its note.
+    assert %{line: "Draining 2 agents", action: {"stop_now", "Stop now"}, confirm: nil} =
+             words(standing(["Loopyard 2.0.9"], draining: 2, finishing: 1), at(:draining))
+
+    view = fn finishing ->
+      %{
+        pass: at(:draining),
+        machines: %{"a" => standing(["Loopyard 2.0.9"], draining: 2, finishing: finishing)}
+      }
+    end
+
+    assert UpdateLine.stop_now?(view.(1))
+    refute UpdateLine.stop_now?(view.(0))
+    refute UpdateLine.stop_now?(%{pass: nil, machines: %{}})
+  end
+
   test "draining, switching, picking up: the machine whose turn it is, and nothing to press" do
     assert %{line: "Draining 2 agents", action: nil, tone: nil} =
              words(standing(["Loopyard 2.0.9"], draining: 2), at(:draining))
@@ -121,6 +145,29 @@ defmodule LoopyardWeb.UpdateLineTest do
 
     assert %{line: "Went back to 2.0.8 (a1a1a1a1): it did not start", tone: :warn} =
              words(standing(["software 2.0.9"], back: "It went back"), nil, software)
+  end
+
+  test "gone back to what the server offers now is at rest, not news" do
+    good = String.duplicate("a1", 32)
+    bad = String.duplicate("b2", 32)
+
+    kernel = %{
+      connected: true,
+      about: %{"build" => "k1", "otp" => "28"},
+      step: {:rolled_back, bad, good, "it did not start"},
+      running: good
+    }
+
+    words = &LoopyardWeb.SoftwareLine.words(kernel, nil, &1, "Studio", "Mini")
+
+    # While the bundle it went back from is still the one offered: amber.
+    assert %{line: "Went back to a1a1a1a1: it did not start", tone: :warn} =
+             words.(%{hash: bad, name: "2.0.9"})
+
+    # A deploy offers the one it runs: found in a real run, where the row
+    # went on saying "Went back to" what was by then the right software.
+    assert %{line: "Running 2.0.8 (a1a1a1a1)", running: true, tone: nil, action: nil} =
+             words.(%{hash: good, name: "2.0.8"})
   end
 
   test "passed over: why it was, on its line" do

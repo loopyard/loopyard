@@ -64,6 +64,8 @@ A machine brought up to date holds its agents still first (`Loopyard.Updates`, `
 - An agent waiting on a person is never paused: its process, request and card stay. A machine whose runner must stop while such an answer would be cut is passed over.
 - The coordinator is the last child of the supervisor. Under `rest_for_one`, a crash in it anywhere earlier restarts the endpoint.
 
+The real CLIs run under Loopyard with no account against `test/support/fake_inference_api.py` (the procedure is `docs/testing-machine-links.md`, J). What it took: Claude Code gets the API's address from `.claude/settings.json` in a scratch `HOME` (the child's environment does not carry it) and needs `ENABLE_TOOL_SEARCH=false` there, or MCP tools are not in the request; Codex takes `openai_base_url` from `config.toml` in its home under the runner's folder, calls MCP tools from JavaScript handed to its `exec` tool, and first asks a model to review each call. An agent's tools (`runner mcp`) hold one registration with the runner for vitals and find a new runner by themselves; each call is a socket of its own, so the tools can answer while the registration is missing: `tools_connected` is the registration, not the calls.
+
 ## Prove the result
 
 Run [the verification checklist](../../../plans/inference-composition.md#regression-checks) from this worktree. Start with the registry and headless provider, then the adapters, then a real runner and two viewers. Use a fresh test home on an unused port. Never redeem a live owner link, read production credentials or browse the live service for a test.

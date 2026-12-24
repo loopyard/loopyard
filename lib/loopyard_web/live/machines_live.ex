@@ -274,6 +274,7 @@ defmodule LoopyardWeb.MachinesLive do
              "awake",
              "update",
              "update_all",
+             "stop_now",
              "terminal",
              "screen",
              "screen_share",
@@ -423,6 +424,13 @@ defmodule LoopyardWeb.MachinesLive do
   # The same for every machine, one at a time.
   def handle_event("update_all", _params, socket) do
     Loopyard.Updates.update_all()
+    {:noreply, load(socket)}
+  end
+
+  # Stop now: agents whose turns are being let finish before the update
+  # are interrupted and asked for their notes at once.
+  def handle_event("stop_now", _params, socket) do
+    Loopyard.Updates.stop_now()
     {:noreply, load(socket)}
   end
 
@@ -666,7 +674,7 @@ defmodule LoopyardWeb.MachinesLive do
         phase: install && install.phase,
         line: install && List.last(install.lines),
         pin: info,
-        standing: standing_lines(title, Loopyard.Harnesses.standing(m, name), fleet, info)
+        standing: standing_lines(title, harness_standing(m, name, fleet), fleet, info)
       }
     end
   end
@@ -692,6 +700,7 @@ defmodule LoopyardWeb.MachinesLive do
     here =
       case standing do
         :on when is_nil(every) -> "Every machine runs #{fleet}"
+        :cannot_run -> "Has #{fleet}, which every machine runs, but it does not run here"
         {:fetching, have} -> "Has #{have}; fetching #{fleet}, which every machine runs"
         {:failed, why} -> "Could not fetch #{fleet}" <> if(why, do: ": #{why}", else: "")
         _ -> nil
@@ -707,7 +716,7 @@ defmodule LoopyardWeb.MachinesLive do
       for provider <- Loopyard.Installs.providers() do
         name = provider.kind
         info = Loopyard.AgentVersions.info(name)
-        rows = for m <- machines, m.attached, do: {m, Loopyard.Harnesses.standing(m, name)}
+        rows = for m <- machines, m.attached, do: {m, harness_standing(m, name, info.fleet)}
         harness_row(name, provider.cli, info, rows)
       end
 
@@ -724,6 +733,19 @@ defmodule LoopyardWeb.MachinesLive do
     kinds ++ [harness_row("node", "Node", node, node_rows)]
   end
 
+  # How a machine stands on a coding agent, for the table: having the
+  # version every machine runs is not being on it when its runner says it
+  # does not run there (`Loopyard.Harnesses.runs/3`).
+  defp harness_standing(m, kind, fleet) do
+    case Loopyard.Harnesses.standing(m, kind) do
+      :on ->
+        if Loopyard.Harnesses.runs(m.facts, kind, fleet) == false, do: :cannot_run, else: :on
+
+      other ->
+        other
+    end
+  end
+
   defp harness_row(piece, title, info, rows) do
     counted = for {m, st} <- rows, st not in [:none, :unknown, :offline, nil], do: {m, st}
     on = Enum.count(counted, &(elem(&1, 1) == :on))
@@ -731,6 +753,7 @@ defmodule LoopyardWeb.MachinesLive do
     behind =
       for {m, st} <- counted, st != :on do
         case st do
+          :cannot_run -> "#{m.machine.name} cannot run it"
           {:failed, _} -> "#{m.machine.name} could not fetch it"
           {:fetching, have} -> "#{m.machine.name} on #{have}"
         end
@@ -2204,6 +2227,14 @@ defmodule LoopyardWeb.MachinesLive do
           data-confirm="Update all machines? One at a time, agents working there are asked to reach a stopping place and note where they are. They carry on after."
         >
           Update all machines
+        </.button>
+        <.button
+          :if={@owner? and LoopyardWeb.UpdateLine.stop_now?(@updates)}
+          id="update-stop-now"
+          phx-click="stop_now"
+          data-confirm="Stop now? Agents still finishing their turns are interrupted and asked to note where they are. They carry on after."
+        >
+          Stop now
         </.button>
         <.note small quiet={!@pass_words.tone}>
           <span id="machines-pass-line" class={@pass_words.tone && tone_class(@pass_words.tone)}>

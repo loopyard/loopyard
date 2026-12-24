@@ -27,7 +27,10 @@ defmodule Loopyard.KernelLink do
 
   What is offered: this server's bundle (`Loopyard.Bundle.current/0`), to
   every machine but the server's own (whose runner runs the bundle in the
-  program, the same one).
+  program, the same one), and to each only once its turn has come in the
+  pass over the machines (`Loopyard.Updates.may_take?/1`): after a deploy
+  the server's own machine takes the new runner code first and shows it
+  works, then each machine in turn, so a bad bundle meets one machine.
   """
 
   alias Loopyard.{Bundle, Kernels, Machine, Machines, ServerKey}
@@ -105,7 +108,10 @@ defmodule Loopyard.KernelLink do
       protocol: LoopyardKernel.protocol(),
       book: Kernels,
       authenticate: fn _hello, identity -> by_key(identity, via) end,
-      offer: fn _peer -> Bundle.current() end,
+      # Only once the pass over the machines has reached this one
+      # (`Loopyard.Updates.may_take?/1`): until then it keeps what it
+      # runs, and is served no part.
+      offer: fn peer -> if Loopyard.Updates.may_take?(peer.id), do: Bundle.current() end,
       served?: &served?/1
     ]
   end
@@ -152,6 +158,13 @@ defmodule Loopyard.KernelLink do
       _ -> {:error, :no_bundle}
     end
   end
+
+  @doc """
+  Ask a machine's kernel to say hello again, to be offered what it may
+  take now (its turn in the pass has come): it fetches it, and switches
+  when nothing there would be cut.
+  """
+  def offer_again(machine_id), do: Keel.Mothership.ask_again(Kernels, machine_id)
 
   @doc """
   Tell a machine's kernel waiting for its agents to finish to switch to

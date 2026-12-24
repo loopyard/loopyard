@@ -241,6 +241,32 @@ defmodule LoopyardRunner.ToolsTest do
     refute String.starts_with?(path, Tools.node_bin())
   end
 
+  test "what npm says of itself around the version is not taken for the version", %{dir: dir} do
+    # As npm really does it when a newer npm is out: its notice comes on
+    # stderr after the answer (found in a real run: "npm notice is not a
+    # version" stopped an update).
+    noisy =
+      String.replace(
+        @npm,
+        "echo 2.16.1 ;;",
+        ~S(echo "npm warn Unknown user config"; echo 2.16.1; ) <>
+          ~S(echo "npm notice" >&2; echo "npm notice New minor version of npm available! 11.6.2 -> 11.7.0" >&2 ;;)
+      )
+
+    bin(dir, [{"node", "echo v22.1.0"}, {"npm", noisy}])
+    assert {:ok, program} = Tools.ensure("codex", nil, fn _ -> :ok end)
+    assert program == Path.join([dir, "codex-acp", "2.16.1", "node_modules", ".bin", "codex-acp"])
+
+    # With no version among its lines, npm's own words are still not it.
+    bin(dir, [
+      {"node", "echo v22.1.0"},
+      {"npm", ~S(echo "npm notice" >&2; echo "npm notice hello" >&2)}
+    ])
+
+    assert {:error, text} = Tools.ensure("codex", "9.9.9", fn _ -> :ok end)
+    refute text =~ "npm notice"
+  end
+
   test "an old Node on the machine is passed over for Loopyard's own", %{dir: dir} do
     bin(dir, [{"node", "echo v16.20.0"}, {"npm", "exit 99"}])
     # Loopyard's own Node, fetched earlier.
