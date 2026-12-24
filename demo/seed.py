@@ -54,6 +54,18 @@ for id, name, token, _ in DEMO_ACCOUNTS:
     open(path, "w").write(token)
     os.chmod(path, 0o600)
 
+# Loopyard runs the Claude Code it keeps itself, at the version named for
+# every machine: that is the stand-in, pinned, so none is fetched.
+VERSION = "2.1.329"
+json.dump({"agent_versions": {"claude": {"pin": VERSION, "good": [VERSION]}}},
+          open(os.path.join(state, "settings.json"), "w"))
+kept = os.path.join(home, ".local/share/loopyard-tools/claude", VERSION)
+os.makedirs(kept, exist_ok=True)
+stand_in = os.path.join(os.path.dirname(os.path.realpath(__file__)), "claude")
+open(os.path.join(kept, "claude"), "w").write(
+    "#!/bin/sh\nexec /usr/bin/python3 '%s' \"$@\"\n" % stand_in)
+os.chmod(os.path.join(kept, "claude"), 0o755)
+
 # This computer, under a made-up name rather than the one it really has.
 os.makedirs(os.path.join(state, "machines"), exist_ok=True)
 token = secrets.token_urlsafe(32)
