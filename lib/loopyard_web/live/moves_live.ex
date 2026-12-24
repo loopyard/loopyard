@@ -187,24 +187,25 @@ defmodule LoopyardWeb.MovesLive do
               </span>
             </span>
             <span class="min-w-0">
+              <%!-- The name and its line are one thing to tap. --%>
               <.link
                 :if={!archived?(@agents, item["agent"])}
                 navigate={~p"/agents/#{item["agent"]}"}
                 data-shell="push"
-                class="block truncate text-body font-semibold"
+                class="focus-ring block rounded-lg"
               >
-                {item["name"]}
+                <span class="block truncate text-body font-semibold">{item["name"]}</span>
+                <span class={["block break-words text-meta", quiet_class()]}>
+                  {result_line(item, @queue)}
+                </span>
               </.link>
-              <span
-                :if={archived?(@agents, item["agent"])}
-                class="block truncate text-body font-semibold"
-              >
-                {item["name"]}
-              </span>
-              <span class={["block break-words text-meta", quiet_class()]}>
-                {result_line(item, @queue)}
-                <span :if={archived?(@agents, item["agent"])}>
-                  It is archived, and nothing was started.
+              <span :if={archived?(@agents, item["agent"])} class="block">
+                <span class="block truncate text-body font-semibold">{item["name"]}</span>
+                <span class={["block break-words text-meta", quiet_class()]}>
+                  {result_line(item, @queue)}
+                  <span :if={item["state"] == "done"}>
+                    It is archived, and nothing was started.
+                  </span>
                 </span>
               </span>
               <button
@@ -419,7 +420,7 @@ defmodule LoopyardWeb.MovesLive do
 
   defp archived?(agents, id), do: Enum.any?(agents, &(&1.id == id and &1.archived))
 
-  defp result_line(%{"state" => "waiting"}, _queue), do: "Waiting its turn"
+  defp result_line(%{"state" => "waiting"}, _queue), do: "Waiting its turn."
   defp result_line(%{"state" => "moving", "archived" => true}, _queue), do: "Moving now."
   defp result_line(%{"state" => "moving"}, _queue), do: "Moving now. Its page shows each step."
   defp result_line(%{"state" => "done"}, queue), do: "Continued on #{queue["to_name"]}."

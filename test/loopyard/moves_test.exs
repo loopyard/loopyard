@@ -436,6 +436,12 @@ defmodule Loopyard.MovesTest do
     assert listing(ctx.from) == before
     assert Moves.kept(agent.id) == nil
     assert Agents.view(agent.id).move.outcome |> elem(0) == :failed
+    # What was under way when it failed is not shown as done: one step
+    # failed, and nothing is said about starting on the new machine.
+    failed = Agents.view(agent.id).move.steps
+    assert [_one] = Enum.filter(failed, &(&1.state == :failed))
+    assert Enum.all?(failed, &(&1.state != :done or is_integer(&1.took)))
+    assert %{state: :skipped, detail: nil} = Enum.find(failed, &(&1.id == "start"))
 
     # It was working, so it is started again where it was and told the move did not happen.
     eventually(

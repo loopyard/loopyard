@@ -3253,7 +3253,8 @@ defmodule Loopyard.Agents.Server do
   ]
 
   # What a page shows of a move to another machine: its steps, each not
-  # yet reached, live, done (with how long it took) or failed.
+  # yet reached, live, done (with how long it took), failed (the first one
+  # that did not finish) or stopped (under way when the move ended).
   defp move_view(%{move: %{machine: %{} = plan} = move}, outcome) do
     now = Loopyard.now()
     live = for {id, {_from, nil}} <- move.times, do: id
@@ -3269,7 +3270,9 @@ defmodule Loopyard.Agents.Server do
             {from, to} when is_integer(to) -> {:done, to - from}
             {_from, nil} when id == failed -> {:failed, nil}
             {from, nil} when outcome == :going -> {:live, now - from}
-            {_from, nil} -> {:done, nil}
+            {_from, nil} when outcome == :done -> {:done, nil}
+            # Under way when the move ended: it did not finish.
+            {_from, nil} -> {:stopped, nil}
             nil -> {if(outcome == :going, do: :todo, else: :skipped), nil}
           end
 
@@ -3279,7 +3282,12 @@ defmodule Loopyard.Agents.Server do
           label: step_label(id, label, plan),
           state: state,
           took: took,
-          detail: step_detail(id, move, plan, state)
+          # A move that ended early never got to starting anything.
+          detail:
+            if(id == "start" and state == :skipped and outcome != :done,
+              do: nil,
+              else: step_detail(id, move, plan, state)
+            )
         }
       end
 
@@ -3349,7 +3357,8 @@ defmodule Loopyard.Agents.Server do
     end
   end
 
-  defp step_detail(id, %{progress: %{} = p}, _plan, state) when state in [:live, :done] do
+  defp step_detail(id, %{progress: %{} = p}, _plan, state)
+       when state in [:live, :done, :failed, :stopped] do
     size = &Loopyard.Moves.size/1
     part = if p["units"] > 1, do: " (part #{p["unit"]} of #{p["units"]})", else: ""
 
@@ -3375,6 +3384,7 @@ defmodule Loopyard.Agents.Server do
   end
 
   defp step_detail("start", _move, _plan, :skipped), do: "It starts there with the next message."
+
   defp step_detail(_id, _move, _plan, _state), do: nil
 
   defp timed(state, move, ms) do

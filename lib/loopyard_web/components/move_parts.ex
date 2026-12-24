@@ -38,7 +38,6 @@ defmodule LoopyardWeb.MoveParts do
       <ol class="space-y-near pt-mid">
         <li
           :for={step <- @move.steps}
-          :if={step.state != :skipped or step.detail}
           data-step={step.id}
           data-state={step.state}
           aria-current={step.state == :live && "step"}
@@ -49,13 +48,13 @@ defmodule LoopyardWeb.MoveParts do
             step.state == :done && [lamp_class(:good), "text-white"],
             step.state == :live && "bg-neutral-900 text-white dark:bg-white dark:text-neutral-900",
             step.state == :failed && [lamp_class(:bad), "text-white"],
-            step.state in [:todo, :skipped] &&
+            step.state in [:todo, :skipped, :stopped] &&
               ["ring-1 ring-black/15 dark:ring-white/20", faint_class()]
           ]}>
             <.line_icon :if={step.state == :done} name={:check} class="size-3.5" weight="3" />
             <span :if={step.state != :done}>{step.n}</span>
           </span>
-          <span class={["min-w-0", step.state in [:todo, :skipped] && quiet_class()]}>
+          <span class={["min-w-0", step.state in [:todo, :skipped, :stopped] && quiet_class()]}>
             <span class={["block text-body", step.state in [:live, :failed] && "font-semibold"]}>
               {step.label}
             </span>

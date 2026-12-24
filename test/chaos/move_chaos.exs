@@ -233,6 +233,8 @@ defmodule Chaos.World do
     Application.put_env(:loopyard, :home, #{inspect(dir("m/data"))}, persistent: true)
     Application.put_env(:loopyard, :claude_cmd, #{inspect(dir("claude-cmd"))}, persistent: true)
     Application.put_env(:loopyard, :local_runner, false, persistent: true)
+    # A turn here never ends by itself: it is not given three minutes to.
+    Application.put_env(:loopyard, :update_finish_ms, 3_000, persistent: true)
     {:ok, _} = Application.ensure_all_started(:loopyard)
     """
 
