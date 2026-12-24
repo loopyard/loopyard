@@ -206,8 +206,7 @@ defmodule Loopyard.Terminals.Session do
         __MODULE__.read(stream, session)
 
       {:ok, bytes} ->
-        :ok = GenServer.call(session, {:out, bytes}, :infinity)
-        __MODULE__.read(stream, session)
+        handed(Loop.hand(session, {:out, bytes}), stream, session)
 
       {:error, {:reset, {:exited, status}}} when is_integer(status) ->
         GenServer.cast(session, {:exited, status})
@@ -224,24 +223,49 @@ defmodule Loopyard.Terminals.Session do
   end
 
   @doc false
+  # Held until the viewer has room, or is back.
+  def handed(request, stream, session) do
+    case Loop.answer(request) do
+      {:ok, :ok} -> __MODULE__.read(stream, session)
+      :waiting -> __MODULE__.handed(request, stream, session)
+      :gone -> :ok
+    end
+  end
+
+  @doc false
   def write(stream, session) do
     receive do
       :new_code ->
         __MODULE__.write(stream, session)
 
       {:in, bytes} ->
-        case Stream.send(stream, bytes, :infinity) do
-          :ok ->
-            write(stream, session)
+        sent(Loop.ask(Stream, :send, [stream, bytes, :infinity]), stream, session)
+    end
+  end
 
-          {:error, :disconnected} ->
-            GenServer.cast(session, {:dropped, self()})
-            # Waits to be let go of, so its exit is not taken for the end.
-            Process.sleep(:infinity)
+  @doc false
+  def sent(request, stream, session) do
+    case Loop.answer(request) do
+      :waiting ->
+        __MODULE__.sent(request, stream, session)
 
-          {:error, _} ->
-            :ok
-        end
+      {:ok, :ok} ->
+        write(stream, session)
+
+      {:ok, {:error, :disconnected}} ->
+        GenServer.cast(session, {:dropped, self()})
+        let_go_of()
+
+      {:ok, {:error, _}} ->
+        :ok
+    end
+  end
+
+  @doc false
+  # Waits to be let go of, so its exit is not taken for the end.
+  def let_go_of do
+    receive do
+      _ -> __MODULE__.let_go_of()
     end
   end
 

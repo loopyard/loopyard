@@ -1854,10 +1854,14 @@ migrate step's own effects outside the home are not undone. A page that is
 mounted again keeps what LiveView recovers (a form's fields), not what only
 its process held. Code that only runs at boot is taken at the next start.
 Our loops and forwarded connections move to the new code within two
-seconds; someone listening to the sound, or a visitor so slow that a write
-to them waits, holds the modules that connection is in: one deploy goes
-through, and a second that changes the same modules waits half a minute,
-then restarts, and says so. A runner with new code is still offered it in
+seconds, also while they wait for someone slow: a page that went away, a
+paused download, a shell that does not read (`Loop.hand/2`, `Loop.ask/3`).
+What still holds the code it began with is an upgraded connection (a
+WebSocket to a dev server) whose visitor does not read, someone listening
+to the sound, and an agent's move. One deploy goes through beside them. A
+second that changes the same modules waits half a minute, then restarts,
+and says so; and one that has to go back from those same modules restarts
+into the build before. A runner with new code is still offered it in
 turns, and its machine's link is made again as it switches. The launchd
 side of a restart is unchanged, and is run only by tests with a stand-in.
 

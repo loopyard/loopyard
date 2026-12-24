@@ -175,14 +175,23 @@ defmodule Loopyard.Screens.Forward do
         __MODULE__.write(stream, forward)
 
       {:down, bytes} ->
-        case Stream.send(stream, bytes, :infinity) do
-          :ok ->
-            send(forward, {:sent, byte_size(bytes)})
-            write(stream, forward)
+        size = byte_size(bytes)
+        sent(Loop.ask(Stream, :send, [stream, bytes, :infinity]), size, stream, forward)
+    end
+  end
 
-          {:error, _} ->
-            send(forward, {:up_end, :link})
-        end
+  @doc false
+  def sent(request, size, stream, forward) do
+    case Loop.answer(request) do
+      :waiting ->
+        __MODULE__.sent(request, size, stream, forward)
+
+      {:ok, :ok} ->
+        send(forward, {:sent, size})
+        write(stream, forward)
+
+      {:ok, {:error, _}} ->
+        send(forward, {:up_end, :link})
     end
   end
 

@@ -257,7 +257,7 @@ defmodule Loopyard.Deploy.Switch do
         :ok
 
       {:held, who} ->
-        {:error, "Code from before is still in use by #{Enum.join(Enum.take(who, 3), ", ")}."}
+        {:error, "Code from before is still in use by #{Enum.join(Enum.take(who, 3), ", ")}"}
     end
   end
 

@@ -194,24 +194,14 @@ defmodule Loopyard.Ports.Door do
         __MODULE__.one(visitor, near, owed, head)
 
       {kind, ^v, data} when kind in [:tcp, :ssl] and byte_size(data) <= owed ->
-        with :ok <- Relay.Splice.write(near, data) do
-          once(visitor)
-          one(visitor, near, owed - byte_size(data), head)
-        else
-          _ -> Relay.Splice.close(visitor, near)
-        end
+        given(give(near, data), visitor, visitor, near, owed - byte_size(data), head)
 
       # More than the request said it was: the start of another request,
       # which the door has not read. What is owed goes on; the rest is
       # dropped here, and so is anything after it. The answer under way
       # still comes back, and tells the visitor to close.
       {kind, ^v, data} when kind in [:tcp, :ssl] ->
-        with :ok <- Relay.Splice.write(near, binary_part(data, 0, owed)) do
-          once(visitor)
-          one(visitor, near, 0, head)
-        else
-          _ -> Relay.Splice.close(visitor, near)
-        end
+        given(give(near, binary_part(data, 0, owed)), visitor, visitor, near, 0, head)
 
       # The answer's head is read and rewritten; the rest goes as it comes.
       {:tcp, ^n, data} when is_binary(head) ->
@@ -242,12 +232,7 @@ defmodule Loopyard.Ports.Door do
         end
 
       {:tcp, ^n, data} ->
-        with :ok <- Relay.Splice.write(visitor, data) do
-          once(near)
-          one(visitor, near, owed, head)
-        else
-          _ -> Relay.Splice.close(visitor, near)
-        end
+        given(give(visitor, data), near, visitor, near, owed, head)
 
       # The dev server's side went before a byte of an answer: nothing is
       # listening there, or it fell over. Said so, not left blank.
@@ -277,6 +262,26 @@ defmodule Loopyard.Ports.Door do
         )
     end
   end
+
+  # Written to one side; once it is through, `from` is read again. A side
+  # may be as slow as it likes (a paused download).
+  @doc false
+  def given(request, from, visitor, near, owed, head) do
+    case Loopyard.Deploy.Loop.answer(request) do
+      :waiting ->
+        __MODULE__.given(request, from, visitor, near, owed, head)
+
+      {:ok, :ok} ->
+        once(from)
+        one(visitor, near, owed, head)
+
+      _ ->
+        Relay.Splice.close(visitor, near)
+    end
+  end
+
+  defp give({:tcp, socket}, data), do: Loopyard.Deploy.Loop.ask(:gen_tcp, :send, [socket, data])
+  defp give({:ssl, socket}, data), do: Loopyard.Deploy.Loop.ask(:ssl, :send, [socket, data])
 
   # Waiting on the answer's first bytes is bounded; once it is coming it
   # takes as long as it takes.

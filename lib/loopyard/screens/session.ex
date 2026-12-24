@@ -154,14 +154,23 @@ defmodule Loopyard.Screens.Session do
 
       {:ok, bytes} ->
         WireMeter.counted(stream, :in, byte_size(bytes))
-        :ok = GenServer.call(session, {:out, bytes}, :infinity)
-        __MODULE__.read(stream, session)
+        handed(Loop.hand(session, {:out, bytes}), stream, session)
 
       :eof ->
         GenServer.cast(session, {:ended, :ended_there})
 
       {:error, _} ->
         GenServer.cast(session, {:ended, :link})
+    end
+  end
+
+  @doc false
+  # Held until the viewer has room.
+  def handed(request, stream, session) do
+    case Loop.answer(request) do
+      {:ok, :ok} -> __MODULE__.read(stream, session)
+      :waiting -> __MODULE__.handed(request, stream, session)
+      :gone -> :ok
     end
   end
 
@@ -173,17 +182,25 @@ defmodule Loopyard.Screens.Session do
 
       {:in, bytes} ->
         WireMeter.sending(stream, true)
-        sent = Stream.send(stream, bytes, :infinity)
+        size = byte_size(bytes)
+        sent(Loop.ask(Stream, :send, [stream, bytes, :infinity]), size, stream)
+    end
+  end
+
+  @doc false
+  def sent(request, size, stream) do
+    case Loop.answer(request) do
+      :waiting ->
+        __MODULE__.sent(request, size, stream)
+
+      {:ok, :ok} ->
         WireMeter.sending(stream, false)
+        WireMeter.counted(stream, :out, size)
+        write(stream)
 
-        case sent do
-          :ok ->
-            WireMeter.counted(stream, :out, byte_size(bytes))
-            write(stream)
-
-          {:error, _} ->
-            :ok
-        end
+      {:ok, {:error, _}} ->
+        WireMeter.sending(stream, false)
+        :ok
     end
   end
 

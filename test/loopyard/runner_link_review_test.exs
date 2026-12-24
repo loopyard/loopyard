@@ -152,7 +152,8 @@ defmodule Loopyard.RunnerLinkReviewTest do
 
     eventually(
       fn -> Enum.any?(Agents.view(agent.id).items, &(&1[:text] =~ "(exit 3)")) end,
-      "the agent saying Claude stopped (exit 3)"
+      "the agent saying Claude stopped (exit 3)",
+      600
     )
   end
 

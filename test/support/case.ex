@@ -152,6 +152,18 @@ defmodule Loopyard.Case do
     end
   end
 
+  @doc """
+  `module` loaded again, as a deploy that changed it does; nothing may hold
+  the code from before, or that deploy could not be gone back from.
+  """
+  def taken_again(module) do
+    alias Loopyard.Deploy.Switch
+    ExUnit.Assertions.assert(Switch.free([module], 5_000) == :ok)
+    {^module, beam, file} = :code.get_object_code(module)
+    {:module, _} = :code.load_binary(module, file, beam)
+    ExUnit.Assertions.assert(Switch.free([module], 8_000) == :ok)
+  end
+
   @doc "The texts Claude has said to an agent so far."
   def said(id), do: for(%{kind: :text, text: text} <- Agents.view(id).items, do: text)
 

@@ -201,6 +201,18 @@ defmodule Loopyard.PortStreamsTest do
     eventually(fn -> open_streams(server_peer(ctx.machine)) == 0 end, "the stream ending")
   end
 
+  test "a visitor that stops reading holds no old code, and gets the rest once it reads",
+       %{proc: proc} do
+    total = 40 * 1_048_576
+    client = visit(register(proc, dev_server(source(total))))
+    assert {:ok, first} = :gen_tcp.recv(client, 1_000, 10_000)
+    # Until every buffer on the way is full.
+    Process.sleep(1_500)
+    taken_again(Loopyard.Ports.Door)
+    assert {:ok, got} = drain(client)
+    assert byte_size(first) + got > total
+  end
+
   defp sample_memory do
     test = self()
 
