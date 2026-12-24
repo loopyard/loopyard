@@ -125,6 +125,8 @@ defmodule LoopyardWeb.Router do
       live "/agents/:id/attach", AttachLive, :show
       live "/agents/:id/model", ModelLive, :show
       live "/agents/:id/account", AgentAccountLive, :show
+      # Continuing it on another machine: set up here, watched on its page.
+      live "/agents/:id/move", AgentMoveLive, :show
       live "/agents/:id/tasks/:task", TaskLive, :show
       live "/settings", SettingsLive, :index
       live "/permissions", PermissionsLive, :index
@@ -142,6 +144,8 @@ defmodule LoopyardWeb.Router do
       live "/accounts/new/codex", CodexAccountLive, :new
       live "/accounts/:id", AccountLive, :show
       live "/accounts/:id/codex", CodexAccountLive, :renew
+      # Several agents moved from one machine to another.
+      live "/moves", MovesLive, :index
       live "/machines", MachinesLive, :index
       live "/machines/new", MachinesLive, :new
       live "/machines/asking", MachinesLive, :asking

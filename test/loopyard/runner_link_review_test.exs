@@ -293,8 +293,6 @@ defmodule Loopyard.RunnerLinkReviewTest do
     proc = proc_id()
     # What `Proc` emits for a line under its @max_line of 48 MB.
     line = :binary.copy("a", 40_000_000)
-    # As a process says it has begun on this connection.
-    LoopyardRunner.Link.push({:flowing, proc})
     LoopyardRunner.Link.push({:output, proc, 1, line})
     assert_receive {:called, ["local", {:output, ^proc, 1, _line}]}, 10_000
   end

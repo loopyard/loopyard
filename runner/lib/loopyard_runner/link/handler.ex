@@ -89,6 +89,10 @@ defmodule LoopyardRunner.Link.Handler do
   def handle_cast({:build_good, build} = m, peer) when bytes(build, 128),
     do: take(m, peer, utf8?([build]))
 
+  def handle_cast({:pack, ref, op, params} = m, peer)
+      when ref(ref) and bytes(op, 32) and is_map(params),
+      do: take(m, peer, utf8?([ref, op]) and plain?(params))
+
   def handle_cast({:relay_at, nil} = m, peer), do: take(m, peer, true)
 
   # A hint like `relay_at`, so a short list of plain addresses, each read
@@ -128,10 +132,10 @@ defmodule LoopyardRunner.Link.Handler do
   # (`LoopyardRunner.Abilities`): one it was started without is refused
   # `:refused` whatever the server says, one this system cannot do
   # `:unsupported`.
-  def handle_stream({:service, name, id, params}, _peer)
+  def handle_stream({:service, name, id, params}, peer)
       when bytes(name, 32) and ref(id) and is_map(params) and map_size(params) <= 8 do
     if utf8?([name, id]),
-      do: LoopyardRunner.Abilities.accept(name, id, params),
+      do: LoopyardRunner.Abilities.accept(name, id, params, peer.assigns[:link] || Link),
       else: {:refuse, :not_understood}
   end
 

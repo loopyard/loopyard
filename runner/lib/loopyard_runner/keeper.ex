@@ -41,13 +41,24 @@ defmodule LoopyardRunner.Keeper do
   keeper is the program of the runner that started it, which may be older
   than the runner that adopts it, so this module speaks every version in
   `versions/0`; a keeper change takes effect for children started after
-  it.
+  it. It may be newer too: a runner that goes back from a build finds the
+  children that build started. So a keeper of a new version is started
+  (`starts/0`) only by builds after the first that reads it
+  (`read_before/0`): reading comes one build before starting, and the build
+  a machine goes back to can always take back what the one it left started.
   """
 
   import Bitwise
 
   @name "loopyard-keeper"
   @versions [1]
+  # The version of the keeper this build carries and starts, and the versions
+  # the build before this one reads. To bring version 2: a build with
+  # `@versions [1, 2]` and nothing else; then, once that one is out,
+  # `@starts 2` and `@read_before [1, 2]`. The first byte of a cookie
+  # (`LoopyardRunner.Proc`) goes the same way.
+  @starts 1
+  @read_before [1]
   # The longest socket path a Unix socket takes, with room (macOS: 104).
   @max_path 100
 
@@ -67,6 +78,12 @@ defmodule LoopyardRunner.Keeper do
 
   @doc "The protocol versions this runner speaks with a keeper."
   def versions, do: @versions
+
+  @doc "The protocol version of the keepers this build starts."
+  def starts, do: @starts
+
+  @doc "The versions the build before this one speaks: what it may be left to take back."
+  def read_before, do: @read_before
 
   @doc "Whether this runner carries the keeper."
   def carried?, do: LoopyardRunner.Pty.carried?(@name)

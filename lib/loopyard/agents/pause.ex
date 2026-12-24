@@ -42,8 +42,14 @@ defmodule Loopyard.Agents.Pause do
   (a `timeout/2` for this stage), `:recheck` (`recheck/2` in a moment),
   `{:note, text}`, `:keep` (write it with the agent), `:start`,
   `:start_if_waiting`, `:flush`, `{:say_continue, how, interrupted,
-  background}`.
+  background, resume}`.
+
+  `why` is what it stops for, as it reads after "Stopped for": said in its
+  conversation. `resume` is the sub-agents stopped with it that were not
+  done (`%{"id", "name"}`), for a coding agent that can have them go on.
   """
+
+  @machine "an update of its machine"
 
   @doc """
   How long a stage may take, in ms: `:finish` (a running turn finishing
@@ -64,10 +70,12 @@ defmodule Loopyard.Agents.Pause do
   Begin a drain. `look` is the agent now: `%{proc?, phase, waiting?,
   going?, can_note?}` (`going?`: a sub-agent or background command runs;
   `can_note?`: it can be asked for a note). `mode` is `:hand` or `:quiet`
-  (never mid-turn: `:busy` when a turn is running).
+  (never mid-turn: `:busy` when a turn is running). `why`: what for.
   """
-  def begin(look, mode) do
+  def begin(look, mode, why \\ nil) do
     base = %{
+      why: why || @machine,
+      resume: [],
       stage: nil,
       how: nil,
       continue: false,
@@ -181,6 +189,9 @@ defmodule Loopyard.Agents.Pause do
   def running(pause, interrupted, background),
     do: %{pause | interrupted: interrupted, background: background}
 
+  @doc "The sub-agents that go with its process, by id and name: kept to have them go on after."
+  def resumes(pause, tasks), do: %{pause | resume: tasks}
+
   @doc """
   The process is gone (stopped as asked, or ended by itself meanwhile):
   the agent is held.
@@ -222,7 +233,7 @@ defmodule Loopyard.Agents.Pause do
 
   @doc "The process started for the pick up is up: it is told to carry on, if it had work going."
   def started(%{stage: :starting, continue: true} = pause),
-    do: {nil, [:keep, {:say_continue, pause.how, pause.interrupted, pause.background}]}
+    do: {nil, [:keep, continue(pause)]}
 
   def started(%{stage: :starting}), do: {nil, [:keep]}
   def started(pause), do: {pause, []}
@@ -233,10 +244,13 @@ defmodule Loopyard.Agents.Pause do
   the person's messages for its next start.
   """
   def not_started(%{stage: :starting, continue: true} = pause),
-    do: {nil, [:keep, {:say_continue, pause.how, pause.interrupted, pause.background}]}
+    do: {nil, [:keep, continue(pause)]}
 
   def not_started(%{stage: :starting}), do: {nil, [:keep]}
   def not_started(pause), do: {pause, []}
+
+  defp continue(pause),
+    do: {:say_continue, pause.how, pause.interrupted, pause.background, pause.resume}
 
   defp stop(pause), do: {%{pause | stage: :stopping}, [:stop, {:timer, ms(:stop)}]}
 
@@ -257,17 +271,17 @@ defmodule Loopyard.Agents.Pause do
   def word(%{stage: :starting}), do: :starting
   def word(%{}), do: :draining
 
-  defp stopped_words(%{how: how} = pause) do
+  defp stopped_words(%{how: how, why: why} = pause) do
     first =
       case how do
         :noted ->
-          "Stopped for an update of its machine. The agent left a note first."
+          "Stopped for #{why}. The agent left a note first."
 
         :cut ->
-          "Stopped as it was for an update of its machine: it did not settle in time. No note."
+          "Stopped as it was for #{why}: it did not settle in time. No note."
 
         _ ->
-          "Stopped between turns for an update of its machine."
+          "Stopped between turns for #{why}."
       end
 
     interrupted =
@@ -290,7 +304,9 @@ defmodule Loopyard.Agents.Pause do
       "how" => Atom.to_string(pause.how),
       "continue" => pause.continue,
       "interrupted" => pause.interrupted,
-      "background" => pause.background
+      "background" => pause.background,
+      "why" => pause.why,
+      "resume" => pause.resume
     }
   end
 
@@ -305,6 +321,8 @@ defmodule Loopyard.Agents.Pause do
       continue: m["continue"] == true,
       interrupted: names(m["interrupted"]),
       background: names(m["background"]),
+      why: if(is_binary(m["why"]), do: m["why"], else: @machine),
+      resume: for(%{"id" => _, "name" => _} = t <- List.wrap(m["resume"]), do: t),
       can_note: true,
       release: false,
       ref: nil

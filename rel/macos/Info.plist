@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleName</key><string>Loopyard</string>
+  <key>CFBundleDisplayName</key><string>Loopyard</string>
+  <key>CFBundleExecutable</key><string>Loopyard</string>
+  <key>CFBundleIdentifier</key><string>@IDENTIFIER@</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
+  <key>CFBundleShortVersionString</key><string>@VERSION@</string>
+  <key>CFBundleVersion</key><string>@VERSION@</string>
+  <key>LSMinimumSystemVersion</key><string>13.0</string>
+  <key>LSUIElement</key><true/>
+  <key>NSLocalNetworkUsageDescription</key>
+  <string>Loopyard reaches your other machines on this network.</string>
+  <key>NSAppleEventsUsageDescription</key>
+  <string>An agent here asked another app to do something.</string>
+  <key>NSDesktopFolderUsageDescription</key>
+  <string>Agents work on files here when you give them this folder.</string>
+  <key>NSDocumentsFolderUsageDescription</key>
+  <string>Agents work on files here when you give them this folder.</string>
+  <key>NSDownloadsFolderUsageDescription</key>
+  <string>Agents work on files here when you give them this folder.</string>
+</dict>
+</plist>

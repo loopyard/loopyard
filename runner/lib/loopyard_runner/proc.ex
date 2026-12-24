@@ -212,6 +212,7 @@ defmodule LoopyardRunner.Proc do
         started_at: label["started_at"],
         last_output_at: nil,
         keeper: keeper,
+        keeper_version: hello.version,
         conn: conn,
         read_off: hello.base,
         released: hello.base,
@@ -290,16 +291,15 @@ defmodule LoopyardRunner.Proc do
       # sends, how far it has been released, and whether the mothership
       # has spoken of this process since it was taken back (`adopt/2`).
       keeper: nil,
+      # The version of the protocol its keeper speaks: a mothership whose
+      # runner no longer speaks it knows this process must start again.
+      keeper_version: nil,
       conn: nil,
       read_off: 0,
       released: 0,
       claimed: true,
       unclaimed: 0
     }
-
-    # It has printed nothing yet, so nothing of it can be overtaken
-    # (`LoopyardRunner.Link.passes/2`).
-    sink.({:flowing, id})
 
     with :ok <- folder(spec.cwd) do
       case missing_tool(spec, env) do
@@ -395,12 +395,12 @@ defmodule LoopyardRunner.Proc do
     with {:ok, dir} <- keeper.dir(state.state_dir),
          {:ok, socket, _keeper_pid, child} <-
            keeper.start_pipes(dir, state.id, label, held, state_dir: state.state_dir),
-         {:ok, conn, _hello} <- keeper.attach(socket) do
+         {:ok, conn, hello} <- keeper.attach(socket) do
       :ok = keeper.from(conn, 0)
       keeper.active(conn)
       Registry.update_value(LoopyardRunner.Registry, state.id, fn _ -> {:kept, child} end)
       schedule_watch(state.tree_ms)
-      %{state | keeper: keeper, conn: conn, os_pid: child}
+      %{state | keeper: keeper, keeper_version: hello.version, conn: conn, os_pid: child}
     else
       {:error, why} ->
         Logger.warning("runner: #{state.id} runs without a keeper: #{inspect(why)}")
@@ -555,6 +555,8 @@ defmodule LoopyardRunner.Proc do
       "kept" => state.conn != nil
     }
 
+    row = if state.conn, do: Map.put(row, "keeper", state.keeper_version), else: row
+
     row =
       if is_boolean(state.tools) and not state.stopping and not state.exited,
         do: Map.put(row, "tools_connected", state.tools),
@@ -605,26 +607,17 @@ defmodule LoopyardRunner.Proc do
     {:noreply, claim(state)}
   end
 
-  # Whoever stops it has seen what they want of it: its end is said now,
-  # on a connection where nobody asked it to go on (`{:resume, seq}`) too.
-  def handle_cast(:stop, %{exited: true} = state) do
-    state.sink.({:flowing, state.id})
-    if exit = exit_item(state), do: state.sink.(wire(state.id, exit))
-    {:noreply, claim(state)}
-  end
-
+  def handle_cast(:stop, %{exited: true} = state), do: {:noreply, claim(state)}
   def handle_cast(:stop, %{stopping: true} = state), do: {:noreply, state}
 
   # Stopped before it ran: the install is let go and the end is said, as
   # for any process.
   def handle_cast(:stop, %{installing: %{task: task}} = state) do
-    state.sink.({:flowing, state.id})
     Task.shutdown(task, :brutal_kill)
     {:noreply, finish(%{state | installing: nil}, 143)}
   end
 
   def handle_cast(:stop, state) do
-    state.sink.({:flowing, state.id})
     state = claim(state)
     tree = Enum.uniq(OS.descendants(state.os_pid) ++ state.tree)
     OS.signal("TERM", [state.os_pid])
@@ -647,7 +640,6 @@ defmodule LoopyardRunner.Proc do
 
   def handle_cast({:resume, seq}, state) do
     state = state |> claim() |> drop_through(seq)
-    state.sink.({:flowing, state.id})
     for item <- :queue.to_list(state.buffer), do: state.sink.(wire(state.id, item))
 
     {:noreply, state}
@@ -1039,9 +1031,6 @@ defmodule LoopyardRunner.Proc do
 
   defp wire(id, {seq, {:line, line}, _upto}), do: {:output, id, seq, line}
   defp wire(id, {seq, {:exit, status, tail}, _upto}), do: {:exited, id, seq, status, tail}
-
-  defp exit_item(state),
-    do: Enum.find(:queue.to_list(state.buffer), &match?({_, {:exit, _, _}, _}, &1))
 
   defp size({:line, line}), do: byte_size(line)
   defp size({:exit, _status, tail}), do: byte_size(tail)

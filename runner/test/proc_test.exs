@@ -231,30 +231,6 @@ defmodule LoopyardRunner.ProcTest do
     refute_receive {:output, ^id, _, _}, 200
   end
 
-  test "after a new connection nothing it prints goes ahead of what it is asked to say again",
-       ctx do
-    # The link's side: a new connection lets nothing of a process through
-    # until the process itself has begun to say it again.
-    alias LoopyardRunner.Link
-    new = MapSet.new()
-    assert {:keep, ^new} = Link.passes(new, {:output, "p", 7, "live"})
-    assert {:keep, ^new} = Link.passes(new, {:exited, "p", 8, 0, ""})
-    assert {:send, ^new} = Link.passes(new, {:taken, "p", 1})
-    assert {:keep, flowing} = Link.passes(new, {:flowing, "p"})
-    assert {:send, _} = Link.passes(flowing, {:output, "p", 2, "again"})
-    assert {:keep, _} = Link.passes(flowing, {:output, "q", 1, "another's"})
-
-    # The process's side: it says so before the first line again, and as it
-    # starts.
-    {id, {:started, _, _}} = start(ctx, "/bin/cat", [])
-    assert_receive {:flowing, ^id}
-    Proc.input(id, 1, "a")
-    assert_receive {:output, ^id, 1, "a"}, 2_000
-    Proc.resume(id, 0)
-    assert_receive {tag, ^id} when tag == :flowing, 2_000
-    assert_receive {:output, ^id, 1, "a"}, 2_000
-  end
-
   test "the exit is the last numbered item, replays like a line, and ends the proc once acknowledged",
        ctx do
     {id, {:started, _, _}} = start(ctx, "/bin/sh", ["-c", "echo hi; exit 3"])
@@ -421,6 +397,15 @@ defmodule LoopyardRunner.ProcTest do
     assert Enum.all?(cores, &(is_integer(&1) and &1 in 0..100))
 
     assert Loopyard.Wire.Shapes.plain?(report)
+
+    # Held by a keeper, it says which version of one: the server tells by
+    # it whether another runner's code can carry it on.
+    row = Enum.find(report["procs"], &(&1["os_pid"] == os_pid))
+    assert row["kept"] == LoopyardRunner.Keeper.carried?()
+
+    if row["kept"],
+      do: assert(row["keeper"] in LoopyardRunner.Keeper.versions()),
+      else: refute(Map.has_key?(row, "keeper"))
   end
 
   test "what the runner says about its machine is plain data the wire accepts" do

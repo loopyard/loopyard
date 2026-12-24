@@ -118,7 +118,10 @@ defmodule LoopyardWeb.UI.Listing do
           >
             {render_slot(@sub)}
           </div>
-          <div :if={@aside != []} class={["truncate text-meta", quiet_class()]}>
+          <div
+            :if={@aside != []}
+            class={[if(@wrap, do: "line-clamp-3", else: "truncate"), "text-meta", quiet_class()]}
+          >
             {render_slot(@aside)}
           </div>
         </div>

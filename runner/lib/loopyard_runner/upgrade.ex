@@ -55,7 +55,7 @@ defmodule LoopyardRunner.Upgrade do
   # How long a new program has to attach and be acknowledged.
   @deadline_s 180
   @record_max 8_192
-  @keys ~w(from to sha size at deadline claim reason)
+  @keys ~w(from to sha size at deadline claim reason kernel)
 
   @doc "The size of one part of a program sent over the link."
   def part_bytes, do: @part
@@ -307,16 +307,36 @@ defmodule LoopyardRunner.Upgrade do
   @doc """
   Write down the trial, for the launcher to start at the runner's next
   start: from this build to `to`, by its hash, with `deadline` seconds to
-  be acknowledged.
+  be acknowledged. `linked?`: whether this program's kernel is linked to the
+  server, which the new one's must be then too (`waits_for/1`).
   """
-  def ready(exe, from, to, sha, deadline \\ @deadline_s) do
+  def ready(exe, from, to, sha, deadline \\ @deadline_s, linked? \\ false) do
     write_record(trial(exe), %{
       "from" => from,
       "to" => to,
       "sha" => sha,
       "at" => System.os_time(:second),
-      "deadline" => deadline
+      "deadline" => deadline,
+      "kernel" => if(linked?, do: "linked", else: "not linked")
     })
+  end
+
+  @doc """
+  What a program the server acknowledged must still do to be this
+  machine's, or nil. The server saw its runner; were its kernel's own link
+  one that never comes up, nothing it runs could be replaced after that but
+  by another program. Only asked where the program before it was linked
+  (a server may not let the kernel link through at all), and written down
+  as the reason, for when the trial's time runs out first.
+  """
+  def waits_for(exe, linked? \\ LoopyardRunner.UnderKernel.linked?()) do
+    trial = record(trying(exe)) || %{}
+
+    if trial["kernel"] == "linked" and not linked? do
+      why = "its kernel did not link to the server"
+      if trial["reason"] == nil, do: File.write(trying(exe), "reason=#{why}\n", [:append])
+      why
+    end
   end
 
   @doc """

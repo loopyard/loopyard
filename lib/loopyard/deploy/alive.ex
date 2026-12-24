@@ -7,13 +7,21 @@ defmodule Loopyard.Deploy.Alive do
 
   @doc """
   Every process started by a module's `init/1` (or a channel's `join/3`):
-  `%{module => [pid]}`. Pages are not among them (`pages/0`).
+  `%{module => [pid]}`. Pages are not among them (`pages/0`), nor tasks: a
+  task has no state to convert, answers no system message, and runs the
+  code it began with to its end.
   """
-  def processes do
+  def processes, do: started(&(&1 in [init: 1, join: 3]))
+
+  # By the function each was started with. A task's is the module that
+  # started it.
+  defp started(how) do
     for pid <- Process.list(),
         {:dictionary, words} <- [Process.info(pid, :dictionary)],
         not page?(words),
-        {_, {module, _, _}} when is_atom(module) <- [List.keyfind(words, :"$initial_call", 0)],
+        {_, {module, name, arity}} when is_atom(module) <-
+          [List.keyfind(words, :"$initial_call", 0)],
+        how.({name, arity}),
         reduce: %{} do
       all -> Map.update(all, module, [pid], &[pid | &1])
     end
@@ -49,7 +57,10 @@ defmodule Loopyard.Deploy.Alive do
     wanted = MapSet.new(structs, &String.to_atom/1)
 
     in_processes =
-      for {module, pids} <- processes(), module not in @pages, pid <- pids, pid != self() do
+      for {module, pids} <- started(fn _ -> true end),
+          module not in @pages,
+          pid <- pids,
+          pid != self() do
         {short(module), state(pid)}
       end
 

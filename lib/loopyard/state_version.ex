@@ -11,6 +11,8 @@ defmodule Loopyard.StateVersion do
       process that keeps nothing (`nil`), or `:any` for a state that is no map of
       fixed keys. `test/loopyard/state_versions_test.exs` holds every process
       of a running server to it, so a shape cannot change unnoticed.
+    * `inner:` the same for a map kept under one of those keys, when it is
+      there: `inner: [move: [:to, :stage]]`
     * `converts:` the versions `code_change/3` converts from, and back to
     * `handler: true` for a module that answers for another library's
       process (a Tether handler, a socket): `keys:` are then what it keeps
@@ -76,6 +78,7 @@ defmodule Loopyard.StateVersion do
     %{
       version: Keyword.fetch!(opts, :version),
       keys: Keyword.fetch!(opts, :keys),
+      inner: Map.new(Keyword.get(opts, :inner, [])),
       converts: Keyword.get(opts, :converts, []),
       tables: Keyword.get(opts, :tables, []),
       handler: Keyword.get(opts, :handler, false)
@@ -85,15 +88,25 @@ defmodule Loopyard.StateVersion do
   @doc "What `module` declares, or nil."
   def of(module) do
     if Code.ensure_loaded?(module) and function_exported?(module, :__state_version__, 0),
-      do: Map.merge(%{converts: [], tables: [], handler: false}, module.__state_version__())
+      do:
+        Map.merge(
+          %{converts: [], tables: [], handler: false, inner: %{}},
+          module.__state_version__()
+        )
   end
 
   @doc "Whether `state` has the shape `declared` says."
   def shaped?(%{keys: :any}, _state), do: true
   def shaped?(%{keys: []}, state), do: state == nil or state == %{}
 
-  def shaped?(%{keys: keys}, state) when is_map(state),
-    do: Enum.sort(Map.keys(state) -- [:__struct__]) == Enum.sort(keys)
+  def shaped?(%{keys: keys} = declared, state) when is_map(state) do
+    same_keys?(state, keys) and
+      Enum.all?(Map.get(declared, :inner, %{}), fn {key, keys} ->
+        not is_map(state[key]) or same_keys?(state[key], keys)
+      end)
+  end
 
   def shaped?(_declared, _state), do: false
+
+  defp same_keys?(map, keys), do: Enum.sort(Map.keys(map) -- [:__struct__]) == Enum.sort(keys)
 end

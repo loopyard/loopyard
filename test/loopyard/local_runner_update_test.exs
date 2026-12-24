@@ -61,8 +61,8 @@ defmodule Loopyard.LocalRunnerUpdateTest do
     was = Application.get_env(:loopyard, :build)
     on_exit(fn -> Application.put_env(:loopyard, :build, was) end)
     Application.put_env(:loopyard, :build, "srv-B")
-    bundle = Path.join(System.tmp_dir!(), "same-#{System.unique_integer([:positive])}.bundle")
-    on_exit(fn -> File.rm(bundle) end)
+    bundle = Path.join(System.tmp_dir!(), "same-#{System.unique_integer([:positive])}")
+    on_exit(fn -> File.rm_rf!(bundle) end)
     before = Application.get_env(:loopyard, :bundle)
 
     on_exit(fn ->

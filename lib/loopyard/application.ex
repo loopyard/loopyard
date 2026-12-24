@@ -414,8 +414,9 @@ defmodule Loopyard.Application do
   whether they changed (`Loopyard.Deploy.Manifest`).
   """
   def children(at) do
-    # Every machine brought up to date, one at a time. Last: nothing is
-    # started again with it.
+    # Several agents moved to one machine, one after another; and every
+    # machine brought up to date, one at a time. Last: they need everything
+    # above, and nothing is started again with them.
     [
       {Single, path: at.single, name: Loopyard.Single},
       {Phoenix.PubSub, name: Loopyard.PubSub},
@@ -460,7 +461,7 @@ defmodule Loopyard.Application do
       if(at.kernels, do: [{Loopyard.KernelLink, at.kernels}], else: []) ++
       [{Loopyard.Remote, at.remote}] ++
       if(at.local?, do: [Loopyard.RunnerLink, Loopyard.LocalRunner], else: []) ++
-      [Loopyard.Updates]
+      [Loopyard.Moves.Queue, Loopyard.Updates]
   end
 
   @doc "A server with every part, for `children/1` when there is none running."

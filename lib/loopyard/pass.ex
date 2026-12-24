@@ -37,7 +37,7 @@ defmodule Loopyard.Pass do
             # Why the machine at `at` is being let go as a failure, while
             # its agents are picked up.
             failing: nil,
-            # Machines passed over: id => "away", "waiting" or "busy".
+            # Machines passed over: id => "away", "waiting", "busy" or "work".
             passed: %{},
             # Machines it failed on: id => why.
             back: %{},
@@ -75,7 +75,7 @@ defmodule Loopyard.Pass do
       Enum.reject(
         pass.order,
         &(&1 in pass.moved or Map.has_key?(pass.back, &1) or
-            pass.passed[&1] in ["waiting", "busy"])
+            pass.passed[&1] in ["waiting", "busy", "work"])
       )
 
     {pass, turn} =
@@ -139,10 +139,11 @@ defmodule Loopyard.Pass do
   @doc """
   The machine being moved is let go untouched, for `why` (`"waiting"`: a
   person's answer would be cut; `"busy"`: an agent is mid-turn and nobody
-  pressed; `"away"`: its link dropped before anything was asked of it).
+  pressed; `"work"`: the same of work an agent has in the background; `"away"`: its link dropped before anything was asked of it).
   """
-  def pass_over(%__MODULE__{at: id} = pass, id, why) when why in ["waiting", "busy", "away"],
-    do: %{pass | passed: Map.put(pass.passed, id, why), at: nil, step: nil, since: nil}
+  def pass_over(%__MODULE__{at: id} = pass, id, why)
+      when why in ["waiting", "busy", "away", "work"],
+      do: %{pass | passed: Map.put(pass.passed, id, why), at: nil, step: nil, since: nil}
 
   def pass_over(pass, _id, _why), do: pass
 

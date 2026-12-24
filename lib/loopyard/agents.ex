@@ -42,6 +42,10 @@ defmodule Loopyard.Agent do
     # `%{"id" => id, "hash" => sha256 of the token, "at" => ms}`. The token
     # itself is shown once and never kept.
     watch: [],
+    # Set when it arrives on another machine with nothing running: what its
+    # coding agent is told with the next message (where it is now, and
+    # that tools and paths may differ). Cleared once said.
+    arrival_note: nil,
     # Held still while its machine is brought up to date
     # (`Loopyard.Agents.Pause.dump/1`), until it is picked up: nil otherwise.
     paused: nil
@@ -66,6 +70,29 @@ defmodule Loopyard.Agents do
   def subscribe(id), do: Loopyard.subscribe("agent:" <> id)
 
   def list, do: Agent |> Store.all() |> Enum.reject(& &1.archived)
+
+  @doc "The archived agents: no page shows them, and they have no process and no server."
+  def archived, do: Agent |> Store.all() |> Enum.filter(& &1.archived)
+
+  @doc """
+  Bring an archived agent back among the agents: its conversation is as it
+  was, and it starts with the next message, on the machine it is on now.
+  """
+  def unarchive(id) do
+    case get(id) do
+      %Agent{archived: true} = agent ->
+        Store.put(%{agent | archived: false})
+        Loopyard.broadcast("agents", {:agents, :changed})
+        :ok
+
+      %Agent{} ->
+        :ok
+
+      nil ->
+        {:error, "No such agent."}
+    end
+  end
+
   def get(id), do: Store.get(Agent, id)
 
   @doc """
@@ -207,6 +234,7 @@ defmodule Loopyard.Agents do
           waiting: false,
           online: Machines.attached?(machine_id),
           moving: nil,
+          moving_machine: nil,
           at: active_at(agent),
           queued: 0
         }
@@ -327,6 +355,79 @@ defmodule Loopyard.Agents do
   end
 
   @doc """
+  What continuing an agent on machine `to` would be, and whether it can
+  be made (`Loopyard.Moves.plan/3`): nothing is changed. `opts` may hold
+  `"path"` and `"chosen"`. Takes as long as measuring its folder does.
+  """
+  def move_plan(id, to, opts \\ %{}) do
+    case get(id) do
+      # Archived: nothing runs and nothing is open; what it worked in is
+      # read from its record.
+      %Agent{archived: true} = agent ->
+        touched = Loopyard.Moves.touched(Server.record_items(id), full_folder(agent))
+        Loopyard.Moves.plan(agent, to, Map.merge(%{"touched" => touched, "ports" => []}, opts))
+
+      %Agent{} = agent ->
+        case call(id, :move_facts) do
+          %{} = facts -> Loopyard.Moves.plan(agent, to, Map.merge(facts, opts))
+          _ -> %{"ok" => false, "problem" => "No such agent."}
+        end
+
+      nil ->
+        %{"ok" => false, "problem" => "No such agent."}
+    end
+  end
+
+  @doc """
+  Continue an agent on another machine, as `plan` says (`move_plan/3`).
+  One that is working is first asked to come to a stopping place and note
+  where it is (`:drain`; `:now` stops it as it is); one that is not is
+  moved at once. `:ok` once it is under way: `view/1` says how far it has
+  got (`move`).
+  """
+  def move_machine(id, plan, mode \\ :drain) when is_map(plan) and mode in [:drain, :now] do
+    case get(id) do
+      # It has no server to carry it: `Loopyard.Moves.move_archived/2`
+      # does, for the queue of moves (`Loopyard.Moves.Queue`).
+      %Agent{archived: true} ->
+        {:error, "It is archived. Archived agents are moved from the Move agents page."}
+
+      _ ->
+        call(id, {:move_machine, plan, mode})
+    end
+  end
+
+  @doc false
+  # A move that waited for its machine's update (`Loopyard.Agents.Server`):
+  # worked out again as things are now, the same choices, and begun. Said
+  # in the conversation if it can no longer be made.
+  def move_waited(id, plan, mode) do
+    opts =
+      %{"path" => plan["to_path"], "chosen" => plan["going"], "ride" => plan["ride"]}
+      |> Map.reject(fn {_key, value} -> is_nil(value) end)
+
+    again = move_plan(id, plan["to"], opts)
+
+    result =
+      if again["ok"] == true,
+        do: move_machine(id, again, mode),
+        else: {:error, again["problem"] || Loopyard.Moves.first_problem(again)}
+
+    with {:error, line} <- result do
+      call(id, {:move_not_begun, plan["to_name"], line})
+    end
+  end
+
+  @doc "Stop waiting for an agent that is finishing up before a move: stop it as it is."
+  def move_hurry(id), do: call(id, :move_hurry)
+
+  @doc "Cancel a move that has not been put in place yet: everything is put back."
+  def move_cancel(id), do: call(id, :move_cancel)
+
+  @doc "Put away what the page shows of a move that is over."
+  def move_seen(id), do: call(id, :move_seen)
+
+  @doc """
   Take back the person's message `n` and everything after it: they leave the
   conversation on screen and Claude's context, and the agent carries on from
   just before it (a fork of its session, cut there). What the removed turns
@@ -337,9 +438,11 @@ defmodule Loopyard.Agents do
   @doc """
   Hold an agent still for an update of its machine (`Loopyard.Agents.Pause`):
   `{:ok, word}` (`:draining`, `:held`), `:busy` (`:quiet`, and a turn is
-  running) or `{:error, why}`.
+  running) or `{:error, why}`. `why` is what it stops for, as its
+  conversation says it: "an update of Claude Code to 2.1.355".
   """
-  def pause(id, mode \\ :hand) when mode in [:hand, :quiet], do: call(id, {:pause, mode})
+  def pause(id, mode \\ :hand, why \\ nil) when mode in [:hand, :quiet],
+    do: call(id, {:pause, mode, why})
 
   @doc """
   Stop now: an agent whose turn is being let finish before an update is
@@ -479,6 +582,8 @@ defmodule Loopyard.Agents do
         {:ok, pid} <- [ensure(id)],
         do: GenServer.cast(pid, :attached)
 
+    # What a move that did not finish left to take away there.
+    Loopyard.Moves.attached(machine_id)
     :ok
   end
 

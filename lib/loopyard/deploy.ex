@@ -39,6 +39,10 @@ defmodule Loopyard.Deploy do
   # The asker gives up on a step itself before this (`Client`).
   @ask_ms 5_000
   @back_ms 30_000
+  # A program that has served this long is good: only then do the copies of
+  # earlier ones go (`LoopyardRunner.Programs`), so one that does not get
+  # that far finds the program before it as it left it.
+  @served_ms 10 * 60_000
 
   def start_link(opts), do: GenServer.start_link(__MODULE__, opts, name: __MODULE__)
 
@@ -73,14 +77,14 @@ defmodule Loopyard.Deploy do
         Logger.warning("new code cannot be taken as it runs: #{inspect(reason)}")
     end
 
-    {:ok, %{manifest: manifest, taking: nil}, {:continue, :started}}
+    {:ok, %{manifest: manifest, taking: nil, tidy: nil}, {:continue, :started}}
   end
 
   @impl true
   def handle_continue(:started, state) do
     Record.started(LoopyardRunner.Upgrade.own(), Snapshot.read(Loopyard.home()) || %{})
     Process.send_after(self(), :prove, @trial_ms)
-    {:noreply, state}
+    {:noreply, tidy_later(state)}
   end
 
   # The home's files, brought up to this build as it started, stay once
@@ -115,7 +119,17 @@ defmodule Loopyard.Deploy do
     {:noreply, state}
   end
 
-  def handle_info({:now, manifest}, state), do: {:noreply, %{state | manifest: manifest}}
+  def handle_info({:now, manifest}, state),
+    do: {:noreply, tidy_later(%{state | manifest: manifest})}
+
+  def handle_info({:tidy, ref}, %{tidy: ref} = state) do
+    spawn(fn ->
+      LoopyardRunner.Programs.prune(System.get_env("LOOPYARD_EXE"))
+      LoopyardRunner.Programs.tidy(Loopyard.path("runner"))
+    end)
+
+    {:noreply, %{state | tidy: nil}}
+  end
 
   # It crashed on the way: nothing is known of what runs now. The asker
   # sees its line close, and starts the server again.
@@ -128,6 +142,15 @@ defmodule Loopyard.Deploy do
   end
 
   def handle_info(_other, state), do: {:noreply, state}
+
+  # Counted from the last program taken. A checkout has none to tidy.
+  defp tidy_later(%{manifest: nil} = state), do: state
+
+  defp tidy_later(state) do
+    ref = make_ref()
+    Process.send_after(self(), {:tidy, ref}, @served_ms)
+    %{state | tidy: ref}
+  end
 
   defp accept(listener, me) do
     case :gen_tcp.accept(listener) do

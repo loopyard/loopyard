@@ -173,7 +173,7 @@ defmodule LoopyardRunner.WireMeter do
   """
   def report(peer) do
     machine = Loopyard.Wire.Shapes.protocol()
-    kernel = LoopyardKernel.protocol()
+    kernel = LoopyardLink.protocol()
 
     machine_figures =
       case peer && safe_info(peer) do

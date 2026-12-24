@@ -44,7 +44,8 @@ defmodule Loopyard.Deploy.Manifest do
   Write the manifest of the release assembled in `release.path`. Options:
   `ours` (our applications), `sources` (`%{app => folder}` of the
   dependencies), `root` (the project's folder), `build` (mix's build folder,
-  whose code still has its debug information) and `launcher` (its text).
+  whose code still has its debug information), `launcher` (its text) and
+  `entitlements` (what macOS lets the runtime do, or nil).
   """
   def cut(release, opts) do
     releases = Path.join([release.path, "releases", release.version])
@@ -69,7 +70,7 @@ defmodule Loopyard.Deploy.Manifest do
           %{
             "erts" => to_string(release.erts_version),
             "elixir" => System.version(),
-            "launcher" => digest(flags(opts.launcher))
+            "launcher" => digest({flags(opts.launcher), opts[:entitlements]})
           },
           Map.new(system, &{Atom.to_string(&1), system(lib.(&1), release.applications[&1][:vsn])})
         ),
@@ -92,8 +93,14 @@ defmodule Loopyard.Deploy.Manifest do
     }
   end
 
+  @doc false
   # How the launcher starts the VM, which a running one was started with.
-  defp flags(launcher), do: launcher |> String.split("\nexec \"$root") |> List.last()
+  # The rest of it (unpacking, a runner's trial) is nothing to a server that
+  # runs. A launcher it cannot be found in is not packed.
+  def flags(launcher) do
+    [_, flags] = Regex.split(~r/\n(?=exec [^\n]*"\$root\/erts-)/, launcher)
+    flags
+  end
 
   # Erlang's and Elixir's own: their version, and their native libraries.
   defp system(dir, vsn) do
@@ -271,11 +278,13 @@ defmodule Loopyard.Deploy.Manifest do
       "converts" => declared.converts,
       "keys" =>
         if(is_list(declared.keys),
-          do: declared.keys |> Enum.map(&Atom.to_string/1) |> Enum.sort(),
+          do: Enum.sort(Enum.map(declared.keys, &Atom.to_string/1) ++ inner(declared.inner)),
           else: Atom.to_string(declared.keys)
         )
     }
   end
+
+  defp inner(inner), do: for({key, keys} <- inner, k <- keys, do: "#{key}.#{k}")
 
   # --- the same thing said the same way ---
 

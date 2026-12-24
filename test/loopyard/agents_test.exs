@@ -535,6 +535,37 @@ defmodule Loopyard.AgentsTest do
     assert Process.alive?(pid)
   end
 
+  # On a real machine, 2026-12-24: a line printed as the link came back was
+  # taken before the ones held while it was down, which were then let go.
+  test "a line that comes ahead of the ones held while the link was down loses none", ctx do
+    agent = agent(ctx)
+    :ok = Agents.send_message(agent.id, "hello")
+    ready(agent.id)
+
+    [{pid, _}] = Registry.lookup(Loopyard.Agents.Registry, agent.id)
+    %{proc: proc, seq: seq} = :sys.get_state(pid)
+    say = &GenServer.cast(pid, {:runner, {:output, proc, seq + &1, "said #{&1}"}})
+    said = fn -> agent.id |> log() |> then(&Regex.scan(~r/said (\d+)/, &1)) end
+    nth = fn -> :sys.get_state(pid).seq - seq end
+
+    say.(4)
+    say.(5)
+    assert nth.() == 0
+    for n <- 1..5, do: say.(n)
+    assert nth.() == 5
+    assert for([_, n] <- said.(), do: String.to_integer(n)) == [1, 2, 3, 4, 5]
+
+    # Some the runner let go of itself: what it still has is taken.
+    say.(12)
+    assert nth.() == 5
+    for n <- 9..13, do: say.(n)
+    assert nth.() == 13
+  end
+
+  defp log(id), do: File.read!(Loopyard.path(["agents", id, "log.jsonl"]))
+
+  # The same with every line counted, in a process that is not there to be
+  # asked: what is on its way already behind the first is passed over too.
   test "a line ahead of missing ones waits for them, and is taken alone only when they are gone",
        ctx do
     agent = agent(ctx)
@@ -542,11 +573,10 @@ defmodule Loopyard.AgentsTest do
     ready(agent.id)
 
     [{pid, _}] = Registry.lookup(Loopyard.Agents.Registry, agent.id)
-    # The real runner would answer for lines it never said.
     LoopyardRunner.Proc.stop(:sys.get_state(pid).proc)
     eventually(fn -> :sys.get_state(pid).proc == nil end, "its process ended")
     proc = "stand-in-1"
-    :sys.replace_state(pid, &%{&1 | proc: proc, seq: 6, gap: nil})
+    :sys.replace_state(pid, &%{&1 | proc: proc, seq: 6, ahead: nil})
     line = fn n -> GenServer.cast(pid, {:runner, {:output, proc, n, "line #{n}"}}) end
     seq = fn -> :sys.get_state(pid).seq end
 
@@ -556,15 +586,14 @@ defmodule Loopyard.AgentsTest do
     assert seq.() == 6
     for n <- 7..13, do: line.(n)
     assert seq.() == 13
-    assert :sys.get_state(pid).gap == nil
+    assert :sys.get_state(pid).ahead == nil
 
-    # Gone for good: what there is is taken after a few seconds.
+    # Gone for good: asked for, and what comes begins with this one again.
     line.(20)
     assert seq.() == 13
-    eventually(fn -> :sys.get_state(pid).gap == :take end, "it gives up on them")
     line.(20)
     assert seq.() == 20
-    assert :sys.get_state(pid).gap == nil
+    assert :sys.get_state(pid).ahead == nil
   end
 
   test "a line the server cannot read is set aside, said so, and not sent again", ctx do

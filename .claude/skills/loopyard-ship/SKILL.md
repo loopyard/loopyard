@@ -51,7 +51,7 @@ bin/live rollback        # the build before this one, back on :4040
   on, in about eleven seconds, ten of them a trial. It goes back by itself
   when a callback raises, a page does not answer or a link drops; the
   command then fails and nothing was cut. A build that changed a
-  dependency, config, the supervision tree, Erlang, Keel or the deploy
+  dependency, config, the supervision tree, Erlang, the boot layer or the deploy
   itself is a restart, and the command says which. There is nothing to
   choose, and no flag.
 - **When you change what a long-lived process holds** (the keys of its state,

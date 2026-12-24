@@ -73,6 +73,21 @@ defmodule Loopyard.Deploy.ManifestTest do
     assert "id" in fields and "name" in fields
   end
 
+  test "the shape of a map a state holds counts as the state's" do
+    more = String.replace(@text, "keys: [:a]", "keys: [:a], inner: [a: [:x, :y]]")
+    assert facts(more)["state"]["keys"] == ["a", "a.x", "a.y"]
+  end
+
+  test "of the launcher only how it starts the server's VM counts" do
+    text = File.read!("rel/launcher.sh")
+    flags = Manifest.flags(text)
+    assert flags =~ "+fnu" and flags =~ "standard_io_encoding"
+    assert Manifest.flags(String.replace(text, "#!/bin/sh", "#!/bin/sh\n# more")) == flags
+    refute Manifest.flags(String.replace(text, "+fnu", "+fnl")) == flags
+    # One it cannot be found in is not packed.
+    assert_raise MatchError, fn -> Manifest.flags("echo no") end
+  end
+
   test "its role, its state version and its struct" do
     assert %{
              "roles" => ["GenServer"],

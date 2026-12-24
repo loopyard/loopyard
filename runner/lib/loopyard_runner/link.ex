@@ -197,8 +197,6 @@ defmodule LoopyardRunner.Link do
       # `Tether.watch/1` (its messages carry it).
       peer: nil,
       on: nil,
-      # The processes whose output goes over this connection (`passes/2`).
-      flowing: MapSet.new(),
       watch: nil,
       up: false,
       # Since when it has been dialling the way it is on without being up.
@@ -241,13 +239,7 @@ defmodule LoopyardRunner.Link do
   def arrived(term, peer), do: GenServer.cast(peer.assigns[:link] || __MODULE__, {:arrived, term})
 
   @impl true
-  def handle_cast({:push, term}, state) do
-    case passes(state.flowing, term) do
-      {:send, flowing} -> {:noreply, send_term(%{state | flowing: flowing}, term)}
-      {:keep, flowing} -> {:noreply, %{state | flowing: flowing}}
-    end
-  end
-
+  def handle_cast({:push, term}, state), do: {:noreply, send_term(state, term)}
   def handle_cast({:arrived, term}, state), do: {:noreply, act(term, state)}
 
   @impl true
@@ -260,6 +252,8 @@ defmodule LoopyardRunner.Link do
   end
 
   def handle_info(:connect, state), do: {:noreply, state}
+
+  def handle_info(:promote, state), do: {:noreply, promote(state)}
 
   def handle_info(:look_for_updates, state) do
     Process.send_after(self(), :look_for_updates, @look_ms)
@@ -712,25 +706,7 @@ defmodule LoopyardRunner.Link do
   end
 
   # Linked directly: that address is tried first from now on.
-  defp attached(state),
-    do: %{state | flowing: MapSet.new()} |> direct_worked() |> greet()
-
-  @doc false
-  # Whether what a process pushes goes over this connection. On a new one
-  # the server says from which line each process is to go on (`:resume`),
-  # and until the process has begun there (`:flowing`, before its first line
-  # again) what it prints is only kept: a line that went ahead of the older
-  # ones would be acknowledged for them too, and they would be lost
-  # (2026-12-24: five lines of an agent, as its runner was replaced).
-  def passes(flowing, {:flowing, id}), do: {:keep, MapSet.put(flowing, id)}
-
-  def passes(flowing, {:output, id, _seq, _line}), do: {held(flowing, id), flowing}
-
-  def passes(flowing, {:exited, id, _seq, _status, _tail}), do: {held(flowing, id), flowing}
-
-  def passes(flowing, _term), do: {:send, flowing}
-
-  defp held(flowing, id), do: if(MapSet.member?(flowing, id), do: :send, else: :keep)
+  defp attached(state), do: state |> direct_worked() |> greet()
 
   # Asking through the relay again after being turned away: the server's
   # answer says whether it is in (`{:relay_at, _}` when let in), so the log
@@ -816,6 +792,28 @@ defmodule LoopyardRunner.Link do
     if Proc.here?(id),
       do: send_term(state, {:peeked, id, ref, Peek.tail(path)}),
       else: send_term(state, {:gone, id})
+  end
+
+  # A question about packing a folder or unpacking one here
+  # (`LoopyardRunner.Pack.ask/2`): answered when it is worked out, which
+  # for a big folder takes a while, so not in this process.
+  defp act({:pack, ref, op, params}, state) do
+    link = self()
+
+    Task.start(fn ->
+      answer =
+        try do
+          LoopyardRunner.Pack.ask(op, params)
+        rescue
+          error -> %{"ok" => false, "why" => Exception.message(error)}
+        catch
+          _, _ -> %{"ok" => false, "why" => "It could not be worked out."}
+        end
+
+      GenServer.cast(link, {:push, {:packed, ref, answer}})
+    end)
+
+    state
   end
 
   # Files a person attached, kept for what runs here to open. Nothing is
@@ -926,24 +924,14 @@ defmodule LoopyardRunner.Link do
 
   defp act({:restart, _build, _how}, state), do: state
 
-  # The server saw this build attach: if it is on trial, it is the program now.
+  # The server saw this build attach. It says so within a second, and a
+  # program that ends soon after is to be gone back from: on trial, it is
+  # the program once it has stayed up for a while. (The trial's own end is
+  # minutes away, `LoopyardRunner.Upgrade`.)
   defp act({:build_good, build}, %{build: build} = state) do
-    if upgradable?(state) and LoopyardRunner.Upgrade.on_trial?(state.exe, build) do
-      case LoopyardRunner.Upgrade.promote(state.exe) do
-        :ok ->
-          Logger.info(
-            "runner: the server acknowledged build #{build}; it is this machine's program now " <>
-              "(the one before is kept as #{LoopyardRunner.Upgrade.previous(state.exe)})"
-          )
-
-          send_term(state, {:update, %{}})
-
-        {:error, text} ->
-          Logger.warning("runner: build #{build} was acknowledged, but #{text}")
-          state
-      end
-    else
-      state
+    case Application.get_env(:loopyard_runner, :settle_ms, 30_000) do
+      0 -> promote(state)
+      ms -> Process.send_after(self(), :promote, ms) && state
     end
   end
 
@@ -973,6 +961,9 @@ defmodule LoopyardRunner.Link do
     # Its shells end with it; its agents' processes end as the program
     # stops (`LoopyardRunner.Program.gone/2`).
     LoopyardRunner.Shell.end_all()
+    # What a move was writing here goes too: nobody is left to ask for it
+    # to be taken away, and nothing half-arrived stays on this disk.
+    LoopyardRunner.Pack.sweep()
     if gone = state.gone, do: Task.start(fn -> gone.(server) end)
     state |> stop() |> Map.merge(%{removed: true, on: nil, trial: nil})
   end
@@ -1192,7 +1183,8 @@ defmodule LoopyardRunner.Link do
            state.build,
            upgrade.build,
            upgrade.sha,
-           state.deadline_s
+           state.deadline_s,
+           LoopyardRunner.UnderKernel.linked?()
          ) do
       :ok ->
         if state.kept.() do
@@ -1355,4 +1347,40 @@ defmodule LoopyardRunner.Link do
   defp put_fact(facts, key, value), do: Map.put(facts, key, value)
 
   defp now, do: System.monotonic_time(:millisecond)
+
+  @again_ms 5_000
+
+  defp promote(%{build: build} = state) do
+    if upgradable?(state) and LoopyardRunner.Upgrade.on_trial?(state.exe, build) do
+      if LoopyardRunner.Upgrade.waits_for(state.exe) do
+        Process.send_after(self(), :promote, @again_ms)
+        state
+      else
+        promoted(state)
+      end
+    else
+      state
+    end
+  end
+
+  defp promoted(%{build: build} = state) do
+    case LoopyardRunner.Upgrade.promote(state.exe) do
+      :ok ->
+        Logger.info(
+          "runner: the server acknowledged build #{build}; it is this machine's program now " <>
+            "(the one before is kept as #{LoopyardRunner.Upgrade.previous(state.exe)})"
+        )
+
+        # Only now: what this machine would have gone back to until here
+        # was not touched.
+        exe = state.exe
+        Task.start(fn -> LoopyardRunner.Programs.clean(exe) end)
+
+        send_term(state, {:update, %{}})
+
+      {:error, text} ->
+        Logger.warning("runner: build #{build} was acknowledged, but #{text}")
+        state
+    end
+  end
 end

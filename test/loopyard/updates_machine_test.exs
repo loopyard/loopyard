@@ -280,4 +280,100 @@ defmodule Loopyard.UpdatesMachineTest do
     assert Enum.any?(items(agent.id, :note), &(&1.text =~ "it did not settle in time"))
     eventually(fn -> answers(agent.id) != [] end, "the agent carrying on", 800)
   end
+
+  describe "only what has to start again is stopped" do
+    # The server offers the machine another program, and the machine says
+    # its processes are `kept` or not.
+    defp offered(ctx) do
+      downloads = Loopyard.path("downloads")
+      File.mkdir_p!(downloads)
+      served = Path.join(downloads, LoopyardRunner.Update.build_name())
+      File.write!(served, "#!/bin/sh\nid=\"srv-B\"\nexit 0\n")
+      on_exit(fn -> File.rm(served) end)
+      facts = %{"build" => "run-A", "program" => LoopyardRunner.Update.build_name()}
+      Machines.learned(ctx.machine.id, &Map.merge(&1, facts))
+      eventually(fn -> match?(%{software: %{}}, Machine.look(ctx.machine.id)) end, "being behind")
+    end
+
+    defp vitals(ctx, rows) do
+      Machines.vitals(ctx.machine.id, %{"procs" => rows})
+      m = fn -> Enum.find(Machines.list(), &(&1.machine.id == ctx.machine.id)) end
+      eventually(fn -> m.().vitals["procs"] == rows end, "its vitals")
+    end
+
+    defp row(agent, more), do: Map.merge(%{"id" => Agents.proc_id(Agents.get(agent.id))}, more)
+
+    defp idle(ctx) do
+      agent = agent(ctx)
+      :ok = Agents.send_message(agent.id, "hello")
+      eventually(fn -> status(agent.id).phase == :ready end, "the agent ready", 800)
+      agent
+    end
+
+    test "a switch every keeper carries stops nobody, by hand too, working or not", ctx do
+      behind(ctx)
+      busy = working(ctx, "slow build")
+      still = idle(ctx)
+      offered(ctx)
+      vitals(ctx, [row(busy, %{"kept" => true}), row(still, %{"kept" => true, "keeper" => 1})])
+
+      assert %{stops: [], stays: [_, _], cut: 0} = Machine.plan(ctx.machine.id)
+      assert Machine.ready?(ctx.machine.id)
+      assert Machine.quiet?(ctx.machine.id)
+      assert :ok = Machine.drain(ctx.machine.id, :hand)
+      assert status(busy.id).phase == :working and status(busy.id)[:update] == nil
+      assert status(still.id)[:update] == nil
+      assert Machine.drained?(ctx.machine.id)
+    end
+
+    test "only the one no keeper carries is stopped, and the machine says how many it would cut",
+         ctx do
+      behind(ctx)
+      kept = idle(ctx)
+      loose = idle(ctx)
+      offered(ctx)
+      vitals(ctx, [row(kept, %{"kept" => true}), row(loose, %{"kept" => false})])
+
+      id = loose.id
+      assert %{stops: [%{id: ^id, why: why}], cut: 1} = Machine.plan(ctx.machine.id)
+      assert why =~ "an update of its machine to Loopyard srv-B"
+      assert Machine.waits_on(ctx.machine.id) == {:cut, 1}
+      refute Machine.ready?(ctx.machine.id)
+
+      assert :ok = Machine.drain(ctx.machine.id, :hand)
+      eventually(fn -> status(loose.id)[:update] == :held end, "it being held", 800)
+      assert status(kept.id)[:update] == nil and status(kept.id).phase == :ready
+      Machine.pick_up(ctx.machine.id)
+    end
+
+    test "a keeper the new runner no longer speaks with has to change: its agent is stopped",
+         ctx do
+      behind(ctx)
+      agent = idle(ctx)
+      offered(ctx)
+      vitals(ctx, [row(agent, %{"kept" => true, "keeper" => 999})])
+      assert %{stops: [_], cut: 1} = Machine.plan(ctx.machine.id)
+      refute Machine.ready?(ctx.machine.id)
+    end
+
+    test "up to date: Update does nothing to anyone there", ctx do
+      behind(ctx)
+      busy = working(ctx, "slow build")
+      proc = Agents.proc_id(Agents.get(busy.id))
+      :ok = Updates.update_all()
+      until_pass(&(&1.state == :done), "the pass being done")
+      assert Agents.proc_id(Agents.get(busy.id)) == proc
+      assert status(busy.id).phase == :working and answers(busy.id) == []
+      assert Updates.history(ctx.machine.id, 1) |> Enum.all?(&(&1["until"] != nil))
+    end
+
+    test "a newer version than the one named, or one never said, is no reason to stop", ctx do
+      old = behind(ctx)
+      agent = idle(ctx)
+      versions_here(ctx, %{"2.1.346" => old, "2.1.340" => claude_saying("2.1.340")})
+      AgentVersions.released("claude", {:ok, "2.1.340"})
+      assert %{stops: [], stays: [%{id: id}]} = Machine.plan(ctx.machine.id)
+      assert id == agent.id
+    end
+  end
 end

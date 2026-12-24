@@ -255,6 +255,8 @@ defmodule LoopyardWeb.AgentLive do
       effort_now: effort_now,
       going: view.going,
       proposals: Enum.map(view[:proposals] || [], &proposal_expiry/1),
+      # A move to another machine, as it happens (`Loopyard.Moves`).
+      move: view[:move],
       spent: view.spent,
       # A window left open says what its agent is doing in its tab.
       page_title: "#{view.agent.name} · #{view.status |> status_words() |> elem(0)}"
@@ -666,6 +668,15 @@ defmodule LoopyardWeb.AgentLive do
         socket,
         Agents.move(socket.assigns.id, to, String.to_existing_atom(mode))
       )
+
+  def handle_event("move_cancel", _params, socket),
+    do: act(socket, Agents.move_cancel(socket.assigns.id))
+
+  def handle_event("move_hurry", _params, socket),
+    do: act(socket, Agents.move_hurry(socket.assigns.id))
+
+  def handle_event("move_seen", _params, socket),
+    do: act(socket, Agents.move_seen(socket.assigns.id))
 
   def handle_event("reconnect_tools", params, socket),
     do: act(socket, Agents.reconnect_tools(socket.assigns.id, params["generation"]))
@@ -1300,6 +1311,11 @@ defmodule LoopyardWeb.AgentLive do
       </div>
       <%!-- A window showing a single turn has no composer. --%>
       <:foot :if={not @alone}>
+        <%!-- A move to another machine, its steps as they happen: over the
+        box, where what the agent is doing is looked for. --%>
+        <div :if={assigns[:move]} class="chat-column pb-near">
+          <LoopyardWeb.MoveParts.move_steps move={@move} />
+        </div>
         <.asks :if={assigns[:asks] not in [nil, []] and not @alone} asks={@asks} id={@id} />
         <%!-- What Claude waits on the person to allow takes the box's place
         until it is answered: Claude is paused on it, and nothing else here
@@ -2224,6 +2240,19 @@ defmodule LoopyardWeb.AgentLive do
             working={@status.phase == :working}
             popover={"inference-" <> @at <> "-pop"}
           />
+          <%!-- The machine it runs on is changed on a page of its own. --%>
+          <.menu_group>
+            <.menu_item
+              id={"inference-" <> @at <> "-move"}
+              href={~p"/agents/#{@agent.id}/move"}
+              data-phx-link="redirect"
+              data-phx-link-state="push"
+              data-shell="sheet"
+            >
+              <:icon><.line_icon name={:laptop} class="size-4" weight="2" /></:icon>
+              Continue on another machine
+            </.menu_item>
+          </.menu_group>
           <%!-- The account's own page: its limits and every agent on it. --%>
           <.menu_group>
             <.menu_item

@@ -18,6 +18,21 @@ defmodule Loopyard.SnapshotTest do
     end
   end
 
+  # The runner's folder is in the home of a server with a machine of its
+  # own. Its formats are the boot layer's (`Keel.State`), never a server's.
+  test "no migrate step of the server touches a machine's files" do
+    {:ok, modules} = :application.get_key(:loopyard, :modules)
+    steps = for m <- modules, match?(["Loopyard", "Format", _], Module.split(m)), do: m
+    assert steps != []
+
+    for step <- steps,
+        Code.ensure_loaded?(step) and function_exported?(step, :touches, 0),
+        path <- step.touches() do
+      first = path |> Path.split() |> hd()
+      refute first == "runner" or first =~ ~r/[*?\[{]/, "#{inspect(step)} touches #{path}"
+    end
+  end
+
   defmodule Undoes do
     defdelegate touches, to: Loud
     defdelegate run(home), to: Loud

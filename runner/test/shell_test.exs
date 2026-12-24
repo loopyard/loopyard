@@ -227,28 +227,33 @@ defmodule LoopyardRunner.ShellTest do
              "awake" => "unsupported",
              "shell" => "unsupported",
              "screen" => "unsupported",
-             "screen-viewer" => "unsupported"
+             "screen-viewer" => "unsupported",
+             "pack" => "unsupported"
            }
 
     assert {:error, {:refused, :unsupported}} = shell(server, "t6")
   end
 
-  test "Windows and unknown systems compose no abilities; macOS a shell, a screen, a viewer and staying awake, Linux a shell, a viewer and staying awake" do
+  test "Windows and unknown systems compose no abilities but a pack driver that says it cannot; macOS a shell, a screen, a viewer, staying awake and packing, Linux the same without a screen" do
     alias LoopyardRunner.Systems
-    assert Systems.for_os({:win32, :nt}).abilities() == %{}
-    assert Systems.for_os({:unix, :freebsd}).abilities() == %{}
+    cannot = %{"pack" => {:pack, LoopyardRunner.Pack.Driver.Windows}}
+    assert Systems.for_os({:win32, :nt}).abilities() == cannot
+    assert Systems.for_os({:unix, :freebsd}).abilities() == cannot
+    refute LoopyardRunner.Pack.Driver.Windows.available?()
 
     assert Systems.for_os({:unix, :darwin}).abilities() == %{
              "shell" => LoopyardRunner.Shell.Pty,
              "screen" => {:port, 5900},
              "screen-viewer" => {:viewer, LoopyardRunner.Opener.MacOS},
-             "awake" => {:hold, LoopyardRunner.Awake.Caffeinate}
+             "awake" => {:hold, LoopyardRunner.Awake.Caffeinate},
+             "pack" => {:pack, LoopyardRunner.Pack.Driver.Posix}
            }
 
     assert Systems.for_os({:unix, :linux}).abilities() == %{
              "shell" => LoopyardRunner.Shell.Pty,
              "screen-viewer" => {:viewer, LoopyardRunner.Opener.Linux},
-             "awake" => {:hold, LoopyardRunner.Awake.SystemdInhibit}
+             "awake" => {:hold, LoopyardRunner.Awake.SystemdInhibit},
+             "pack" => {:pack, LoopyardRunner.Pack.Driver.Posix}
            }
   end
 

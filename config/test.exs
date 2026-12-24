@@ -21,6 +21,11 @@ config :loopyard,
   check_accounts: false
 
 config :logger, level: :warning
+
+# What a machine takes is good as soon as it is said to be (`Keel.Stack`,
+# `LoopyardRunner.Link`); the tests of that wait set their own.
+config :keel, settle_ms: 0
+config :loopyard_runner, settle_ms: 0
 config :phoenix, :plug_init_mode, :runtime
 
 # Opening the page to add an account does not start `claude setup-token`.
@@ -61,6 +66,16 @@ config :loopyard, harness_every_ms: false
 
 # A terminal whose page went away ends this long after, not 30 s.
 config :loopyard, terminal_away_ms: 400
+
+# Claude Code's own folder as the runner in this VM sees it: a move carries
+# session records from and to it, and a test never reads or writes the
+# real one of whoever runs the tests.
+config :loopyard_runner,
+  claude_dir: Path.join(System.tmp_dir!(), "loopyard-test-claude-#{System.pid()}")
+
+# The machines of a test share one disk, so a worktree's repository "on the
+# new machine" would be the one it leaves. Tests of joining turn this on.
+config :loopyard_runner, pack_git: false
 
 # Machines take this server's runner code as they attach, as the tests of
 # each way of taking it expect: the roll that gives each machine its turn
