@@ -444,6 +444,23 @@ defmodule Loopyard.UpdatesTest do
       assert [^pass] = Updates.history(name, "a", 5)
     end
 
+    # Found with the real CLIs: the version was on the machine already and
+    # only its agents were on the old one, so once they were stopped it was
+    # behind on nothing, and the history could not name what it took.
+    test "what it took is named, also where only its agents were behind", ctx do
+      behind = machine(["Loopyard 2", "Claude Code 9"])
+      name = start(ctx, %{"a" => Map.merge(behind, %{drained: false})})
+      :ok = Updates.update(name, "a", "Ana")
+      assert_receive {:drain, "a", :hand}
+      Fake.set("a", %{behind: ["Loopyard 3"], drained: true})
+      until(fn -> pass(name).state == :done end, "the pass being done")
+
+      assert [%{"steps" => steps}] = Updates.history(name, "a", 5)
+
+      assert %{"to" => "Loopyard 3, Claude Code 9"} =
+               Enum.find(steps, &(&1["step"] == "switch"))
+    end
+
     test "a pass that stopped says where and why", ctx do
       name = start(ctx, %{"a" => Map.put(machine(), :proof, {:failed, "It does not run."})})
       :ok = Updates.update(name, "a", "Ana")

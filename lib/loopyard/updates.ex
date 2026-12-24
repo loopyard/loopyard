@@ -627,16 +627,28 @@ defmodule Loopyard.Updates do
   # A step begins on machine `id`, with what it is for, and, of a drain,
   # whom it stops and whom it does not.
   defp begin_step(state, id, step) do
-    look = state.looks[id]
+    behind = (state.looks[id] || %{behind: []}).behind
+
+    # Its agents drained, a machine may be behind on nothing any more: the
+    # version was there, and only they were on the old one. It takes what
+    # it was behind on as the drain began, or a newer one of the same.
+    takes =
+      if step == "switch",
+        do: Enum.uniq_by(behind ++ History.behind(state.history, id), &without_version/1),
+        else: behind
 
     facts = %{
       "name" => state.steps.name(id),
-      "to" => if(step == "switch" && look && look.behind != [], do: Enum.join(look.behind, ", ")),
+      "behind" => behind,
+      "to" => if(step == "switch" && takes != [], do: Enum.join(takes, ", ")),
       "agents" => if(step == "drain", do: agents(state.steps.plan(id)), else: [])
     }
 
     noted(state, History.step(state.history, id, step, now(), facts))
   end
+
+  # "Claude Code 2.1.357" is another "Claude Code 2.1.346".
+  defp without_version(piece), do: String.replace(piece, ~r/ \S+$/, "")
 
   defp agents(plan) do
     for {stopped, list} <- [{true, plan.stops}, {false, plan.stays}], agent <- list do

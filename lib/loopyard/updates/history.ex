@@ -11,7 +11,7 @@ defmodule Loopyard.Updates.History do
 
   A pass is `%{"by", "who", "machines", "at", "until", "result", "why",
   "steps"}`; a step `%{"machine", "name", "step", "to", "at", "until",
-  "result", "agents"}`, where `step` is `drain`, `switch`, `pick_up` or
+  "result", "agents", "behind"}`, where `step` is `drain`, `switch`, `pick_up` or
   `skip` (passed over), and `agents` (of a drain) are `%{"id", "name",
   "stopped", "why", "how"}`. Times are unix seconds.
   """
@@ -86,6 +86,15 @@ defmodule Loopyard.Updates.History do
         {[%{pass | "steps" => Enum.take([new | pass["steps"]], @steps)} | rest], lines}
     end
   end
+
+  @doc "What machine `id` was behind on as its drain in the pass going on began."
+  def behind([%{"steps" => steps} | _], id) do
+    Enum.find_value(steps, [], fn s ->
+      s["machine"] == id && s["step"] == "drain" && (s["behind"] || [])
+    end)
+  end
+
+  def behind(_history, _id), do: []
 
   @doc "The step going on is over with `result`: a line of the log, with all it did."
   def close(history, result, now, how \\ %{})

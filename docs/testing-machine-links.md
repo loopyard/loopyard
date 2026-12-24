@@ -615,12 +615,26 @@ the owner's `~/.claude` or `~/.codex`.
    name a version the machine does not have and press Update all
    machines: "Letting 1 agent finish its turn" with Stop now; pressed,
    the record has the interrupt, the note asked for, "Stopped for an
-   update of its machine. The agent left a note first.", a start with
+   update of Claude Code to <version>. The agent left a note first.", a start with
    `resume: true` on the new version in the same session, and "the
    update is done". 1 holds again.
 5. **The runner's own code.** I 5 with these agents on the server's own
    machine and on a joined one, one of them mid-turn: afterwards no new
    start in any record, and 1 holds for each.
+6. **Whom an update stops.** Two builds that differ in one line of the
+   runner, agents on both machines, one with a sub-agent in the
+   background (`use agent N`), one in a `slow` turn. Start the server on the other build, and again press
+   Update all machines (Machines, Software) before the roll begins:
+   "nobody stopped" in the log, the same process ids after.
+7. **An update by itself waits.** Name another version with the
+   machine's `since` in `updates.json` a day back: "Waiting for a
+   sub-agent of api, running for 2 min" on the list, the machine's page
+   and Home, nothing drained; once the sub-agent ends, the agent moves
+   between its turns.
+8. **By hand, with a sub-agent going.** The question names the agent and
+   its sub-agent; only that agent gets a new process; its record says
+   "Stopped in the background: …", and on the new version it calls
+   SendMessage, which answers "Resuming agent …".
 
 ## In the automated suite
 
@@ -738,4 +752,6 @@ loopback.
 | 2026-12-23 | G 10 reloaded meanwhile | pass | the page reloaded 14 s after the server came back: "asked for again … from byte 0", the screen drawn again from the keeper's history, `top` (pid 20777 under the same shell) running on; a tab whose shell had ended opened a new one without a word |
 | 2026-12-23 | I 6, put right | found, fixed | started again on the good build: all three "up to date", but the machine that had gone back still said "Went back to 2.0.0-dev (069379d0)" in amber, of the software that was by then the right one (fixed in `SoftwareLine`: gone back to what the server offers now is at rest; by a test, not run again for real) |
 | 2026-12-23 | `server stop --agents` | found, fixed | it said "Loopyard and this machine's agents have stopped" while the three real agents ran on under their keepers (fixed: `LocalRunner.end_kept/1`; run against that same folder it ended the 3 keepers and all 11 processes under them) |
-
+| 2026-12-24 | J 6 whom an update stops | fail, fixed, pass | real Claude Code 2.1.346 and 2.1.357 and Codex 2.16.1, a throwaway server on 6950, its own machine (3 agents) and one with a kernel (2): four rolls and two presses with new runner code, all with the same process ids. The first press never finished on the machine with a kernel: it was told to switch to a bundle it had not been offered (fixed, `KernelLink.now/1`; the next took 1 s). With both the bundle and a version waiting there, only the agent on the old version stopped |
+| 2026-12-24 | J 7 an update by itself waits | pass | behind for 25 hours: waited on api's sub-agent and on site's turn; released, api moved from 2.1.346 to 2.1.357 between turns within the minute |
+| 2026-12-24 | J 8 by hand, with a sub-agent going | pass | named in the question; docs and web kept their processes; api left its note after 61 s, and on 2.1.357 its sub-agent was resumed in the same session |

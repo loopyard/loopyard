@@ -51,6 +51,30 @@ defmodule LoopyardWeb.MachineUpdatePageTest do
     assert line(view) == "Behind: Loopyard srv-B. Waiting to hear what it runs"
   end
 
+  test "behind for a day, it is a line on an owner's Home, and on no member's", ctx do
+    Application.put_env(:loopyard, :update_after_ms, 1_000)
+    on_exit(fn -> Application.delete_env(:loopyard, :update_after_ms) end)
+    attach(ctx, nil)
+    {:ok, home, _} = live(ctx.conn, "/home")
+    mine = "#home-behind-" <> ctx.mac.id
+
+    eventually(
+      fn ->
+        Loopyard.Updates.look()
+        has_element?(home, mine, "#{ctx.mac.name} is behind on Loopyard srv-B")
+      end,
+      "Home's line",
+      400
+    )
+
+    assert has_element?(home, ~s|#{mine}[href="/machines/#{ctx.mac.id}"]|)
+
+    {:ok, member, _} =
+      live(Loopyard.TestSession.conn(build_conn(), "Ana", "member"), "/home")
+
+    refute has_element?(member, "#home-behind")
+  end
+
   test "taking it, and switching, are one calm line", ctx do
     attach(ctx, %{
       "state" => "taking",
