@@ -1912,6 +1912,19 @@ defmodule LoopyardWeb.MachinesLive do
             editing={@editing}
           />
         </.section>
+        <.section :if={@owner?} label="Its agents" gutter>
+          <.note small>
+            Too much on {@m.machine.name}? Agents can carry on on another machine: their folders
+            are copied whole, and the ones here are left as they are.
+          </.note>
+          <.text_link
+            id="machine-move-agents"
+            navigate={~p"/moves?from=#{@m.machine.id}"}
+            data-shell="sheet"
+          >
+            Move agents to another machine
+          </.text_link>
+        </.section>
         <.section :if={@owner? and !@m.machine.local} label="Set up again" gutter>
           <.note small>
             Set it up again from nothing, or moved it to new hardware? Run this command there. It

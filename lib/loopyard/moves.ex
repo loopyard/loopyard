@@ -242,9 +242,19 @@ defmodule Loopyard.Moves do
       end
 
     going = units |> Enum.filter(& &1["chosen"]) |> outermost()
-    extra = [measured["loose"], measured["attached"], measured["session"]]
-    bytes = Enum.sum(for u <- going ++ extra, is_integer(u["bytes"]), do: u["bytes"])
-    files = Enum.sum(for u <- going ++ extra, is_integer(u["files"]), do: u["files"])
+    # One of several agents that share a folder and move together
+    # (`Loopyard.Moves.Queue`): the folder goes once, with the first, and
+    # this one takes only what is its own.
+    ride = clean(opts["ride"])
+
+    extra =
+      if ride,
+        do: [measured["attached"], measured["session"]],
+        else: [measured["loose"], measured["attached"], measured["session"]]
+
+    sized = if ride, do: extra, else: going ++ extra
+    bytes = Enum.sum(for u <- sized, is_integer(u["bytes"]), do: u["bytes"])
+    files = Enum.sum(for u <- sized, is_integer(u["files"]), do: u["files"])
     prefix = measured["prefix"]
     to_start = if prefix == "", do: to_base, else: Path.join(to_base, prefix)
 
@@ -267,7 +277,8 @@ defmodule Loopyard.Moves do
       "bytes" => bytes,
       "files" => files,
       "free" => room["free"],
-      "ports" => opts["ports"] || []
+      "ports" => opts["ports"] || [],
+      "ride" => ride
     }
 
     checks = checks(plan, room, to_machine, from_machine, account, kind, going)
@@ -308,6 +319,67 @@ defmodule Loopyard.Moves do
     unmeasured = Enum.filter(going, &(not is_integer(&1["bytes"])))
     blocked = Enum.filter(going, & &1["taken"])
     left = going |> Enum.flat_map(&(&1["left"] || [])) |> Enum.take(5)
+
+    folder_checks(plan, room, to_machine, from_machine, going, unmeasured, blocked) ++
+      for(u <- going, plan["ride"] == nil, line = git_line(u, plan), do: note(line)) ++
+      [
+        if(
+          Loopyard.Installs.versions(Machines.facts(to_machine.id), to_string(kind)) != [] or
+            is_binary(Machines.facts(to_machine.id)[to_string(kind)]),
+          do: ok("#{harness} is on #{name}."),
+          else: note("#{harness} is not on #{name} yet. It is installed as the agent starts.")
+        ),
+        if(Accounts.signed_in?(account),
+          do: ok("The same account, #{account.name}, is used from #{name}."),
+          else: no("Its account, #{account && account.name}, has no working sign-in.")
+        ),
+        case plan["ports"] do
+          [] -> ok("No dev servers are open.")
+          ports -> note("These end with the move: #{Enum.join(ports, ", ")}.")
+        end
+      ] ++
+      if(left == [] or plan["ride"],
+        do: [],
+        else: [note("Not carried (neither file, folder nor link): #{Enum.join(left, ", ")}.")]
+      ) ++
+      for(
+        u <- going,
+        u["others"] != [],
+        plan["ride"] == nil,
+        do:
+          note(
+            "#{Enum.join(u["others"], ", ")} also works in #{said(u, plan)} and stays on #{from_machine.name}; the folder there is left as it is."
+          )
+      )
+  end
+
+  # Its folder goes with another agent's move: it only has to be there.
+  defp folder_checks(
+         %{"ride" => ride} = plan,
+         room,
+         to_machine,
+         _from,
+         going,
+         _unmeasured,
+         blocked
+       )
+       when is_binary(ride) do
+    [
+      cond do
+        not room["inside"] ->
+          no("#{plan["to_path"]} is outside the folders agents may use on #{to_machine.name}.")
+
+        going != [] and length(blocked) == length(going) ->
+          ok("Its folder is on #{to_machine.name} already: it went with #{ride}.")
+
+        true ->
+          no("Its folder goes with #{ride}, and is not on #{to_machine.name}.")
+      end
+    ]
+  end
+
+  defp folder_checks(plan, room, to_machine, from_machine, going, unmeasured, blocked) do
+    name = to_machine.name
 
     [
       cond do
@@ -355,36 +427,14 @@ defmodule Loopyard.Moves do
         true ->
           ok("#{plan["to_path"]} is free on #{name}.")
       end
-    ] ++
-      for(u <- going, line = git_line(u, plan), do: note(line)) ++
-      [
-        if(
-          Loopyard.Installs.versions(Machines.facts(to_machine.id), to_string(kind)) != [] or
-            is_binary(Machines.facts(to_machine.id)[to_string(kind)]),
-          do: ok("#{harness} is on #{name}."),
-          else: note("#{harness} is not on #{name} yet. It is installed as the agent starts.")
-        ),
-        if(Accounts.signed_in?(account),
-          do: ok("The same account, #{account.name}, is used from #{name}."),
-          else: no("Its account, #{account && account.name}, has no working sign-in.")
-        ),
-        case plan["ports"] do
-          [] -> ok("No dev servers are open.")
-          ports -> note("These end with the move: #{Enum.join(ports, ", ")}.")
-        end
-      ] ++
-      if(left == [],
-        do: [],
-        else: [note("Not carried (neither file, folder nor link): #{Enum.join(left, ", ")}.")]
-      ) ++
-      for(
-        u <- going,
-        u["others"] != [],
-        do:
-          note(
-            "#{Enum.join(u["others"], ", ")} also works in #{said(u, plan)} and stays on #{from_machine.name}; the folder there is left as it is."
-          )
-      )
+    ]
+  end
+
+  @doc "The first thing that stops a plan, in words."
+  def first_problem(plan) do
+    Enum.find_value(plan["checks"] || [], "It cannot be moved as it stands.", fn check ->
+      check["ok"] == false && check["text"]
+    end)
   end
 
   defp ok(text), do: %{"ok" => true, "text" => text}
@@ -505,8 +555,11 @@ defmodule Loopyard.Moves do
         {folder(from), folder(to), size, :must}
       end
 
+    # Riding with another agent's move, the folder is there already.
+    folders = if plan["ride"], do: [], else: folders
+
     loose =
-      if not plan["one"] and plan["loose"]["files"] > 0,
+      if plan["ride"] == nil and not plan["one"] and plan["loose"]["files"] > 0,
         do: [{loose(plan["from_start"]), loose(to_start), plan["loose"]["bytes"], :must}],
         else: []
 
@@ -669,6 +722,7 @@ defmodule Loopyard.Moves do
 
       state = %{
         id: plan["id"],
+        unit: id,
         owner: owner,
         about: about,
         pack: %{"files" => 0, "bytes" => 0, "done" => false},
@@ -776,6 +830,7 @@ defmodule Loopyard.Moves do
         lines(out, to, held)
 
       :eof ->
+        with {:ok, %{} = said} <- Jason.decode(held), do: send(to, {:said, said})
         send(to, :said_all)
 
       {:error, why} ->
@@ -816,15 +871,20 @@ defmodule Loopyard.Moves do
           to_name
         )
 
-      {:said, %{"ok" => true} = verdict} ->
-        tell(%{s | at: "placed"}, true)
-        {:ok, verdict}
+      {:said, %{"ok" => _} = verdict} ->
+        verdict(s, verdict)
 
-      {:said, %{"ok" => false, "why" => why}} ->
-        {:error, why}
+      # The same, said beside the stream (`LoopyardRunner.Pack.accept/3`).
+      {:packed, _machine, unit, %{"verdict" => %{"ok" => _} = verdict}} when unit == s.unit ->
+        verdict(s, verdict)
 
       :said_all ->
-        {:error, "#{to_name} stopped before it said the pack was in place."}
+        receive do
+          {:packed, _machine, unit, %{"verdict" => %{"ok" => _} = verdict}} when unit == s.unit ->
+            verdict(s, verdict)
+        after
+          5_000 -> {:error, "#{to_name} stopped before it said the pack was in place."}
+        end
 
       {:pipe, :from, _why} ->
         {:error, "The link to #{from_name} ended while it was sending."}
@@ -838,6 +898,14 @@ defmodule Loopyard.Moves do
           else: wait(s, from_name, to_name)
     end
   end
+
+  defp verdict(s, %{"ok" => true} = verdict) do
+    tell(%{s | at: "placed"}, true)
+    {:ok, verdict}
+  end
+
+  defp verdict(_s, %{"why" => why}), do: {:error, why}
+  defp verdict(_s, _verdict), do: {:error, "It was not put in place."}
 
   # Bytes a second over the last samples: real ones, or nothing.
   defp rate([{t1, b1} | _] = samples) do

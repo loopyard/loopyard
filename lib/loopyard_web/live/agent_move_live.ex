@@ -192,6 +192,15 @@ defmodule LoopyardWeb.AgentMoveLive do
         </ul>
       </section>
 
+      <p
+        :if={!@status[:moving_machine] and !@from_why_not and @to == nil and @from}
+        class="pt-major text-meta"
+      >
+        <.text_link id="move-several" navigate={~p"/moves?from=#{@from.id}"} data-shell="sheet">
+          Move several agents at once
+        </.text_link>
+      </p>
+
       <%!-- 2. The move as it would be. --%>
       <section :if={!@status[:moving_machine] and @to != nil} id="move-summary" class="space-y-major">
         <p :if={@working} id="move-working" role="status" class="text-body">

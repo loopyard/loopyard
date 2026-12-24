@@ -144,6 +144,8 @@ defmodule LoopyardWeb.Router do
       live "/accounts/new/codex", CodexAccountLive, :new
       live "/accounts/:id", AccountLive, :show
       live "/accounts/:id/codex", CodexAccountLive, :renew
+      # Several agents moved from one machine to another.
+      live "/moves", MovesLive, :index
       live "/machines", MachinesLive, :index
       live "/machines/new", MachinesLive, :new
       live "/machines/asking", MachinesLive, :asking

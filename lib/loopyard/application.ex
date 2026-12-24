@@ -329,6 +329,8 @@ defmodule Loopyard.Application do
         )
       )
 
+      # Several agents moved to one machine, one after another. Last:
+      # it needs everything above, and nothing needs it.
       children =
         [
           {Single, path: server_socket(), name: Loopyard.Single},
@@ -367,7 +369,11 @@ defmodule Loopyard.Application do
           LoopyardWeb.Endpoint
         ] ++
           guide(ip, port) ++
-          machine_link(ip, port) ++ kernel_link(ip, port) ++ remote(opts) ++ local_runner()
+          machine_link(ip, port) ++
+          kernel_link(ip, port) ++
+          remote(opts) ++
+          local_runner() ++
+          [Loopyard.Moves.Queue]
 
       # rest_for_one: the endpoint (and with it every runner's socket) comes up
       # only after the things a runner's first message needs.

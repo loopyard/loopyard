@@ -77,12 +77,21 @@ defmodule LoopyardRunner.Pack do
     end
   end
 
-  def accept(id, %{"do" => "unpack", "unit" => unit} = params, _link) when is_map(unit) do
+  def accept(id, %{"do" => "unpack", "unit" => unit} = params, link) when is_map(unit) do
     with {:ok, driver} <- driver?(), {:ok, place} <- place(unit) do
       {:accept,
        fn stream ->
          input = fn -> Tether.Stream.recv(stream, :infinity) end
-         say = fn line -> Tether.Stream.send(stream, [JSON.encode!(line), "\n"], 30_000) end
+         # How it ended is said twice: down the stream, and as a note
+         # beside it, since a stream both ends have finished with can be
+         # gone before its last line is read (seen with two real runners).
+         say = fn line ->
+           if is_boolean(line["ok"]),
+             do: GenServer.cast(link, {:push, {:packed, id, %{"verdict" => line}}})
+
+           Tether.Stream.send(stream, [JSON.encode!(line), "\n"], 30_000)
+         end
+
          opts = [id: id, move: params["move"], max: params["max"]]
          unpack(driver, place, input, say, opts)
          Tether.Stream.close(stream)
