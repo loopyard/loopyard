@@ -1742,6 +1742,226 @@ defmodule Chaos.Cases do
   end
 end
 
+defmodule Chaos.Pages do
+  @moduledoc """
+  The move's pages in a real browser (WebKit, by Playwright), on this
+  run's own server, with busy data: `test/chaos/run pages`. Each state is
+  opened at 402x874 (light and dark) and 1440x900, measured inside its own
+  part (font sizes against the scale, anything past the window's edge,
+  tap targets under 44 px on the phone), and saved to `LOOPYARD_SHOTS`
+  (default /tmp/lymove-shots). The scripts are `test/chaos/pages/*.js`.
+
+  Signed in with this server's own one-time link, which goes from the
+  server to the browser through a private file and is never printed.
+  """
+  import Chaos
+  import Chaos.World
+  alias Chaos.Proxy
+
+  @agents Loopyard.Agents
+  @scripts Path.join(Chaos.World.here(), "test/chaos/pages")
+
+  defp shots, do: System.get_env("LOOPYARD_SHOTS") || "/tmp/lymove-shots"
+
+  defp pw do
+    System.get_env("PW") ||
+      "~/.npm/_npx/*/node_modules/playwright-core"
+      |> Path.expand()
+      |> Path.wildcard()
+      |> List.first() ||
+      throw("Playwright is not here: set PW to a playwright-core folder")
+  end
+
+  defp node(script, args) do
+    System.cmd("node", [Path.join(@scripts, script) | args],
+      env: [{"PW", pw()}],
+      stderr_to_stdout: true
+    )
+  end
+
+  defp sign_in do
+    said = m(Loopyard.Application, :sign_in_link, [port()])
+    [link] = Regex.run(~r{http://localhost:\d+/join/\S+}, said)
+    file = dir("link")
+    File.write!(file, String.replace(link, "localhost", "127.0.0.1"))
+    File.chmod!(file, 0o600)
+    {out, code} = node("signin.js", [file, dir("browser.json")])
+    File.rm(file)
+    IO.puts("   signed in to this run's server: #{String.trim(out)}")
+    if code != 0, do: throw(:not_signed_in)
+  end
+
+  # One state: opened, measured and saved at each size.
+  def shot(name, path, scope, actions \\ []) do
+    File.mkdir_p!(shots())
+    url = "http://127.0.0.1:#{port()}#{path}"
+    out = Path.join(shots(), name)
+    {text, _} = node("shot.js", [dir("browser.json"), url, out, scope, Jason.encode!(actions)])
+
+    rows =
+      case text
+           |> String.split("\n", trim: true)
+           |> List.last()
+           |> to_string()
+           |> Jason.decode() do
+        {:ok, rows} when is_list(rows) -> rows
+        _ -> [%{"error" => String.slice(text, 0, 300)}]
+      end
+
+    for row <- rows do
+      problems =
+        [
+          row["error"] && "error #{row["error"]}",
+          row["note"] && "note #{row["note"]}",
+          row["found"] == false && "its part is not on the page",
+          row["overflow"] not in [0, nil] && "overflow #{row["overflow"]}",
+          row["off_scale"] not in [[], nil] && "off scale #{inspect(row["off_scale"])}",
+          row["past"] not in [[], nil] && "past the edge #{inspect(row["past"])}",
+          row["clipped"] not in [[], nil] && "clipped #{inspect(row["clipped"])}",
+          row["taps"] not in [[], nil] && "small taps #{inspect(row["taps"])}",
+          row["emdash"] == true && "an em dash"
+        ]
+        |> Enum.filter(&is_binary/1)
+
+      verdict = if problems == [], do: "ok", else: "FIX " <> Enum.join(problems, "; ")
+      sizes = row["sizes"] |> Kernel.||(%{}) |> Map.keys() |> Enum.sort() |> Enum.join(",")
+
+      IO.puts("| #{name} | #{row["tag"]} | #{row["innerWidth"]} | #{sizes} | #{verdict} |")
+
+      :ets.insert(
+        :chaos_rows,
+        {System.unique_integer([:monotonic]), {:page, name, row["tag"], problems}}
+      )
+    end
+  end
+
+  defp agent_page(scene), do: "/agents/#{scene.id}"
+
+  def run do
+    one = machine("one").id
+    two = machine("two").id
+    # Names as long as people give machines.
+    m(Loopyard.Machines, :rename, [one, "Brad's MacBook Pro 16 (studio, upstairs)"])
+    m(Loopyard.Machines, :rename, [two, "mac-mini-build-farm-07.local"])
+    sign_in()
+    IO.puts("| state | size | width | font sizes | measured |")
+
+    # 1. The summary: a worktree that joins its repository there.
+    joining = scene("client-portal-redesign-2026-q4-experiments", :joining, bytes: 30_000_000)
+
+    shot("1-summary-worktree", "/agents/#{joining.id}/move?to=#{two}", "#move-sheet", [
+      %{wait: "#move-go", ms: 120_000}
+    ])
+
+    # 2. The summary with a check that fails: the path there is taken.
+    taken =
+      scene("billing-service-with-a-very-long-folder-name-indeed", :plain,
+        bytes: 61_000_000,
+        files: 3_217
+      )
+
+    File.mkdir_p!(taken.target)
+    File.write!(Path.join(taken.target, "mine.txt"), "here first\n")
+
+    shot("2-summary-failing-check", "/agents/#{taken.id}/move?to=#{two}", "#move-sheet", [
+      %{wait: ~s|#move-summary [data-check="false"]|, ms: 120_000}
+    ])
+
+    # 3. The eight steps, mid-move: sending, slowly.
+    moving =
+      scene("warehouse-inventory-sync-and-reporting", :plain, bytes: 61_000_000, files: 3_217)
+
+    Proxy.set("one", {:slow, 300_000})
+    :ok = move(moving)
+    at(moving, "send")
+    wait(fn -> Proxy.passed("one") > 300_000 end, "bytes on their way", 30_000)
+    shot("3-steps-mid-move", agent_page(moving), "#move-steps")
+
+    # 4. Cancelled.
+    :ok = m(@agents, :move_cancel, [moving.id])
+    settled(moving)
+    Proxy.set("one", :pass)
+    shot("4-steps-cancelled", agent_page(moving), "#move-steps")
+
+    # 5. Failed: the new machine's link went while it was being sent.
+    failing = scene("marketing-site-and-blog", :plain, bytes: 40_000_000)
+    Proxy.set("one", {:slow, 400_000})
+    :ok = move(failing)
+    at(failing, "send")
+    wait(fn -> Proxy.passed("one") > 300_000 end, "bytes on their way", 30_000)
+    Proxy.set("two", :down)
+    settled(failing, 300_000)
+    for name <- ["one", "two"], do: Proxy.set(name, :pass)
+    wait(fn -> attached?("one") and attached?("two") end, "both machines back", 60_000)
+    shot("5-steps-failed", agent_page(failing), "#move-steps")
+
+    # 6. Finishing up, with "Stop now".
+    busy = scene("data-pipeline-nightly", :plain, state: :never)
+    :ok = m(@agents, :send_message, [busy.id, "slow ignore once"])
+    wait(fn -> view(busy.id).status.phase == :working end, "the agent working", 40_000)
+    :ok = move(busy)
+    at(busy, "finish")
+    shot("6-steps-finishing-up", agent_page(busy), "#move-steps")
+    :ok = m(@agents, :move_hurry, [busy.id])
+    settled(busy)
+
+    # 7. Done.
+    shot("7-steps-done", agent_page(busy), "#move-steps")
+
+    # 8. Waiting for its machine's update.
+    held = scene("ios-app-release-train", :plain)
+    {:ok, _} = m(@agents, :pause, [held.id])
+    wait(fn -> view(held.id).status.update == :held end, "the agent held", 30_000)
+    :ok = move(held)
+    shot("8-steps-waiting-for-update", agent_page(held), "#move-steps")
+    :ok = m(@agents, :move_cancel, [held.id])
+    :ok = m(@agents, :pick_up, [held.id])
+
+    # 9. Several agents: choosing, with one archived and one working.
+    shelved = scene("old-prototype-from-last-spring", :plain)
+    :ok = m(@agents, :archive, [shelved.id])
+    working = scene("search-indexer", :plain, state: :working)
+    shot("9-batch-choose", "/moves?from=#{one}", "#moves-sheet", [%{wait: "#moves-pick"}])
+
+    # 10. The one summary of them all, with one that cannot move.
+    look = [
+      %{wait: "#moves-pick"},
+      %{check: ~s|#moves-pick [data-agent="#{shelved.id}"] input|},
+      %{check: ~s|#moves-pick [data-machine="#{two}"] input|},
+      %{click: "#moves-look"},
+      %{wait: "#moves-total", ms: 240_000}
+    ]
+
+    shot("10-batch-summary", "/moves?from=#{one}", "#moves-sheet", look)
+
+    # 11. Going, then how each ended.
+    ids = [joining.id, taken.id, moving.id, failing.id, held.id, shelved.id]
+    plan = m(Loopyard.Moves.Queue, :plan, [ids, two, nil], 300_000)
+    if plan["ok"] != true, do: throw({:plan, plan})
+    Proxy.set("one", {:slow, 2_000_000})
+    :ok = m(Loopyard.Moves.Queue, :start, [plan])
+
+    wait(
+      fn -> Enum.any?(m(Loopyard.Moves.Queue, :get)["items"], &(&1["state"] == "done")) end,
+      "the first moved",
+      180_000
+    )
+
+    shot("11-batch-going", "/moves", "#moves-sheet", [%{wait: "#moves-queue"}])
+    Proxy.set("one", :pass)
+
+    wait(
+      fn -> match?(%{"running" => false}, m(Loopyard.Moves.Queue, :get)) end,
+      "the batch over",
+      300_000
+    )
+
+    shot("12-batch-results", "/moves", "#moves-sheet", [%{wait: "#moves-queue"}])
+    m(@agents, :stop, [working.id])
+    :ok
+  end
+end
+
 # ---- the run
 
 :ets.new(:chaos, [:named_table, :public])
@@ -1789,12 +2009,24 @@ code =
     :persistent_term.put(:chaos_account, account)
     IO.puts("A mothership on :#{port} and two machines, in #{root}.")
 
-    for {name, expect, fun} <- Chaos.Cases.all(),
-        wanted == [] or Enum.any?(wanted, &String.contains?(name, &1)) do
-      Chaos.row(name, expect, fun)
-    end
+    if wanted == ["pages"] do
+      # The pages in a real browser, instead of the cases.
+      Chaos.Pages.run()
 
-    Chaos.table()
+      bad =
+        for {_, {:page, name, tag, [_ | _] = problems}} <- :ets.tab2list(:chaos_rows),
+            do: {name, tag, problems}
+
+      IO.puts("#{length(bad)} page states with something to fix.")
+      if bad == [], do: 0, else: 1
+    else
+      for {name, expect, fun} <- Chaos.Cases.all(),
+          wanted == [] or Enum.any?(wanted, &String.contains?(name, &1)) do
+        Chaos.row(name, expect, fun)
+      end
+
+      Chaos.table()
+    end
   catch
     _kind, thrown ->
       IO.puts("The run stopped: #{inspect(thrown, limit: 10, printable_limit: 300)}")
