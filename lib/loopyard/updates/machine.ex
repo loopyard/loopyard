@@ -309,7 +309,7 @@ defmodule Loopyard.Updates.Machine do
       %{agents: agents} ->
         case Enum.find(agents, & &1.failed) do
           %{title: title, to: to, failed: why} ->
-            {:failed, "#{title} #{to} is not ready on #{name(id)}: #{why}"}
+            {:failed, "#{title} #{to} is not ready: #{why}"}
 
           nil ->
             # Agents still on an older version are moved by the pick up.

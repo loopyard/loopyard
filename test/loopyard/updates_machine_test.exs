@@ -226,7 +226,7 @@ defmodule Loopyard.UpdatesMachineTest do
     )
 
     assert {:failed, why} = Machine.proof(ctx.machine.id)
-    assert why =~ "Claude Code 2.1.355 is not ready on #{ctx.machine.name}"
+    assert why == "Claude Code 2.1.355 is not ready: It is there, but does not run."
 
     :ok = Updates.update(ctx.machine.id)
     until_pass(&(&1.state == :stopped), "the pass stopping")

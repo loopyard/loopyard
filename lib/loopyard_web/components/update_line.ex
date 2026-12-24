@@ -72,7 +72,7 @@ defmodule LoopyardWeb.UpdateLine do
   end
 
   # Why it is not up to date, as a line: "Went back from 2.0.9: it did not
-  # start", "Claude Code 2.1.4 is not ready on Mini: It is there, but does
+  # start", "Claude Code 2.1.4 is not ready: It is there, but does
   # not run".
   defp back_words("It " <> <<first::utf8, rest::binary>>),
     do: back_words(String.upcase(<<first::utf8>>) <> rest)
