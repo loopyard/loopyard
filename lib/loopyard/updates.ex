@@ -97,6 +97,9 @@ defmodule Loopyard.Updates do
 
   @impl true
   def handle_call({:start, which, by}, _from, state) do
+    # As things are now: a pass whose machine is gone is over.
+    state = advance(state)
+
     cond do
       state.pass && Pass.going?(state.pass) ->
         {:reply, :going, state}
@@ -108,7 +111,12 @@ defmodule Loopyard.Updates do
     end
   end
 
-  def handle_call(:view, _from, state), do: {:reply, shown(state), state}
+  # As things are now, not as of the last look: a page asks as it loads.
+  def handle_call(:view, _from, state) do
+    state = looked(state)
+    {:reply, shown(state), state}
+  end
+
   def handle_call(:look, _from, state), do: {:reply, :ok, advance(state)}
 
   @impl true
@@ -132,13 +140,34 @@ defmodule Loopyard.Updates do
 
   defp advance(state) do
     before = state.pass
-    state = state |> looked() |> catch_up() |> step() |> by_itself()
+
+    # A step that fails is said and tried at the next look: the pass is
+    # never lost to it, and nothing else is started again for it.
+    state =
+      try do
+        state |> looked() |> catch_up() |> step() |> by_itself()
+      rescue
+        error ->
+          Logger.error(
+            "updates: a look failed: " <> Exception.format(:error, error, __STACKTRACE__)
+          )
+
+          state
+      catch
+        kind, reason ->
+          Logger.error("updates: a look failed: #{inspect({kind, reason})}")
+          state
+      end
+
     if state.pass != before, do: write(state)
     state = tell(state)
 
     schedule(
       %{state | again: false},
-      if(state.pass && Pass.going?(state.pass), do: min(state.tick_ms, 1_000), else: state.tick_ms)
+      if(state.pass && Pass.going?(state.pass),
+        do: min(state.tick_ms, 1_000),
+        else: state.tick_ms
+      )
     )
   end
 
@@ -265,8 +294,9 @@ defmodule Loopyard.Updates do
     mode = if pass.by == :itself, do: :quiet, else: :hand
 
     case state.steps.drain(id, mode) do
+      # With nothing to wait for, it switches in the same look.
       :ok ->
-        %{state | again: false}
+        step(%{state | again: false})
 
       {:pass_over, why} ->
         # Nothing is asked of it; whatever was already held carries on.

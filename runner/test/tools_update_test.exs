@@ -255,6 +255,73 @@ defmodule LoopyardRunner.ToolsUpdateTest do
     assert reason =~ "no network"
   end
 
+  test "a named version says whether it runs: its version command, asked once it answered", %{
+    dir: dir
+  } do
+    defmodule Answering do
+      def title, do: "Answering agent"
+      def root, do: Path.join(Application.fetch_env!(:loopyard_runner, :tools_dir), "answering")
+
+      def versions do
+        LoopyardRunner.Tools.newest_first(
+          for v <- LoopyardRunner.Tools.ls(root()), do: {v, Path.join([root(), v, "answering"])}
+        )
+      end
+
+      def install(v, _say), do: {:error, "Answering agent #{v} is not fetched in a test."}
+
+      def runs?(path) do
+        send(:persistent_term.get({LoopyardRunner.ToolsUpdateTest.Fake, :test}), {:asked, path})
+        match?({:ok, {_, 0}}, LoopyardRunner.OS.Probe.run(path, ["--version"], 5_000))
+      end
+    end
+
+    Application.put_env(:loopyard_runner, :tools, [
+      %{
+        kind: "answering",
+        program: "answering",
+        installer: Answering,
+        prefer_path: false,
+        fact: nil
+      },
+      %{kind: "fake", program: "fakeagent", installer: Fake, prefer_path: false, fact: nil}
+    ])
+
+    put = fn v, script ->
+      path = Path.join([dir, "tools", "answering", v, "answering"])
+      File.mkdir_p!(Path.dirname(path))
+      File.write!(path, script)
+      File.chmod!(path, 0o755)
+      path
+    end
+
+    good = put.("1.0.0", "#!/bin/sh\necho 1.0.0\n")
+    bad = put.("1.1.0", "#!/bin/sh\nexit 3\n")
+    Fake.put("1.0.0")
+
+    # Nothing named: nothing asked.
+    assert Tools.runs() == %{}
+
+    Tools.follow(%{"answering" => "1.0.0", "fakeagent" => "1.0.0"})
+    # Only a tool that can be asked says anything.
+    assert %{"runs" => %{"answering" => %{"1.0.0" => true}}} = Tools.report()
+    assert_received {:asked, ^good}
+    # It answered: not asked again.
+    assert Tools.runs() == %{"answering" => %{"1.0.0" => true}}
+    refute_received {:asked, _}
+
+    Tools.follow(%{"answering" => "1.1.0"})
+    assert Tools.runs() == %{"answering" => %{"1.1.0" => false}}
+    assert_received {:asked, ^bad}
+    # Not asked again at once, and still said not to run.
+    assert Tools.runs() == %{"answering" => %{"1.1.0" => false}}
+    refute_received {:asked, _}
+
+    # A version named that is not here says nothing.
+    Tools.follow(%{"answering" => "2.0.0"})
+    assert Tools.runs() == %{}
+  end
+
   test "an agent installed first on a led machine gets the version named, not the newest", %{
     dir: dir
   } do

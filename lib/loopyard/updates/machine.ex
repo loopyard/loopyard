@@ -261,7 +261,10 @@ defmodule Loopyard.Updates.Machine do
 
   defp take(id, software, by) do
     local? = match?(%{local: true}, Machines.get(id))
-    if software.back && by == :hand and not local?, do: Machines.offer_build(id, :retry)
+
+    if is_binary(software.back) and by == :hand and not local?,
+      do: Machines.offer_build(id, :retry)
+
     Machines.offer_build(id, :now)
   end
 

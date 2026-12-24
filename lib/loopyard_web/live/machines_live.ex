@@ -40,6 +40,7 @@ defmodule LoopyardWeb.MachinesLive do
       Loopyard.Installs.subscribe()
       Loopyard.AgentVersions.subscribe()
       Loopyard.Harnesses.subscribe()
+      Loopyard.Updates.subscribe()
     end
 
     {:ok,
@@ -209,11 +210,18 @@ defmodule LoopyardWeb.MachinesLive do
       kernels: Loopyard.Kernels.all(),
       bundle: Loopyard.Bundle.current(),
       harnesses: harnesses(fleet.machines),
+      pass_words: nil,
       checking: Loopyard.Harnesses.checking?(),
+      updates: Loopyard.Updates.view(),
       due: false
     )
     |> asking()
-    |> then(&assign(&1, page_title: title(&1.assigns)))
+    |> then(
+      &assign(&1,
+        page_title: title(&1.assigns),
+        pass_words: LoopyardWeb.UpdateLine.pass_words(&1.assigns.updates, fleet.machines)
+      )
+    )
   end
 
   # The machines asking to join, as cards that keep their place and their
@@ -265,6 +273,7 @@ defmodule LoopyardWeb.MachinesLive do
              "login",
              "awake",
              "update",
+             "update_all",
              "terminal",
              "screen",
              "screen_share",
@@ -401,20 +410,20 @@ defmodule LoopyardWeb.MachinesLive do
     end
   end
 
-  # Update now (stopping the agents there) or Try again (after it went
-  # back from this build): this server's build offered to it once more.
-  def handle_event("update", %{"id" => id, "how" => how}, socket) when how in ["now", "retry"] do
-    case Machines.offer_build(id, String.to_existing_atom(how)) do
-      :ok ->
-        {:noreply, load(socket)}
-
-      :offline ->
-        {:noreply, put_flash(socket, :error, "That machine is not linked now.")}
-
-      :unavailable ->
-        {:noreply,
-         put_flash(socket, :error, "That machine's runner cannot take an update this way.")}
+  # Update (or Try again, after it went back): the machine is brought up
+  # to date the one way there is (`Loopyard.Updates`): its working agents
+  # reach a stopping place, it takes what waits for it, they carry on.
+  def handle_event("update", %{"id" => id}, socket) do
+    case Loopyard.Updates.update(id) do
+      :ok -> {:noreply, load(socket)}
+      :going -> {:noreply, put_flash(socket, :error, "An update is already going on.")}
     end
+  end
+
+  # The same for every machine, one at a time.
+  def handle_event("update_all", _params, socket) do
+    Loopyard.Updates.update_all()
+    {:noreply, load(socket)}
   end
 
   # Agents of that kind stay on this version, or roll forward again.
@@ -836,6 +845,15 @@ defmodule LoopyardWeb.MachinesLive do
   # program being replaced, as its runner says while attached, or its
   # kernel's bundle, or that its ports wait on an update nothing brings;
   # nil when there is none of these.
+  defp update_words(m, updates, kernels, bundle) do
+    LoopyardWeb.UpdateLine.words(
+      updates.machines[m.machine.id],
+      updates.pass,
+      software(m, kernels, bundle),
+      m
+    )
+  end
+
   defp software(m, kernels, bundle) do
     LoopyardWeb.SoftwareLine.words(
       kernels[m.machine.id],
@@ -1652,10 +1670,10 @@ defmodule LoopyardWeb.MachinesLive do
         processes={@use.processes}
       />
 
-      <LoopyardWeb.SoftwareLine.block
-        :if={@m && software(@m, @kernels, @bundle)}
+      <LoopyardWeb.UpdateLine.block
+        :if={@m && update_words(@m, @updates, @kernels, @bundle)}
         id={@m.machine.id}
-        words={software(@m, @kernels, @bundle)}
+        words={update_words(@m, @updates, @kernels, @bundle)}
         owner?={@owner?}
       />
 
@@ -2162,9 +2180,24 @@ defmodule LoopyardWeb.MachinesLive do
           m={m}
           use={Fleet.machine(@fleet, m)}
           ports={Enum.count(@ports, &(&1.machine_id == m.machine.id))}
-          software={software(m, @kernels, @bundle)}
+          software={update_words(m, @updates, @kernels, @bundle)}
         />
       </.listing>
+      <div id="machines-update" class="flex flex-wrap items-center gap-near px-mid pt-near">
+        <.button
+          :if={@owner? and LoopyardWeb.UpdateLine.update_all?(@updates)}
+          id="update-all"
+          phx-click="update_all"
+          data-confirm="Update all machines? One at a time, agents working there are asked to reach a stopping place and note where they are. They carry on after."
+        >
+          Update all machines
+        </.button>
+        <.note small quiet={!@pass_words.tone}>
+          <span id="machines-pass-line" class={@pass_words.tone && tone_class(@pass_words.tone)}>
+            {@pass_words.line}
+          </span>
+        </.note>
+      </div>
       <.note :if={!@owner?} id="machines-owner-only" class="px-mid pt-major" small quiet>
         {owner_only()}
       </.note>
@@ -2234,7 +2267,7 @@ defmodule LoopyardWeb.MachinesLive do
   attr :m, :map, required: true, doc: "a machine, as `Loopyard.Fleet.snapshot/0` gives it"
   attr :use, :map, required: true, doc: "`Loopyard.Fleet.machine/2`"
   attr :ports, :integer, required: true, doc: "how many ports its agents have open"
-  attr :software, :map, default: nil, doc: "`LoopyardWeb.SoftwareLine.words/7`, or nil"
+  attr :software, :map, default: nil, doc: "`LoopyardWeb.UpdateLine.words/5`, or nil"
 
   # A machine in the list of them: whether its runner is attached, how many
   # agents are on it and what they are at (a count, never one mark each: a
@@ -2290,7 +2323,7 @@ defmodule LoopyardWeb.MachinesLive do
       </:sub>
       <:aside :if={@software}>
         <span id={"machine-software-" <> @m.machine.id}>
-          <LoopyardWeb.SoftwareLine.line words={@software} />
+          <LoopyardWeb.UpdateLine.line words={@software} />
         </span>
       </:aside>
       <:cell label="Agents">

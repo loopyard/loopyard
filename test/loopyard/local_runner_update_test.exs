@@ -83,7 +83,7 @@ defmodule Loopyard.LocalRunnerUpdateTest do
 
     words = LoopyardWeb.SoftwareLine.words(nil, update(), nil, "Loopyard", "Studio")
     assert words.line == "Update ready, waiting for 1 agent"
-    assert words.action == {"now", "Update now"}
+    assert words.action == {"now", "Update"}
 
     refute_received :restarted
     Proc.stop(hold)

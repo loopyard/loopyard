@@ -376,7 +376,12 @@ defmodule Loopyard.AgentSettingsTest do
     end
 
     test "ordinary reading does not" do
-      for command <- ["ls -lhtA /Users/someone/Downloads", "cat README.md", "jq .name package.json", "du -sh ~/Projects"] do
+      for command <- [
+            "ls -lhtA /Users/someone/Downloads",
+            "cat README.md",
+            "jq .name package.json",
+            "du -sh ~/Projects"
+          ] do
         assert Shell.read_only?(command), command
       end
     end

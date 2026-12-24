@@ -329,6 +329,8 @@ defmodule Loopyard.Application do
         )
       )
 
+      # Every machine brought up to date, one at a time. Last: nothing
+      # is started again with it.
       children =
         [
           {Single, path: server_socket(), name: Loopyard.Single},
@@ -361,15 +363,17 @@ defmodule Loopyard.Application do
           # One version of each coding agent for every machine.
           {Task.Supervisor, name: Loopyard.Harnesses.Tasks},
           Loopyard.Harnesses,
-          # Every machine brought up to date, one at a time.
-          Loopyard.Updates,
           {PartitionSupervisor,
            child_spec: Loopyard.ImageDelivery, name: Loopyard.ImageDelivery, partitions: 2},
           LoopyardWeb.Presence,
           LoopyardWeb.Endpoint
         ] ++
           guide(ip, port) ++
-          machine_link(ip, port) ++ kernel_link(ip, port) ++ remote(opts) ++ local_runner()
+          machine_link(ip, port) ++
+          kernel_link(ip, port) ++
+          remote(opts) ++
+          local_runner() ++
+          [Loopyard.Updates]
 
       # rest_for_one: the endpoint (and with it every runner's socket) comes up
       # only after the things a runner's first message needs.

@@ -22,7 +22,9 @@ defmodule Loopyard.UpdatesTest do
 
     def watch(test), do: Agent.update(__MODULE__, &%{&1 | test: test})
     defp get(id), do: Agent.get(__MODULE__, & &1.machines[id])
-    defp said(what), do: with(pid when is_pid(pid) <- Agent.get(__MODULE__, & &1.test), do: send(pid, what))
+
+    defp said(what),
+      do: with(pid when is_pid(pid) <- Agent.get(__MODULE__, & &1.test), do: send(pid, what))
 
     def order, do: Agent.get(__MODULE__, &(&1.machines |> Map.keys() |> Enum.sort()))
     def name(id), do: "Machine " <> id
@@ -80,7 +82,8 @@ defmodule Loopyard.UpdatesTest do
 
     start_supervised!(
       {Updates,
-       [name: name, steps: Fake, file: ctx.kept, topic: "updates-test", tick_ms: 50, first_ms: 20] ++ opts},
+       [name: name, steps: Fake, file: ctx.kept, topic: "updates-test", tick_ms: 50, first_ms: 20] ++
+         opts},
       id: name
     )
 
@@ -202,7 +205,9 @@ defmodule Loopyard.UpdatesTest do
   end
 
   test "a machine that is not linked is passed over, and catches up when it links", ctx do
-    name = start(ctx, %{"a" => machine(), "b" => %{attached: false, behind: []}, "c" => machine()})
+    name =
+      start(ctx, %{"a" => machine(), "b" => %{attached: false, behind: []}, "c" => machine()})
+
     :ok = Updates.update_all(name)
     until(fn -> pass(name).state == :done end, "the pass being done")
     assert pass(name).moved == ~w(a c)

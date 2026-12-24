@@ -263,6 +263,10 @@ defmodule LoopyardWeb.UI.Look do
   def status_words(%{online: false}, _), do: {"Machine offline", :bad}
   def status_words(%{moving: to}, _) when is_binary(to), do: {"Moving account", :warn}
   def status_words(%{waiting: true}, _), do: {"Needs you", :ask}
+  # Held still while its machine is brought up to date (`Loopyard.Updates`).
+  def status_words(%{update: word}, _) when word in [:draining, :held, :starting],
+    do: {"Updating", :quiet}
+
   # A limit pauses work until reset. Keep its label alongside idle agents.
   def status_words(%{resumes_in: min} = status, _) when is_integer(min) do
     case status[:limited] do
