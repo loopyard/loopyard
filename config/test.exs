@@ -61,3 +61,9 @@ config :loopyard, harness_every_ms: false
 
 # A terminal whose page went away ends this long after, not 30 s.
 config :loopyard, terminal_away_ms: 400
+
+# Claude Code's own folder as the runner in this VM sees it: a move carries
+# session records from and to it, and a test never reads or writes the
+# real one of whoever runs the tests.
+config :loopyard_runner,
+  claude_dir: Path.join(System.tmp_dir!(), "loopyard-test-claude-#{System.pid()}")

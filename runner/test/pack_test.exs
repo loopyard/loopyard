@@ -714,4 +714,126 @@ defmodule LoopyardRunner.PackTest do
       refute File.exists?(temp)
     end
   end
+
+  describe "the parts of one move" do
+    setup ctx do
+      claude = Path.join(ctx.tmp, "claude")
+      Application.put_env(:loopyard_runner, :claude_dir, claude)
+      on_exit(fn -> Application.delete_env(:loopyard_runner, :claude_dir) end)
+      write(ctx.src, "f", "x")
+      from = Path.join([claude, "projects", Pack.claude_name(ctx.src)])
+      write(from, "sess-1.jsonl", ~s|{"cwd":#{JSON.encode!(ctx.src)}}\n|)
+      session = %{"kind" => "session", "harness" => "claude", "session" => "sess-1"}
+      {{:ok, _}, folder} = packed(%{"kind" => "folder", "path" => ctx.src})
+      {{:ok, _}, record} = packed(Map.put(session, "cwd", ctx.src))
+
+      there = Map.merge(session, %{"cwd" => ctx.dst, "was" => ctx.src})
+      to = Path.join([claude, "projects", Pack.claude_name(ctx.dst)])
+
+      %{
+        claude: claude,
+        folder: folder,
+        record: record,
+        there: there,
+        record_at: Path.join(to, "sess-1.jsonl")
+      }
+    end
+
+    defp held(chunks, unit, id, move) do
+      {%{"ok" => true, "held" => true} = got, _} =
+        unpacked(chunks, unit, move: move, id: id, hold: true)
+
+      got |> Map.take(~w(files bytes sha)) |> Map.put("id", id)
+    end
+
+    defp none_there(ctx) do
+      refute File.exists?(ctx.dst)
+      refute File.exists?(ctx.record_at)
+      assert Path.wildcard(Path.join(ctx.tmp, "**/.loopyard-arriving-*"), match_dot: true) == []
+    end
+
+    test "wait where they were written, and are put in place together", ctx do
+      a = held(ctx.folder, %{"kind" => "folder", "path" => ctx.dst}, "p1-1", "p1")
+      # Nothing is where it goes while a part is still to come.
+      refute File.exists?(ctx.dst)
+      b = held(ctx.record, ctx.there, "p1-2", "p1")
+      refute File.exists?(ctx.record_at)
+
+      assert %{"ok" => true, "parts" => 2} =
+               Pack.ask("place", %{"move" => "p1", "units" => [a, b]})
+
+      assert File.read!(Path.join(ctx.dst, "f")) == "x"
+      assert File.read!(ctx.record_at) =~ JSON.encode!(ctx.dst)
+      assert Path.wildcard(Path.join(ctx.tmp, "**/.loopyard-arriving-*"), match_dot: true) == []
+      # And all of it goes again if the move is put back after all.
+      assert %{"ok" => true} = Pack.ask("discard", %{"move" => "p1"})
+      none_there(ctx)
+    end
+
+    test "a part that never arrived fails all of it: nothing is put in place", ctx do
+      a = held(ctx.folder, %{"kind" => "folder", "path" => ctx.dst}, "p2-1", "p2")
+
+      missing = %{
+        "id" => "p2-2",
+        "what" => "the session record",
+        "files" => 1,
+        "bytes" => 9,
+        "sha" => "00"
+      }
+
+      assert %{"ok" => false, "why" => why} =
+               Pack.ask("place", %{"move" => "p2", "units" => [a, missing]})
+
+      assert why =~ "is not here (the session record)"
+      none_there(ctx)
+    end
+
+    test "a part that is not the one that was sent fails all of it", ctx do
+      a = held(ctx.folder, %{"kind" => "folder", "path" => ctx.dst}, "p3-1", "p3")
+      b = held(ctx.record, ctx.there, "p3-2", "p3")
+
+      assert %{"ok" => false, "why" => "A part of it is not what was sent" <> _} =
+               Pack.ask("place", %{"move" => "p3", "units" => [a, %{b | "sha" => "00"}]})
+
+      none_there(ctx)
+    end
+
+    test "a part changed on the disk while it waited fails all of it", ctx do
+      a = held(ctx.folder, %{"kind" => "folder", "path" => ctx.dst}, "p4-1", "p4")
+      b = held(ctx.record, ctx.there, "p4-2", "p4")
+
+      [temp] =
+        Path.wildcard(Path.join(ctx.claude <> "/projects", ".loopyard-arriving-*"),
+          match_dot: true
+        )
+
+      File.rm!(Path.join(temp, "sess-1.jsonl"))
+
+      assert %{"ok" => false, "why" => "What was written is not all there" <> _} =
+               Pack.ask("place", %{"move" => "p4", "units" => [a, b]})
+
+      none_there(ctx)
+    end
+
+    test "the last part failing to go where it belongs takes the first away again", ctx do
+      a = held(ctx.folder, %{"kind" => "folder", "path" => ctx.dst}, "p5-1", "p5")
+      b = held(ctx.record, ctx.there, "p5-2", "p5")
+      # Something that is no folder sits where the record's folder would be.
+      File.write!(Path.dirname(ctx.record_at), "in the way")
+
+      assert %{"ok" => false, "why" => "It could not be put at" <> _} =
+               Pack.ask("place", %{"move" => "p5", "units" => [a, b]})
+
+      refute File.exists?(ctx.dst)
+      assert File.read!(Path.dirname(ctx.record_at)) == "in the way"
+      assert Path.wildcard(Path.join(ctx.tmp, "**/.loopyard-arriving-*"), match_dot: true) == []
+    end
+
+    test "a runner that restarted while parts waited has none of them: the move fails", ctx do
+      a = held(ctx.folder, %{"kind" => "folder", "path" => ctx.dst}, "p6-1", "p6")
+      assert :ok = Pack.sweep()
+      assert %{"ok" => false} = Pack.ask("place", %{"move" => "p6", "units" => [a]})
+      none_there(ctx)
+    end
+  end
 end

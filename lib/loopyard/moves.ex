@@ -338,6 +338,7 @@ defmodule Loopyard.Moves do
           ports -> note("These end with the move: #{Enum.join(ports, ", ")}.")
         end
       ] ++
+      session_check(plan, from_machine.name, name) ++
       if(left == [] or plan["ride"],
         do: [],
         else: [note("Not carried (neither file, folder nor link): #{Enum.join(left, ", ")}.")]
@@ -352,6 +353,21 @@ defmodule Loopyard.Moves do
           )
       )
   end
+
+  # Whether it picks up its own session there, said before the person
+  # confirms. One that never ran has nothing to pick up.
+  defp session_check(%{"session" => nil}, _from, _to), do: []
+
+  defp session_check(%{"session_size" => %{"files" => files}}, _from, _to)
+       when is_integer(files) and files > 0,
+       do: [ok("Its session comes along, so it picks up where it was.")]
+
+  defp session_check(_plan, from, to),
+    do: [
+      note(
+        "Its session's record was not found on #{from}, so on #{to} it starts fresh from its notes."
+      )
+    ]
 
   # Its folder goes with another agent's move: it only has to be there.
   defp folder_checks(
@@ -552,7 +568,7 @@ defmodule Loopyard.Moves do
         from = if rel == ".", do: plan["from_base"], else: Path.join(plan["from_start"], rel)
         to = if rel == ".", do: plan["to_base"], else: Path.join(to_start, rel)
         size = units[rel]["bytes"]
-        {folder(from), folder(to), size, :must}
+        {folder(from), folder(to), size}
       end
 
     # Riding with another agent's move, the folder is there already.
@@ -560,23 +576,23 @@ defmodule Loopyard.Moves do
 
     loose =
       if plan["ride"] == nil and not plan["one"] and plan["loose"]["files"] > 0,
-        do: [{loose(plan["from_start"]), loose(to_start), plan["loose"]["bytes"], :must}],
+        do: [{loose(plan["from_start"]), loose(to_start), plan["loose"]["bytes"]}],
         else: []
 
     files =
       if plan["attached"]["files"] > 0 do
         unit = %{"kind" => "files", "owner" => plan["agent"]}
-        [{unit, unit, plan["attached"]["bytes"], :must}]
+        [{unit, unit, plan["attached"]["bytes"]}]
       else
         []
       end
 
-    # Last, and the one thing a move goes on without: the agent then
-    # starts from Loopyard's own record of the conversation.
+    # The record its coding agent keeps of the session: part of the move
+    # like the rest. A move with part missing is not a move.
     record =
       if session && plan["session_size"]["files"] > 0 do
         there = Map.merge(session, %{"cwd" => to_start, "was" => plan["from_start"]})
-        [{session, there, plan["session_size"]["bytes"], :may}]
+        [{session, there, plan["session_size"]["bytes"]}]
       else
         []
       end
@@ -584,36 +600,79 @@ defmodule Loopyard.Moves do
     all = folders ++ loose ++ files ++ record
     total = length(all)
 
-    {left, beside, resumed?} =
-      all
-      |> Enum.with_index(1)
-      |> Enum.reduce({[], [], false}, fn {{from, to, bytes, need}, n}, {left, beside, resumed?} ->
+    # Each part is written and checked on the new machine and waits there.
+    held =
+      for {{from, to, bytes}, n} <- Enum.with_index(all, 1) do
         about = %{"unit" => n, "units" => total, "of" => bytes}
 
         case carry(plan, from, to, bytes, owner, about) do
-          {:ok, verdict} ->
-            {left ++ (verdict["left"] || []), beside ++ (verdict["beside"] || []),
-             resumed? or from["kind"] == "session"}
+          # It was there when the move was planned, and nothing of it came.
+          {:ok, %{"files" => 0}} when is_map_key(from, "kind") and bytes > 0 ->
+            throw(
+              {:failed,
+               "#{String.capitalize(part(from))} was on #{plan["from_name"]} when this was planned and is not there now."}
+            )
 
-          {:error, line} when need == :must ->
-            throw({:failed, line})
+          {:ok, verdict} ->
+            {n, from, verdict}
 
           {:error, line} ->
-            Logger.warning("move #{plan["id"]}: the session record did not arrive: #{line}")
-            {left, beside, resumed?}
+            throw({:failed, line})
         end
-      end)
+      end
+
+    # Then all of them are put in place together, or none: the new machine
+    # is told what was seen to arrive, and answers only once every part of
+    # that is where it goes.
+    placed = place(plan, held, owner)
 
     {:done,
      %{
        "folder" => plan["to_folder"],
-       "left" => left,
-       "beside" => beside,
-       "resumed" => resumed?,
+       "left" => Enum.flat_map(held, fn {_n, _from, verdict} -> verdict["left"] || [] end),
+       "beside" => placed["beside"] || [],
+       "resumed" => record != [],
        "bytes" => plan["bytes"],
        "files" => plan["files"]
      }}
   end
+
+  defp place(plan, held, owner) do
+    units =
+      for {n, from, verdict} <- held do
+        verdict
+        |> Map.take(~w(files bytes sha))
+        |> Map.merge(%{"id" => plan["id"] <> "-" <> Integer.to_string(n), "what" => part(from)})
+      end
+
+    last = with {_n, _from, verdict} <- List.last(held), do: verdict["progress"]
+
+    at = fn at ->
+      last && send(owner, {:move_event, plan["id"], {:progress, %{last | "at" => at}}})
+    end
+
+    at.("placing")
+
+    case ask(plan["to"], "place", %{"move" => plan["id"], "units" => units}, 120_000) do
+      {:ok, %{"ok" => true, "parts" => parts} = answer} when parts == length(units) ->
+        at.("placed")
+        answer
+
+      {:ok, %{"ok" => false, "why" => why}} when is_binary(why) ->
+        throw({:failed, why})
+
+      _ ->
+        throw(
+          {:failed,
+           "#{plan["to_name"]} did not say that all of it was put in place, so nothing was."}
+        )
+    end
+  end
+
+  defp part(%{"kind" => "folder", "path" => path}), do: path
+  defp part(%{"kind" => "loose"}), do: "the files beside the projects"
+  defp part(%{"kind" => "files"}), do: "the attached files"
+  defp part(%{"kind" => "session"}), do: "the session record"
 
   defp folder(path), do: %{"kind" => "folder", "path" => path}
   defp loose(path), do: %{"kind" => "loose", "path" => path}
@@ -711,18 +770,31 @@ defmodule Loopyard.Moves do
     Loopyard.subscribe("pack:" <> id)
     max = if is_integer(bytes), do: bytes + div(bytes, 10) + 16_000_000
 
-    unpack = %{"do" => "unpack", "unit" => to, "move" => plan["id"], "max" => max}
+    # Held where it is written until every part is there (`place/3`).
+    unpack = %{
+      "do" => "unpack",
+      "unit" => to,
+      "move" => plan["id"],
+      "max" => max,
+      "hold" => true
+    }
 
     with {:ok, out} <- open(plan["to"], id, unpack, to_name, to),
          {:ok, inn} <-
            opened(open(plan["from"], id, %{"do" => "pack", "unit" => from}, from_name, from), out) do
-      me = self()
+      # What the two helpers send is marked as this part's: one of them
+      # can still be sending as it is stopped, and a line left over from
+      # the part before was once taken for the next part's answer, which
+      # then ended before it had been sent.
+      tag = make_ref()
+      me = {self(), tag}
       pipe = spawn_link(fn -> pipe(inn, out, me, 0, now()) end)
       reader = spawn_link(fn -> lines(out, me, "") end)
 
       state = %{
         id: plan["id"],
         unit: id,
+        tag: tag,
         owner: owner,
         about: about,
         pack: %{"files" => 0, "bytes" => 0, "done" => false},
@@ -802,23 +874,23 @@ defmodule Loopyard.Moves do
             sent = sent + byte_size(bytes)
 
             if now() - told >= 200 do
-              send(to, {:sent, sent})
+              mine(to, {:sent, sent})
               pipe(inn, out, to, sent, now())
             else
               pipe(inn, out, to, sent, told)
             end
 
           {:error, why} ->
-            send(to, {:pipe, :to, why})
+            mine(to, {:pipe, :to, why})
         end
 
       :eof ->
         Tether.Stream.close(out)
-        send(to, {:sent, sent})
-        send(to, :sent_all)
+        mine(to, {:sent, sent})
+        mine(to, :sent_all)
 
       {:error, why} ->
-        send(to, {:pipe, :from, why})
+        mine(to, {:pipe, :from, why})
     end
   end
 
@@ -827,24 +899,26 @@ defmodule Loopyard.Moves do
     case Tether.Stream.recv(out, :infinity) do
       {:ok, bytes} ->
         {whole, held} = split(held <> bytes)
-        for line <- whole, {:ok, %{} = said} <- [Jason.decode(line)], do: send(to, {:said, said})
+        for line <- whole, {:ok, %{} = said} <- [Jason.decode(line)], do: mine(to, {:said, said})
         lines(out, to, held)
 
       :eof ->
-        with {:ok, %{} = said} <- Jason.decode(held), do: send(to, {:said, said})
-        send(to, :said_all)
+        with {:ok, %{} = said} <- Jason.decode(held), do: mine(to, {:said, said})
+        mine(to, :said_all)
 
       {:error, why} ->
-        send(to, {:pipe, :to, why})
+        mine(to, {:pipe, :to, why})
     end
   end
+
+  defp mine({pid, tag}, message), do: send(pid, {tag, message})
 
   defp split(text) do
     parts = String.split(text, "\n")
     {Enum.drop(parts, -1), List.last(parts)}
   end
 
-  defp wait(s, from_name, to_name) do
+  defp wait(%{tag: tag} = s, from_name, to_name) do
     receive do
       {:cancel, _id} ->
         {:error, "Cancelled."}
@@ -852,17 +926,17 @@ defmodule Loopyard.Moves do
       {:packed, _machine, _ref, %{"progress" => %{} = progress}} ->
         wait(tell(%{s | pack: Map.merge(s.pack, progress), moved: now()}), from_name, to_name)
 
-      {:sent, bytes} ->
+      {^tag, {:sent, bytes}} ->
         samples = Enum.take([{now(), bytes} | s.samples], 12)
         send = %{s.send | "bytes" => bytes, "rate" => rate(samples)}
         at = if s.at == "packing" and bytes > 0, do: "sending", else: s.at
         wait(tell(%{s | send: send, samples: samples, at: at, moved: now()}), from_name, to_name)
 
-      :sent_all ->
+      {^tag, :sent_all} ->
         s = %{s | send: Map.put(s.send, "done", true), pack: Map.put(s.pack, "done", true)}
         wait(tell(%{s | at: "unpacking", moved: now()}, true), from_name, to_name)
 
-      {:said, %{"at" => at} = said} ->
+      {^tag, {:said, %{"at" => at} = said}} ->
         unpack = Map.merge(s.unpack, Map.take(said, ["files", "bytes"]))
         at = if at == "unpacking" and not s.send["done"], do: s.at, else: at
 
@@ -872,14 +946,14 @@ defmodule Loopyard.Moves do
           to_name
         )
 
-      {:said, %{"ok" => _} = verdict} ->
+      {^tag, {:said, %{"ok" => _} = verdict}} ->
         verdict(s, verdict)
 
       # The same, said beside the stream (`LoopyardRunner.Pack.accept/3`).
       {:packed, _machine, unit, %{"verdict" => %{"ok" => _} = verdict}} when unit == s.unit ->
         verdict(s, verdict)
 
-      :said_all ->
+      {^tag, :said_all} ->
         receive do
           {:packed, _machine, unit, %{"verdict" => %{"ok" => _} = verdict}} when unit == s.unit ->
             verdict(s, verdict)
@@ -887,10 +961,10 @@ defmodule Loopyard.Moves do
           5_000 -> {:error, "#{to_name} stopped before it said the pack was in place."}
         end
 
-      {:pipe, :from, _why} ->
+      {^tag, {:pipe, :from, _why}} ->
         {:error, "The link to #{from_name} ended while it was sending."}
 
-      {:pipe, :to, _why} ->
+      {^tag, {:pipe, :to, _why}} ->
         {:error, "The link to #{to_name} ended while it was being sent."}
     after
       1_000 ->
@@ -900,10 +974,15 @@ defmodule Loopyard.Moves do
     end
   end
 
-  defp verdict(s, %{"ok" => true} = verdict) do
-    tell(%{s | at: "placed"}, true)
-    {:ok, verdict}
+  # Written and checked there, and waiting for the rest.
+  defp verdict(s, %{"ok" => true, "held" => true, "sha" => sha} = verdict) when is_binary(sha) do
+    s = %{s | at: "checking"}
+    tell(s, true)
+    {:ok, Map.put(verdict, "progress", progress(s))}
   end
+
+  defp verdict(_s, %{"ok" => true}),
+    do: {:error, "It was not kept there to be put in place with the rest."}
 
   defp verdict(_s, %{"why" => why}), do: {:error, why}
   defp verdict(_s, _verdict), do: {:error, "It was not put in place."}
@@ -916,18 +995,19 @@ defmodule Loopyard.Moves do
 
   defp tell(s, now? \\ false) do
     if now? or now() - s.told >= 250 do
-      progress =
-        Map.merge(s.about, %{
-          "at" => s.at,
-          "pack" => s.pack,
-          "send" => s.send,
-          "unpack" => s.unpack
-        })
-
-      send(s.owner, {:move_event, s.id, {:progress, progress}})
+      send(s.owner, {:move_event, s.id, {:progress, progress(s)}})
       %{s | told: now()}
     else
       s
     end
+  end
+
+  defp progress(s) do
+    Map.merge(s.about, %{
+      "at" => s.at,
+      "pack" => s.pack,
+      "send" => s.send,
+      "unpack" => s.unpack
+    })
   end
 end

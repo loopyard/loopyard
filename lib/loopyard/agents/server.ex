@@ -3008,7 +3008,7 @@ defmodule Loopyard.Agents.Server do
           " Its session came along, so it picks up where it was."
 
         true ->
-          " Its session did not come along, so it starts from Loopyard's record of the conversation."
+          " Its session's record was not found on #{plan["from_name"]}, so it starts fresh from its notes."
       end
 
     extra =
@@ -3218,7 +3218,7 @@ defmodule Loopyard.Agents.Server do
 
   defp step_detail(id, %{progress: %{} = p}, _plan, state) when state in [:live, :done] do
     size = &Loopyard.Moves.size/1
-    part = if p["units"] > 1, do: " (folder #{p["unit"]} of #{p["units"]})", else: ""
+    part = if p["units"] > 1, do: " (part #{p["unit"]} of #{p["units"]})", else: ""
 
     case id do
       "pack" ->

@@ -29,11 +29,12 @@ defmodule Loopyard.MovesTest do
     File.chmod!(wrapper, 0o755)
     was = Application.get_env(:loopyard, :claude_cmd)
     Application.put_env(:loopyard, :claude_cmd, wrapper)
+    claude_was = Application.get_env(:loopyard_runner, :claude_dir)
     Application.put_env(:loopyard_runner, :claude_dir, claude)
 
     on_exit(fn ->
       Application.put_env(:loopyard, :claude_cmd, was)
-      Application.delete_env(:loopyard_runner, :claude_dir)
+      Application.put_env(:loopyard_runner, :claude_dir, claude_was)
     end)
 
     from = Path.join(tmp, "old/shop")
@@ -81,6 +82,22 @@ defmodule Loopyard.MovesTest do
       )
 
   defp moved?(id, ctx), do: Agents.get(id).machine_id == ctx.second.id
+
+  # On the new machine; or said why not, rather than only "never".
+  defp arrived(agent, ctx, tries \\ 600) do
+    cond do
+      moved?(agent.id, ctx) ->
+        true
+
+      tries == 0 or match?(%{move: %{outcome: {:failed, _}}}, Agents.view(agent.id)) ->
+        flunk("not moved: #{inspect(Agents.view(agent.id), limit: 80)}")
+
+      true ->
+        Process.sleep(25)
+        arrived(agent, ctx, tries - 1)
+    end
+  end
+
   defp steps(id), do: Map.new(Agents.view(id).move.steps, &{&1.id, &1.state})
 
   defp arriving(dir),
@@ -193,7 +210,7 @@ defmodule Loopyard.MovesTest do
     plan = plan(agent, ctx)
     assert plan["session_size"]["files"] == 1
     assert :ok = Agents.move_machine(agent.id, plan)
-    eventually(fn -> moved?(agent.id, ctx) end, "the agent being on the new machine")
+    arrived(agent, ctx)
 
     # No note was asked of an agent that was not working, and nothing runs now.
     assert steps(agent.id)["finish"] == :skipped and steps(agent.id)["stop"] == :done
@@ -204,6 +221,7 @@ defmodule Loopyard.MovesTest do
 
     # Its session's record is under the new folder's name, saying the new folder.
     new = Path.join([ctx.claude, "projects", LoopyardRunner.Pack.claude_name(ctx.to)])
+
     assert File.read!(Path.join(new, session <> ".jsonl")) =~ ~s|"cwd":"#{ctx.to}"|
     assert File.read!(Path.join(old, session <> ".jsonl")) =~ ~s|"cwd":"#{ctx.from}"|
     {_, detail} = Enum.find(notes(agent.id), &(elem(&1, 0) =~ "Continued on"))
@@ -231,7 +249,8 @@ defmodule Loopyard.MovesTest do
 
     eventually(
       fn -> Enum.any?(said(agent.id), &(&1 =~ "session sess-777 turn")) end,
-      "the same session answering there"
+      "the same session answering there",
+      800
     )
 
     # Resumed for real: the stand-in refuses a session whose record is not
@@ -247,7 +266,75 @@ defmodule Loopyard.MovesTest do
     assert Agents.get(agent.id).incarnation == 1
   end
 
-  test "a session that did not come along is started over from Loopyard's record, and says so",
+  # Seen once in the whole suite on a busy machine: the agent was marked
+  # moved, with its session, and the record was not there. The first
+  # part's answer comes two ways; the second copy, still unread, was taken
+  # for the next part's answer, which then ended before it had been sent.
+  test "an answer left over from the part before is never taken for this part's", ctx do
+    plan = %{
+      "id" => "left-over",
+      "from" => ctx.machine.id,
+      "to" => ctx.second.id,
+      "from_name" => ctx.machine.name,
+      "to_name" => ctx.second.name
+    }
+
+    send(self(), {:said, %{"ok" => true}})
+    send(self(), {make_ref(), {:said, %{"ok" => true, "held" => true, "sha" => "00"}}})
+    send(self(), {make_ref(), :said_all})
+
+    from = %{"kind" => "folder", "path" => ctx.from}
+    to = %{"kind" => "folder", "path" => ctx.to}
+    about = %{"unit" => 1, "units" => 1, "of" => 41}
+
+    assert {:ok, %{"held" => true, "files" => 4, "bytes" => 41, "sha" => sha}} =
+             Moves.carry(plan, from, to, 41, self(), about)
+
+    # The part really is there, written and checked, waiting for the rest.
+    assert byte_size(sha) == 64
+    assert [temp] = arriving(ctx.tmp)
+    assert File.read!(Path.join(temp, "lib/shop.ex")) =~ "defmodule Shop"
+    Moves.discard(ctx.second.id, "left-over")
+    eventually(fn -> arriving(ctx.tmp) == [] end, "what waited being taken away")
+  end
+
+  test "a session record that cannot be put in place fails the whole move: it is never moved without it",
+       ctx do
+    agent = moving_agent(ctx)
+    :ok = Agents.send_message(agent.id, "hello")
+
+    eventually(
+      fn -> phase(agent.id) == :ready and Agents.get(agent.id).session_id != nil end,
+      "the agent being ready"
+    )
+
+    session = Agents.get(agent.id).session_id
+    plan = plan(agent, ctx)
+    assert Enum.any?(plan["checks"], &(&1["text"] =~ "Its session comes along"))
+    # Something that is no folder sits where the record goes on the new machine.
+    new = Path.join([ctx.claude, "projects", LoopyardRunner.Pack.claude_name(ctx.to)])
+    File.write!(new, "in the way")
+
+    assert :ok = Agents.move_machine(agent.id, plan)
+
+    eventually(
+      fn -> match?(%{move: %{outcome: {:failed, _}}}, Agents.view(agent.id)) end,
+      "the move failing",
+      600
+    )
+
+    %{move: %{outcome: {:failed, why}}} = Agents.view(agent.id)
+    assert why =~ "could not be put at"
+    # Where it was, with its session; and nothing of it on the new machine,
+    # the folder that had arrived whole included.
+    assert Agents.get(agent.id).machine_id == ctx.machine.id
+    assert Agents.get(agent.id).session_id == session
+    eventually(fn -> not File.exists?(ctx.to) end, "the folder being taken away again")
+    assert arriving(ctx.tmp) == []
+    assert File.read!(new) == "in the way"
+  end
+
+  test "a session whose record is not on the machine: said before the move, and it starts fresh from its notes",
        ctx do
     agent = agent(ctx, %{"folder" => ctx.from, "name" => "shop", "machine_id" => ctx.second.id})
     # It says it has a session, and the machine has no record of one.
@@ -255,6 +342,13 @@ defmodule Loopyard.MovesTest do
 
     plan = back_plan(agent, ctx)
     assert plan["session_size"]["files"] == 0
+    assert plan["ok"]
+
+    assert Enum.any?(
+             plan["checks"],
+             &(&1["ok"] == nil and &1["text"] =~ "it starts fresh from its notes")
+           )
+
     assert :ok = Agents.move_machine(agent.id, plan)
 
     eventually(
@@ -264,7 +358,7 @@ defmodule Loopyard.MovesTest do
 
     assert Agents.get(agent.id).session_id == nil
     {_, detail} = Enum.find(notes(agent.id), &(elem(&1, 0) =~ "Continued on"))
-    assert detail =~ "starts from Loopyard's record"
+    assert detail =~ "it starts fresh from its notes"
     :ok = Agents.send_message(agent.id, "hello")
 
     eventually(
@@ -285,7 +379,7 @@ defmodule Loopyard.MovesTest do
     assert {:error, "A move is already under way."} =
              Agents.move_machine(agent.id, plan(agent, ctx))
 
-    eventually(fn -> moved?(agent.id, ctx) end, "the agent being on the new machine")
+    arrived(agent, ctx)
 
     # Asked for its note on the old machine, and it wrote one there.
     told =
@@ -350,7 +444,7 @@ defmodule Loopyard.MovesTest do
     File.rm_rf!(ctx.to)
     eventually(fn -> phase(agent.id) == :ready end, "the agent being ready")
     assert :ok = Agents.move_machine(agent.id, plan(agent, ctx))
-    eventually(fn -> moved?(agent.id, ctx) end, "the agent being on the new machine")
+    arrived(agent, ctx)
     assert listing(ctx.to) == before
   end
 
@@ -411,9 +505,10 @@ defmodule Loopyard.MovesTest do
     [{pid, _}] = Registry.lookup(Loopyard.Agents.Registry, agent.id)
     Process.exit(pid, :kill)
 
-    eventually(fn -> moved?(agent.id, ctx) end, "the move being finished")
+    arrived(agent, ctx)
     assert Agents.get(agent.id).folder == ctx.to
-    assert Moves.kept(agent.id) == nil
+    # Forgotten once the agent's record says where it is: a moment after.
+    eventually(fn -> Moves.kept(agent.id) == nil end, "the kept move forgotten")
     assert Enum.any?(notes(agent.id), &(elem(&1, 0) =~ "Continued on"))
   end
 
@@ -523,7 +618,7 @@ defmodule Loopyard.MovesTest do
       before = listing(Path.join(ctx.org, "shop-one"))
       main_before = listing(Path.join(ctx.org, "shop"))
       assert :ok = Agents.move_machine(agent.id, plan)
-      eventually(fn -> moved?(agent.id, ctx) end, "the agent being on the new machine")
+      arrived(agent, ctx)
 
       # Its start folder is the same place there; only the chosen project came.
       assert Agents.full_folder(Agents.get(agent.id)) == ctx.there

@@ -1003,6 +1003,14 @@ defmodule Chaos.Cases do
       {"new machine removed from Loopyard while sending", %{moves: false, no_rerun: true},
        &target_removed/0},
 
+      # ---- 12. the session record: part of the move like the rest
+      {"the session record cannot be put in place there, the folder having arrived",
+       %{moves: false}, &record_blocked/0},
+      {"the session record is gone from the old machine when it is packed",
+       %{moves: false, no_rerun: true}, &record_gone/0},
+      {"link cut while the session record is sent, the folder already there", %{moves: false},
+       &record_cut/0},
+
       # ---- how fast (this computer to itself, through the proxy)
       {"200 MB in 20,000 small files", %{moves: true},
        fn ->
@@ -1186,6 +1194,71 @@ defmodule Chaos.Cases do
     {:error, _} = m(@agents, :move_machine, [scene.id, plan])
     fits = %{scene | target: dir("two/work/#{scene.name}")}
     {scene, %{said: first_problem(plan), rerun_scene: fits}}
+  end
+
+  # Where a machine's stand-in for Claude Code keeps the sessions of a folder.
+  defp records(name, folder),
+    do: dir([name, "home/.claude/projects", String.replace(folder, ~r/[^A-Za-z0-9]/, "-")])
+
+  defp record_blocked do
+    scene = scene("s#{n()}", :plain)
+    there = records(scene.to, scene.target)
+    File.mkdir_p!(Path.dirname(there))
+    # Something that is no folder sits where the record's folder goes.
+    File.write!(there, "in the way\n")
+    :ok = move(scene)
+    settled(scene)
+    true = File.read!(there) == "in the way\n"
+    File.rm!(there)
+    scene
+  end
+
+  defp record_gone do
+    scene = scene("s#{n()}", :plain, bytes: @mid)
+    kept = records(scene.from, scene.folder)
+    [record] = Path.wildcard(Path.join(kept, "*.jsonl"))
+    plan = plan(scene)
+    true = plan["ok"]
+    Proxy.set("one", @slow)
+    :ok = m(@agents, :move_machine, [scene.id, plan])
+    at(scene, "send")
+    # Taken away while the folder is on its way: the record is the last part.
+    File.rename!(record, record <> ".away")
+    Proxy.set("one", :pass)
+    settled(scene)
+    # Put back for the check that it still answers where it stayed.
+    File.rename!(record <> ".away", record)
+    scene
+  end
+
+  defp record_cut do
+    scene = scene("s#{n()}", :plain)
+    kept = records(scene.from, scene.folder)
+    [record] = Path.wildcard(Path.join(kept, "*.jsonl"))
+    # A long session: random text does not pack small.
+    line = fn ->
+      ~s|{"type":"note","text":"#{Base.encode64(:crypto.strong_rand_bytes(60_000))}"}\n|
+    end
+
+    File.write!(record, Enum.map(1..300, fn _ -> line.() end), [:append])
+    scene = Map.put(scene, :before, snapshot(scene))
+    Proxy.set("one", @slow)
+    :ok = move(scene)
+
+    wait(
+      fn ->
+        Enum.any?(view(scene.id).move.steps, &(to_string(&1.detail) =~ "part 2 of 2")) and
+          Proxy.passed("one") > 1_500_000
+      end,
+      "the record on its way",
+      120_000
+    )
+
+    # The folder is there, written and checked, and waits for the record.
+    true = Enum.any?(arriving(), &(Path.dirname(&1) == Path.dirname(scene.target)))
+    Proxy.set("one", :down)
+    settled(scene, 300_000)
+    scene
   end
 
   defp path_appears do

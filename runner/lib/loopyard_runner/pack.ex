@@ -98,7 +98,7 @@ defmodule LoopyardRunner.Pack do
            Tether.Stream.send(stream, [JSON.encode!(line), "\n"], 30_000)
          end
 
-         opts = [id: id, move: params["move"], max: params["max"]]
+         opts = [id: id, move: params["move"], max: params["max"], hold: params["hold"] == true]
          unpack(driver, place, input, say, opts)
          Tether.Stream.close(stream)
        end}
@@ -595,22 +595,53 @@ defmodule LoopyardRunner.Pack do
         with :ok <- File.mkdir_p(parent), :ok <- File.mkdir(temp) do
           File.chmod(temp, 0o700)
           got = take(driver, temp, input, say, opts[:max])
-          say.(%{"at" => "placing"})
-          placed = put(driver, place, temp, got)
+          sha = Base.encode16(got.sha, case: :lower)
 
-          if opts[:move] do
-            note(opts[:move], "placed", placed.placed)
-            note(opts[:move], "parents", placed.parents ++ made)
+          if opts[:hold] && opts[:move] do
+            # One part of several: it waits where it was written, checked,
+            # until all of them are here (`commit/2`).
+            note(opts[:move], "parents", made)
+
+            note(opts[:move], "held", [
+              %{
+                "id" => id,
+                "temp" => temp,
+                "dir" => place.dir,
+                "how" => Atom.to_string(place.how),
+                "cwd" => place[:cwd] && Tuple.to_list(place[:cwd]),
+                "files" => got.files,
+                "bytes" => got.bytes,
+                "sha" => sha,
+                "left" => Enum.reverse(got.left)
+              }
+            ])
+
+            %{
+              "ok" => true,
+              "held" => true,
+              "files" => got.files,
+              "bytes" => got.bytes,
+              "sha" => sha,
+              "left" => Enum.reverse(got.left)
+            }
+          else
+            say.(%{"at" => "placing"})
+            placed = put(driver, place, temp, got)
+
+            if opts[:move] do
+              note(opts[:move], "placed", placed.placed)
+              note(opts[:move], "parents", placed.parents ++ made)
+            end
+
+            %{
+              "ok" => true,
+              "files" => got.files,
+              "bytes" => got.bytes,
+              "sha" => sha,
+              "left" => Enum.reverse(got.left),
+              "beside" => placed.beside
+            }
           end
-
-          %{
-            "ok" => true,
-            "files" => got.files,
-            "bytes" => got.bytes,
-            "sha" => Base.encode16(got.sha, case: :lower),
-            "left" => Enum.reverse(got.left),
-            "beside" => placed.beside
-          }
         else
           {:error, why} -> throw({:stop, "A folder could not be made in #{parent} (#{why})."})
         end
@@ -632,8 +663,16 @@ defmodule LoopyardRunner.Pack do
         # Anything unforeseen ends the same way: nothing left, and said.
         :error, error ->
           clear(temp, made)
-          Logger.error("pack: unpacking failed: " <> Exception.format(:error, error, __STACKTRACE__))
-          %{"ok" => false, "why" => "It could not be written (#{Exception.message(Exception.normalize(:error, error))})."}
+
+          Logger.error(
+            "pack: unpacking failed: " <> Exception.format(:error, error, __STACKTRACE__)
+          )
+
+          %{
+            "ok" => false,
+            "why" =>
+              "It could not be written (#{Exception.message(Exception.normalize(:error, error))})."
+          }
       end
 
     # A pack that failed here may still be coming: it is read to its end
@@ -1059,7 +1098,8 @@ defmodule LoopyardRunner.Pack do
 
   @doc """
   Write down for move `move` what it has here: `"temps"` (folders a pack
-  is being written into), `"placed"` (what it put in place) and
+  is being written into), `"held"` (parts written and checked that wait for the rest,
+  a map each), `"placed"` (what it put in place) and
   `"parents"` (folders it made above those on the way).
   """
   def note(move, key, paths) when is_binary(move) do
@@ -1070,11 +1110,12 @@ defmodule LoopyardRunner.Pack do
   end
 
   defp listed(move) do
-    empty = %{"temps" => [], "placed" => [], "parents" => []}
+    empty = %{"temps" => [], "held" => [], "placed" => [], "parents" => []}
 
     with {:ok, text} <- File.read(ledger(move)), {:ok, %{} = map} <- JSON.decode(text) do
       Map.new(empty, fn {key, _} ->
-        {key, map |> Map.get(key, []) |> List.wrap() |> Enum.filter(&is_binary/1)}
+        right? = if key == "held", do: &is_map/1, else: &is_binary/1
+        {key, map |> Map.get(key, []) |> List.wrap() |> Enum.filter(right?)}
       end)
     else
       _ -> empty
@@ -1090,8 +1131,12 @@ defmodule LoopyardRunner.Pack do
       move = Path.basename(file, ".json")
       listed = listed(move)
       Enum.each(listed["temps"], &File.rm_rf/1)
-      # Nothing of it is in place: there is nothing more to remember.
-      if listed["placed"] == [], do: File.rm(file)
+      # Nothing of it is in place: the folders made for it go if they are
+      # empty, and there is nothing more to remember.
+      if listed["placed"] == [] do
+        for path <- Enum.sort_by(listed["parents"], &(-byte_size(&1))), do: File.rmdir(path)
+        File.rm(file)
+      end
     end
 
     :ok
@@ -1110,6 +1155,78 @@ defmodule LoopyardRunner.Pack do
     %{"ok" => true, "removed" => length(placed)}
   end
 
+  @doc """
+  Put in place, together, every part of move `move` that waits here
+  (`unpack/5` with `hold`). `units` is what the mothership saw arrive: for
+  each part its id and the files, bytes and hash it was told. Every part
+  must be here, be the one that was sent, and still lie on the disk as it
+  was written; only then is any of them moved to where it goes. If one
+  cannot be, all of it is taken away again: a move is here whole or not
+  at all.
+  """
+  def commit(move, units) when is_binary(move) and is_list(units) do
+    driver = driver()
+    held = listed(move)["held"]
+
+    try do
+      parts =
+        for unit <- units do
+          part =
+            Enum.find(held, &(&1["id"] == unit["id"])) ||
+              throw({:stop, "A part of it is not here (#{what(unit)})."})
+
+          if Map.take(part, ~w(files bytes sha)) != Map.take(unit, ~w(files bytes sha)),
+            do: throw({:stop, "A part of it is not what was sent (#{what(unit)})."})
+
+          if on_disk(driver, part["temp"]) !=
+               {part["files"] - length(part["left"]), part["bytes"]},
+             do:
+               throw(
+                 {:stop,
+                  "What was written is not all there: something changed it before it was put in place (#{what(unit)})."}
+               )
+
+          part
+        end
+
+      if length(held) != length(units),
+        do: throw({:stop, "More arrived here than was sent."})
+
+      for %{"how" => "new", "dir" => dir} <- parts,
+          taken?(dir),
+          do: throw({:stop, "#{dir} is there already and holds something."})
+
+      beside =
+        Enum.flat_map(parts, fn part ->
+          place = %{
+            dir: part["dir"],
+            how: String.to_existing_atom(part["how"]),
+            cwd: part["cwd"] && List.to_tuple(part["cwd"])
+          }
+
+          placed = put(driver, place, part["temp"], nil)
+          note(move, "placed", placed.placed)
+          note(move, "parents", placed.parents)
+          placed.beside
+        end)
+
+      File.write!(ledger(move), JSON.encode!(Map.put(listed(move), "held", [])))
+      %{"ok" => true, "parts" => length(parts), "beside" => beside}
+    catch
+      {:stop, text} ->
+        discard(move)
+        %{"ok" => false, "why" => text}
+
+      :error, error ->
+        Logger.error("pack: placing failed: " <> Exception.format(:error, error, __STACKTRACE__))
+        discard(move)
+        %{"ok" => false, "why" => "It could not be put in place."}
+    end
+  end
+
+  defp what(%{"what" => what}) when is_binary(what), do: what
+  defp what(unit), do: to_string(unit["id"])
+
   @doc "The move finished: forget what it placed."
   def settle(move) when is_binary(move) do
     File.rm(ledger(move))
@@ -1126,5 +1243,9 @@ defmodule LoopyardRunner.Pack do
   def ask("room", params), do: LoopyardRunner.Pack.Survey.room(params)
   def ask("discard", %{"move" => move}) when is_binary(move), do: discard(move)
   def ask("settle", %{"move" => move}) when is_binary(move), do: settle(move)
+
+  def ask("place", %{"move" => move, "units" => units}) when is_binary(move) and is_list(units),
+    do: commit(move, units)
+
   def ask(_op, _params), do: %{"ok" => false, "why" => "not understood"}
 end

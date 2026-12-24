@@ -1476,12 +1476,21 @@ git folder and the worktree's own index and HEAD. Nothing is registered in
 any other repository. Attaching it to a repository already on the new
 machine is not built.
 
-The session record goes last, and the move goes on without it: Claude Code
-keeps a session under `~/.claude/projects/<the folder's path, every
-character that is not a letter or digit made a dash>/`, so it is put where
-the new path says, and a changed path is written into it. A session that
-did not arrive is started over from Loopyard's own record, and the
-conversation says so.
+A move is several parts (each folder, the files beside them, the attached
+files, the session record), and they are one thing. Each part is written
+and checked on the new machine and then waits beside where it goes
+(`hold`). When every part is there the mothership sends one list of what it
+saw arrive (each part's count, size and hash) and the runner puts them all
+in place, or none (`Pack.commit/2`, asked as `place`): a part that is not
+there, is not what was sent or has changed on the disk fails the move, and
+what had been placed is taken away again. The agent is marked moved only
+after that answer. So a move never ends "moved, but without its session".
+
+Claude Code keeps a session under `~/.claude/projects/<the folder's path,
+every character that is not a letter or digit made a dash>/`, so the record
+is put where the new path says, and a changed path is written into it. An
+agent whose record is not on the old machine at all is said so in the
+summary, before Move: it starts fresh from its notes there.
 
 Before Move, one summary: from, to (the path can be changed), what goes
 and its size against the room there, and what was looked at, a line each.
