@@ -498,13 +498,15 @@ defmodule Loopyard.Updates.Machine do
     plan.answer == nil and not mid_turn?(plan)
   end
 
+  @doc "Whether a plan rests on what the machine said it runs, not on its having said nothing yet."
+  def known?(plan), do: plan.software == nil or plan.cut != nil or plan.stops == []
+
   @doc """
   Whether machine `id` has said enough to tell whom its switch would cut:
   its runner says what it runs a moment after it attaches.
   """
   def heard?(id) do
-    plan = plan(id)
-    plan.software == nil or plan.cut != nil or plan.stops == []
+    known?(plan(id))
   end
 
   @doc "How each held agent on machine `id` came to stop: id => `Loopyard.Agents.Pause`'s `how`."

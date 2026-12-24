@@ -371,14 +371,15 @@ defmodule Loopyard.Updates do
   defp long_behind(state) do
     now = now()
 
-    {long, new} =
-      for {id, at} <- state.since, now - at >= day_s(), reduce: {%{}, []} do
-        {long, new} ->
-          {Map.put(long, id, at), if(state.long[id] == at, do: new, else: [id | new])}
-      end
+    # One that is not linked is said once it is, with what it is behind on.
+    long =
+      Map.filter(state.since, fn {id, at} ->
+        now - at >= day_s() and
+          (state.long[id] == at or match?(%{attached: true}, state.looks[id]))
+      end)
 
-    for id <- new do
-      behind = Enum.join((state.looks[id] || %{behind: []}).behind, ", ")
+    for {id, at} <- long, state.long[id] != at do
+      behind = Enum.join(state.looks[id].behind, ", ")
       Logger.info("updates: #{state.steps.name(id)} has been behind for a day: #{behind}")
     end
 
@@ -487,6 +488,9 @@ defmodule Loopyard.Updates do
           else: waiting(state, id)
 
       other ->
+        # It has what it is to take, and waits for its agents: those to be
+        # stopped have been, so it is told to switch.
+        if other == :waiting and steps.waits?(id), do: steps.switch(id, :itself)
         proved(state, id, other)
     end
   end

@@ -195,7 +195,13 @@ defmodule LoopyardWeb.UpdateLine do
     end
   end
 
-  def stops_words(%{stops: stops, stays: stays}, now) do
+  def stops_words(%{stops: stops, stays: stays} = plan, now) do
+    # It linked a moment ago: a machine says what it runs every ten seconds.
+    unsure =
+      if Loopyard.Updates.Machine.known?(plan),
+        do: "",
+        else: "It has not said yet which of its agents go on through this. If none do: "
+
     first =
       case stops do
         [one] ->
@@ -206,9 +212,9 @@ defmodule LoopyardWeb.UpdateLine do
       end
 
     case length(stays) do
-      0 -> first
-      1 -> first <> " 1 other goes on."
-      n -> first <> " #{n} others go on."
+      0 -> unsure <> first
+      1 -> unsure <> first <> " 1 other goes on."
+      n -> unsure <> first <> " #{n} others go on."
     end
   end
 

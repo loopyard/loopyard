@@ -2308,6 +2308,10 @@ defmodule LoopyardWeb.MachinesLive do
     """
   end
 
+  # "2 ready", and "1 with 2 sub-agents" where the state is a count itself.
+  defp counted_state(n, <<d, _::binary>> = word) when d in ?0..?9, do: "#{n} with #{word}"
+  defp counted_state(n, word), do: "#{n} #{word}"
+
   attr :m, :map, required: true, doc: "a machine, as `Loopyard.Fleet.snapshot/0` gives it"
   attr :use, :map, required: true, doc: "`Loopyard.Fleet.machine/2`"
   attr :ports, :integer, required: true, doc: "how many ports its agents have open"
@@ -2323,7 +2327,7 @@ defmodule LoopyardWeb.MachinesLive do
       |> Enum.map(&elem(status_words(&1.status), 0))
       |> Enum.frequencies()
       |> Enum.sort_by(fn {_, n} -> -n end)
-      |> Enum.map_join(" · ", fn {word, n} -> "#{n} #{String.downcase(word)}" end)
+      |> Enum.map_join(" · ", fn {word, n} -> counted_state(n, String.downcase(word)) end)
 
     assigns = assign(assigns, states: states, n: length(assigns.use.agents))
 

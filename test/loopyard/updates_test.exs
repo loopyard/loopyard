@@ -321,6 +321,16 @@ defmodule Loopyard.UpdatesTest do
     until(fn -> pass(name).state == :done end, "the pass being done")
   end
 
+  test "a machine that has what it is to take and waits for its agents is told to switch", ctx do
+    waiting = Map.merge(machine(), %{proof: :waiting, waits: true})
+    name = start(ctx, %{"a" => waiting})
+    :ok = Updates.update_all(name)
+    assert_receive {:switch, "a", :hand}, 2_000
+    assert_receive {:switch, "a", :itself}, 2_000
+    Fake.set("a", %{proof: nil, behind: []})
+    until(fn -> pass(name).state == :done end, "the pass being done")
+  end
+
   describe "work in the background" do
     setup do
       Application.put_env(:loopyard, :update_after_ms, 0)

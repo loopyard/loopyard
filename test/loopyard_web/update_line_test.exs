@@ -68,7 +68,13 @@ defmodule LoopyardWeb.UpdateLineTest do
       %{name: "npm run dev", agent: false, at: (@now - 7_200) * 1000}
     ]
 
-    plan = %{stops: [stop("api", going)], stays: [stop("docs"), stop("web")]}
+    plan = %{
+      software: nil,
+      cut: 0,
+      stops: [stop("api", going)],
+      stays: [stop("docs"), stop("web")]
+    }
+
     entry = Map.put(standing(["Claude Code 2.1.355"]), :plan, plan)
 
     assert words(entry).confirm ==
@@ -78,8 +84,16 @@ defmodule LoopyardWeb.UpdateLineTest do
     assert UpdateLine.stops_words(%{stops: [], stays: [stop("a")]}, @now) ==
              "No agent is stopped: the 1 running there goes on."
 
-    assert UpdateLine.stops_words(%{stops: [stop("a"), stop("b")], stays: []}, @now) ==
-             "It stops 2 agents, which carry on after: a; b."
+    assert UpdateLine.stops_words(
+             %{software: nil, cut: 0, stops: [stop("a"), stop("b")], stays: []},
+             @now
+           ) == "It stops 2 agents, which carry on after: a; b."
+
+    # A machine that has just linked has not said which its keepers hold.
+    unheard = %{software: "Loopyard 2", cut: nil, stops: [stop("a")], stays: []}
+
+    assert UpdateLine.stops_words(unheard, @now) =~
+             "It has not said yet which of its agents go on"
 
     all = %{machines: %{"a" => entry, "b" => standing()}}
     said = UpdateLine.update_all_words(all, [m(), m("b", "Laptop")], @now)
