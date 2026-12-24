@@ -783,7 +783,11 @@ defmodule Loopyard.Machines do
     end
   end
 
-  defp kernel_here?(id) do
+  @doc """
+  Whether machine `id`'s kernel is this server's, and linked: it takes
+  runner code as bundles over the kernel link.
+  """
+  def kernel_here?(id) do
     match?(
       %{connected: true, about: %{"build" => build}} when is_binary(build),
       Loopyard.Kernels.get(id)

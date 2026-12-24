@@ -1,0 +1,374 @@
+defmodule Loopyard.Updates do
+  @moduledoc """
+  Brings every machine up to date in an orderly way while work goes on:
+  one pass over the machines (`Loopyard.Pass`), one machine at a time,
+  each taken through three steps (`Loopyard.Updates.Machine`): its agents
+  come to a stopping place (drain), it takes what waits for it and shows
+  it works (switch), its agents carry on (pick up).
+
+    * **By hand**: Update all machines (`update_all/0`), or one
+      (`update/1`). Working agents are asked for a note and stopped.
+    * **By itself**: a machine that has been behind for longer than
+      `:update_after_ms` (a day) is taken at the next moment none of its
+      agents is mid-turn. Never mid-turn without the hand.
+
+  This server's own machine goes first, then the others as they joined.
+  A machine that is not linked is passed over and catches up when it
+  links. One that goes back, or does not show the new software works,
+  stops the pass: those already moved stay, the rest are not drained at
+  all, and the Machines page says where it stopped and why
+  (`LoopyardWeb.UpdateLine`). Whatever happens to a machine, its agents
+  are picked up again: none is left held.
+
+  Nothing here holds a machine back from taking a bundle or a version by
+  itself when nothing would be cut (`Loopyard.Kernels`, `Loopyard.Harnesses`,
+  `Loopyard.LocalRunner`): the pass is for what that leaves behind.
+
+  The pass, and since when each machine has been behind, are kept on disk
+  (`updates.json`), so a server started again mid-pass goes on with the
+  same machine at the same step: what it had asked of that machine is
+  asked once more (each step is safe to ask twice).
+  """
+  use GenServer
+  require Logger
+
+  alias Loopyard.Pass
+
+  @topic "updates"
+
+  def start_link(opts \\ []),
+    do: GenServer.start_link(__MODULE__, opts, name: Keyword.get(opts, :name, __MODULE__))
+
+  def subscribe, do: Loopyard.subscribe(@topic)
+
+  @doc "Bring every machine up to date, one at a time: `:ok`, or `:going` when a pass already is."
+  def update_all(server \\ __MODULE__), do: GenServer.call(server, {:start, :all, :hand})
+
+  @doc "Bring machine `id` up to date: `:ok`, or `:going` when a pass already is."
+  def update(server \\ __MODULE__, id), do: GenServer.call(server, {:start, [id], :hand})
+
+  @doc """
+  Where things stand: `%{pass:, machines:}`. `pass` is the `Loopyard.Pass`
+  going on or last finished (or nil); `machines` is, by id, `%{look:,
+  since:, draining:}`: how it stands (`Loopyard.Updates.Machine.look/1`),
+  since when it has been behind (unix seconds, or nil) and how many of its
+  agents are coming to a stopping place.
+  """
+  def view(server \\ __MODULE__) do
+    GenServer.call(server, :view)
+  catch
+    :exit, _ -> %{pass: nil, machines: %{}}
+  end
+
+  @doc "Look at everything again now (tests)."
+  def look(server \\ __MODULE__), do: GenServer.call(server, :look, 30_000)
+
+  # --- server ---
+
+  @impl true
+  def init(opts) do
+    Loopyard.Machines.subscribe()
+    Loopyard.AgentVersions.subscribe()
+
+    state = %{
+      steps: Keyword.get(opts, :steps, Loopyard.Updates.Machine),
+      file: Keyword.get(opts, :file, Loopyard.path("updates.json")),
+      topic: Keyword.get(opts, :topic, @topic),
+      tick_ms: Keyword.get(opts, :tick_ms, env(:update_tick_ms, 15_000)),
+      pass: nil,
+      # Since when each machine has been behind: id => unix seconds.
+      since: %{},
+      # When a pass that began by itself last stopped: none begins by
+      # itself again for a while after.
+      stopped_at: nil,
+      looks: %{},
+      # What was asked of the machine being moved is asked once more after
+      # a start: this server may have stopped before it was done.
+      again: true,
+      timer: nil,
+      told: nil
+    }
+
+    state = read(state)
+    # Agents held by a pass that is no more carry on.
+    state.steps.release(state.pass && Pass.going?(state.pass) && state.pass.at)
+    {:ok, schedule(state, Keyword.get(opts, :first_ms, 1_000))}
+  end
+
+  @impl true
+  def handle_call({:start, which, by}, _from, state) do
+    cond do
+      state.pass && Pass.going?(state.pass) ->
+        {:reply, :going, state}
+
+      true ->
+        order = if which == :all, do: state.steps.order(), else: which
+        state = advance(%{state | pass: Pass.new(order, by: by), again: false})
+        {:reply, :ok, state}
+    end
+  end
+
+  def handle_call(:view, _from, state), do: {:reply, shown(state), state}
+  def handle_call(:look, _from, state), do: {:reply, :ok, advance(state)}
+
+  @impl true
+  def handle_info(:tick, state), do: {:noreply, advance(%{state | timer: nil})}
+
+  # Every few seconds from every machine: the tick is enough.
+  def handle_info({:machines, :vitals}, state), do: {:noreply, state}
+  def handle_info({:machines, _}, state), do: {:noreply, soon(state)}
+  def handle_info({:fleet, _kind}, state), do: {:noreply, soon(state)}
+  def handle_info(_other, state), do: {:noreply, state}
+
+  # Looked at again in a moment: changes that arrive together are read once.
+  defp soon(state), do: schedule(state, 200)
+
+  defp schedule(state, ms) do
+    if state.timer, do: Process.cancel_timer(state.timer)
+    %{state | timer: Process.send_after(self(), :tick, ms)}
+  end
+
+  # --- one look ---
+
+  defp advance(state) do
+    before = state.pass
+    state = state |> looked() |> catch_up() |> step() |> by_itself()
+    if state.pass != before, do: write(state)
+    state = tell(state)
+
+    schedule(
+      %{state | again: false},
+      if(state.pass && Pass.going?(state.pass), do: min(state.tick_ms, 1_000), else: state.tick_ms)
+    )
+  end
+
+  # How each machine stands now, and since when it has been behind.
+  defp looked(state) do
+    ids = state.steps.order()
+    looks = for id <- ids, look = state.steps.look(id), into: %{}, do: {id, look}
+    now = now()
+
+    since =
+      for {id, look} <- looks, into: %{} do
+        cond do
+          # Not linked: what was known of it stays.
+          not look.attached -> {id, state.since[id]}
+          look.behind == [] -> {id, nil}
+          true -> {id, state.since[id] || now}
+        end
+      end
+
+    since = Map.reject(since, fn {_, at} -> is_nil(at) end)
+    state = if since != state.since, do: write(%{state | since: since}), else: state
+    pass = state.pass && Pass.only(state.pass, ids)
+    %{state | looks: looks, pass: pass}
+  end
+
+  # A machine passed over as away that is linked now takes its turn (its
+  # attaching may have been said before this server was listening).
+  defp catch_up(%{pass: %Pass{} = pass} = state) do
+    pass =
+      Enum.reduce(pass.passed, pass, fn
+        {id, "away"}, pass ->
+          if match?(%{attached: true}, state.looks[id]), do: Pass.attached(pass, id), else: pass
+
+        _, pass ->
+          pass
+      end)
+
+    %{state | pass: pass}
+  end
+
+  defp catch_up(state), do: state
+
+  defp status(state, id) do
+    case state.looks[id] do
+      %{attached: true, behind: []} -> :current
+      %{attached: true} -> :behind
+      _ -> :away
+    end
+  end
+
+  # The pass, moved along as far as it goes now.
+  defp step(%{pass: %Pass{state: :going, at: nil} = pass} = state) do
+    case Pass.next(pass, &status(state, &1), now()) do
+      {pass, {:drain, id}} -> drain(%{state | pass: pass}, id)
+      {pass, :done} -> ended(%{state | pass: pass})
+    end
+  end
+
+  defp step(%{pass: %Pass{state: :going, at: id, step: :draining} = pass} = state) do
+    steps = state.steps
+
+    cond do
+      state.again ->
+        drain(state, id)
+
+      # Its link dropped before it was asked to switch: nothing was asked
+      # of the machine, so nothing failed. Its agents carry on once it is
+      # back, and it catches up then.
+      status(state, id) == :away ->
+        steps.pick_up(id)
+        step(%{state | pass: Pass.pass_over(pass, id, "away")})
+
+      steps.drained?(id) or late?(pass, :update_drain_wait_ms, 300_000) ->
+        steps.switch(id, pass.by)
+        step(%{state | pass: Pass.switching(pass, id, now())})
+
+      true ->
+        state
+    end
+  end
+
+  defp step(%{pass: %Pass{state: :going, at: id, step: :switching} = pass} = state) do
+    steps = state.steps
+    if state.again, do: steps.switch(id, pass.by)
+
+    case steps.proof(id) do
+      :proven ->
+        steps.pick_up(id)
+        step(%{state | pass: Pass.proved(pass, id, now())})
+
+      {:failed, why} ->
+        Logger.warning("updates: the pass stops at #{steps.name(id)}: #{why}")
+        steps.pick_up(id)
+        step(%{state | pass: Pass.failing(pass, id, why, now())})
+
+      :waiting ->
+        if late?(pass, :update_switch_ms, 600_000) do
+          why = "#{steps.name(id)} did not come back on what it was given in time."
+          Logger.warning("updates: the pass stops: #{why}")
+          steps.pick_up(id)
+          step(%{state | pass: Pass.failing(pass, id, why, now())})
+        else
+          state
+        end
+    end
+  end
+
+  defp step(%{pass: %Pass{state: :going, at: id, step: :picking_up} = pass} = state) do
+    steps = state.steps
+    if state.again, do: steps.pick_up(id)
+
+    if steps.picked_up?(id) or late?(pass, :update_pick_up_ms, 300_000) do
+      pass = Pass.picked_up(pass, id)
+      state = %{state | pass: pass}
+      if Pass.going?(pass), do: step(looked(state)), else: ended(state)
+    else
+      state
+    end
+  end
+
+  defp step(state), do: state
+
+  defp drain(%{pass: pass} = state, id) do
+    mode = if pass.by == :itself, do: :quiet, else: :hand
+
+    case state.steps.drain(id, mode) do
+      :ok ->
+        %{state | again: false}
+
+      {:pass_over, why} ->
+        # Nothing is asked of it; whatever was already held carries on.
+        state.steps.pick_up(id)
+        step(%{state | pass: Pass.pass_over(pass, id, why), again: false})
+    end
+  end
+
+  # The pass is over, done or stopped: nobody stays held.
+  defp ended(%{pass: pass} = state) do
+    state.steps.release(nil)
+
+    if pass.state == :stopped and pass.by == :itself,
+      do: %{state | stopped_at: now()},
+      else: state
+  end
+
+  defp late?(pass, key, default),
+    do: (now() - (pass.since || now())) * 1000 >= env(key, default)
+
+  # By itself: the machines behind for longer than a day, and not mid-turn
+  # now, in order. Not for one that went back (that waits for a hand), and
+  # not for a while after a pass that began by itself stopped.
+  defp by_itself(%{pass: pass} = state) do
+    after_s = div(env(:update_after_ms, 86_400_000), 1000)
+    now = now()
+
+    cond do
+      pass && Pass.going?(pass) ->
+        state
+
+      state.stopped_at && now - state.stopped_at < after_s ->
+        state
+
+      true ->
+        due =
+          for id <- state.steps.order(),
+              at = state.since[id],
+              is_integer(at) and now - at >= after_s,
+              match?(%{attached: true, back: nil}, state.looks[id]),
+              state.steps.quiet?(id),
+              do: id
+
+        if due == [],
+          do: state,
+          else: step(%{state | pass: Pass.new(due, by: :itself, now: now), again: false})
+    end
+  end
+
+  # --- what the screens are told ---
+
+  defp shown(state) do
+    machines =
+      for {id, look} <- state.looks, into: %{} do
+        draining =
+          if state.pass && state.pass.at == id && state.pass.step == :draining,
+            do: state.steps.draining(id),
+            else: 0
+
+        {id, %{look: look, since: state.since[id], draining: draining}}
+      end
+
+    %{pass: state.pass, machines: machines}
+  end
+
+  defp tell(state) do
+    shown = shown(state)
+
+    if shown != state.told do
+      Loopyard.broadcast(state.topic, {:updates, :changed})
+      %{state | told: shown}
+    else
+      state
+    end
+  end
+
+  # --- on disk ---
+
+  defp read(state) do
+    with {:ok, text} <- File.read(state.file), {:ok, %{} = kept} <- Jason.decode(text) do
+      since = for {id, at} <- kept["since"] || %{}, is_integer(at), into: %{}, do: {id, at}
+      %{state | pass: Pass.load(kept["pass"]), since: since, stopped_at: kept["stopped_at"]}
+    else
+      _ -> state
+    end
+  end
+
+  defp write(state) do
+    kept = %{
+      "pass" => state.pass && Pass.dump(state.pass),
+      "since" => state.since,
+      "stopped_at" => state.stopped_at
+    }
+
+    Loopyard.write_private!(state.file, Jason.encode_to_iodata!(kept, pretty: true))
+    state
+  rescue
+    error ->
+      Logger.warning("updates: could not keep the pass: #{Exception.message(error)}")
+      state
+  end
+
+  defp env(key, default), do: Application.get_env(:loopyard, key, default)
+  defp now, do: System.os_time(:second)
+end

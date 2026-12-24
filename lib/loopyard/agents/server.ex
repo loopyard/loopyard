@@ -2976,6 +2976,8 @@ defmodule Loopyard.Agents.Server do
       installing: state.installing && Session.integrations(state.kind).cli,
       steering: :steer in Session.features(state),
       waiting: MapSet.size(state.reader.asks) > 0 or state.proposals != %{},
+      # How many of those are approvals its runner holds (`Loopyard.Actions`).
+      proposals: map_size(state.proposals),
       # Refused for a plan's limit and not past its reset.
       limited: limited(state.reader.limited),
       # Waiting for the limit to reset, then going on: whole minutes left.

@@ -361,6 +361,8 @@ defmodule Loopyard.Application do
           # One version of each coding agent for every machine.
           {Task.Supervisor, name: Loopyard.Harnesses.Tasks},
           Loopyard.Harnesses,
+          # Every machine brought up to date, one at a time.
+          Loopyard.Updates,
           {PartitionSupervisor,
            child_spec: Loopyard.ImageDelivery, name: Loopyard.ImageDelivery, partitions: 2},
           LoopyardWeb.Presence,
