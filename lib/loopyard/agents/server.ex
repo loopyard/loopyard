@@ -139,6 +139,8 @@ defmodule Loopyard.Agents.Server do
       pause: Pause.load(agent.paused),
       interrupt: nil,
       stopping: nil,
+      # The first line that came ahead of its turn, and when (`ahead/3`).
+      ahead: nil,
       status: nil,
       # The sub-agents and background commands the screens were last told of.
       going: nil,
@@ -879,6 +881,20 @@ defmodule Loopyard.Agents.Server do
   end
 
   def handle_cast({:install_failed, _kind, _line}, state), do: {:noreply, state}
+
+  # Ahead of what is here: printed after the link came back and before the
+  # runner heard what to send again. The lines between are on their way, in
+  # order, this one among them; taken now, they would come as old news and
+  # be lost.
+  def handle_cast({:runner, message}, %{proc: proc} = state)
+      when elem(message, 0) in [:output, :exited] and elem(message, 1) == proc and
+             elem(message, 2) > state.seq + 1,
+      do: ahead(message, elem(message, 2), state)
+
+  def handle_cast({:runner, message}, %{proc: proc, ahead: {_, _}} = state)
+      when elem(message, 0) in [:output, :exited] and elem(message, 1) == proc and
+             elem(message, 2) == state.seq + 1,
+      do: handle_cast({:runner, message}, %{state | ahead: nil})
 
   # Rewound while it was working: what it still says on its way out belongs
   # to the part that was taken back, so none of it is kept.
@@ -2199,6 +2215,28 @@ defmodule Loopyard.Agents.Server do
     %{state | phase: :stopping, stopping: reason}
   end
 
+  # What the runner holds is asked for again from the last line here, and
+  # starts at or before the first that was ahead. If it does not follow the
+  # last one here even so, the runner let go of some itself (it holds only
+  # so much), and what is there is taken. Not come in a while: asked again.
+  @ahead_ms 5_000
+
+  defp ahead(message, seq, state) do
+    now = System.monotonic_time(:millisecond)
+
+    case state.ahead do
+      {first, _at} when seq <= first ->
+        handle_cast({:runner, message}, %{state | ahead: nil, seq: seq - 1})
+
+      {_first, at} when now - at < @ahead_ms ->
+        {:noreply, state}
+
+      _ ->
+        send_runner(state, {:resume, state.proc, state.seq})
+        {:noreply, %{state | ahead: {seq, now}}}
+    end
+  end
+
   defp maybe_start(%{proc: nil, phase: :idle, move: nil, pause: nil} = state),
     do: if(map_size(state.reader.pending) > 0, do: start(state), else: state)
 
@@ -2221,6 +2259,7 @@ defmodule Loopyard.Agents.Server do
             delayed: nil,
             installing: nil,
             seq: 0,
+            ahead: nil,
             os_pid: nil,
             phase: :starting,
             proven: false,
