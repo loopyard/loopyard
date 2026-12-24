@@ -662,6 +662,73 @@ defmodule Loopyard.MovesTest do
     end
   end
 
+  describe "a worktree whose repository is on the new machine too" do
+    # Both machines are this disk, so the repository found "there" is the
+    # one the worktree is of: enough to see the mothership plan and carry
+    # a joining worktree. Two machines with a repository each are in the
+    # runner's own tests and in the chaos run.
+    setup ctx do
+      Application.put_env(:loopyard_runner, :pack_git, true)
+      on_exit(fn -> Application.put_env(:loopyard_runner, :pack_git, false) end)
+      main = repo(Path.join(ctx.tmp, "old/org/app"))
+      tree = Path.join(ctx.tmp, "old/org/app-wt")
+      git(main, ["worktree", "add", "-q", "-b", "wt", tree])
+      File.write!(Path.join(tree, "staged.txt"), "staged\n")
+      git(tree, ~w(add staged.txt))
+      File.write!(Path.join(tree, "README.md"), "changed, not staged\n")
+      %{main: main, tree: tree, to: Path.join(ctx.tmp, "new/app-wt")}
+    end
+
+    test "its branch is checked out there already: said in the summary, and Move is refused",
+         ctx do
+      agent = moving_agent(ctx, ctx.tree)
+      plan = plan(agent, ctx)
+      assert plan["ok"] == false
+
+      assert Enum.any?(
+               plan["checks"],
+               &(&1["ok"] == false and
+                   &1["text"] =~ "Branch wt is checked out on #{ctx.second.name} already")
+             )
+
+      assert {:error, _} = Agents.move_machine(agent.id, plan)
+      refute File.exists?(ctx.to)
+    end
+
+    test "it joins the repository there: only its own files travel, and git is not run in it",
+         ctx do
+      # Not on a branch, so nothing clashes with the worktree it leaves.
+      git(ctx.tree, ~w(checkout -q --detach))
+      agent = moving_agent(ctx, ctx.tree)
+      {own, _} = LoopyardRunner.Pack.worktree(ctx.tree)
+      index = File.read!(Path.join(own, "index"))
+      status = git(ctx.tree, ~w(status --porcelain=v1))
+      plan = plan(agent, ctx)
+      assert plan["ok"] == true
+
+      assert Enum.any?(
+               plan["checks"],
+               &(&1["text"] =~ "it joins the same repository" and
+                   &1["text"] =~ "every commit is there already")
+             )
+
+      [unit] = plan["units"]
+      assert unit["bytes"] < unit["whole"]
+
+      assert :ok = Agents.move_machine(agent.id, plan)
+      arrived(agent, ctx)
+
+      assert "gitdir: " <> admin = File.read!(Path.join(ctx.to, ".git"))
+      admin = String.trim(admin)
+      assert Path.dirname(admin) == Path.join(ctx.main, ".git/worktrees")
+      assert File.read!(Path.join(admin, "index")) == index
+      assert git(ctx.to, ~w(status --porcelain=v1)) == status
+      assert status =~ "A  staged.txt" and status =~ " M README.md"
+      assert git(ctx.main, ~w(worktree list)) =~ ctx.to
+      assert arriving(ctx.tmp) == []
+    end
+  end
+
   test "what the agent worked in is read from its steps" do
     items = [
       %{kind: :tool, name: "Write", input: %{"file_path" => "/org/shop-one/a.txt"}},

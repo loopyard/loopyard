@@ -126,6 +126,8 @@ defmodule Loopyard.Moves do
          :ok <- can(why_not(to) == nil, "#{to_machine.name} cannot take it: #{why_not(to)}"),
          {:ok, measured} <- measure(agent, kind, opts),
          {:ok, room, to_base} <- room(agent, measured, to_machine, opts) do
+      measured = joins(measured, agent, to_machine)
+
       Map.merge(
         base,
         build(agent, measured, room, to_base, to_machine, from_machine, account, kind, opts)
@@ -215,6 +217,61 @@ defmodule Loopyard.Moves do
       {:error, :timeout} ->
         {:error, "#{to_machine.name} did not answer. Try again."}
     end
+  end
+
+  # For each worktree: whether its repository is on the new machine too
+  # (it then joins it there, and only what that one lacks is sent), and
+  # what that one lacks.
+  defp joins(measured, agent, to_machine) do
+    from_home = Machines.get(agent.machine_id).home
+
+    projects =
+      for p <- measured["projects"] do
+        path =
+          if p["path"] == ".",
+            do: measured["base"],
+            else: Path.join(measured["start"], p["path"])
+
+        with %{"main" => main} = facts <- p["facts"],
+             same = main |> Folders.tilde(from_home || "/") |> Context.expand(to_machine.home),
+             asked = facts |> Map.take(~w(head branch remotes roots)) |> Map.put("same", same),
+             {:ok, %{"ok" => true, "found" => repo} = found} when is_binary(repo) <-
+               ask(to_machine.id, "repo", asked),
+             at = is_binary(found["branch_at"]) && found["branch_at"],
+             lacks = %{"path" => path, "have" => found["have"], "branch_at" => at || nil},
+             {:ok, %{"ok" => true} = lacking} <-
+               ask(agent.machine_id, "lacking", lacks, 120_000) do
+          join = %{
+            "repo" => repo,
+            "have" => found["have"] || [],
+            "checked_out" => is_binary(found["checked_out"]) && found["checked_out"],
+            "continues" => lacking["continues"] != false,
+            "commits" => lacking["commits"],
+            "bytes" => lacking["bytes"]
+          }
+
+          # What travels is the worktree's own, and what is lacking there.
+          own = p["own"] || %{}
+
+          p
+          |> Map.put("join", join)
+          |> Map.merge(
+            if is_integer(own["bytes"]) and is_integer(p["bytes"]) do
+              %{
+                "bytes" => own["bytes"] + (join["bytes"] || 0),
+                "files" => own["files"],
+                "whole" => p["bytes"]
+              }
+            else
+              %{}
+            end
+          )
+        else
+          _ -> p
+        end
+      end
+
+    Map.put(measured, "projects", projects)
   end
 
   defp clean(value) when is_binary(value),
@@ -321,7 +378,7 @@ defmodule Loopyard.Moves do
     left = going |> Enum.flat_map(&(&1["left"] || [])) |> Enum.take(5)
 
     folder_checks(plan, room, to_machine, from_machine, going, unmeasured, blocked) ++
-      for(u <- going, plan["ride"] == nil, line = git_line(u, plan), do: note(line)) ++
+      for(u <- going, plan["ride"] == nil, line = git_line(u, plan, to_machine), do: line) ++
       [
         if(
           Loopyard.Installs.versions(Machines.facts(to_machine.id), to_string(kind)) != [] or
@@ -460,14 +517,48 @@ defmodule Loopyard.Moves do
   defp said(%{"path" => "."}, plan), do: plan["from_path"]
   defp said(%{"path" => path}, _plan), do: path
 
-  defp git_line(%{"git" => "worktree"} = u, plan),
+  # Its repository is on the new machine: it joins it, unless its branch
+  # cannot be the same branch there.
+  defp git_line(%{"git" => "worktree", "join" => %{} = join} = u, plan, to) do
+    branch = u["facts"]["branch"]
+    repo = Folders.tilde(join["repo"], to.home || "/")
+
+    cond do
+      is_binary(join["checked_out"]) ->
+        no(
+          "Branch #{branch} is checked out on #{to.name} already, in #{Folders.tilde(join["checked_out"], to.home || "/")}, and a branch is checked out in one worktree at a time. Switch that one or #{said(u, plan)} to another branch, then move."
+        )
+
+      not join["continues"] ->
+        no(
+          "Branch #{branch} on #{to.name} (in #{repo}) has commits that #{said(u, plan)} does not have, so it cannot take its place. Bring the two together first, then move."
+        )
+
+      true ->
+        commits =
+          case join["commits"] do
+            0 -> "every commit is there already"
+            1 -> "the 1 commit that is not there yet comes with it"
+            n when is_integer(n) -> "the #{n} commits that are not there yet come with it"
+            _ -> "the commits that are not there yet come with it"
+          end
+
+        note(
+          "#{said(u, plan)} is a worktree of #{u["of"]}: on #{to.name} it joins the same repository, #{repo}, as a worktree. Its files and what is staged arrive as they are; #{commits}."
+        )
+    end
+  end
+
+  defp git_line(%{"git" => "worktree"} = u, plan, to),
     do:
-      "#{said(u, plan)} is a worktree of #{u["of"]}: it arrives as a repository of its own, with that repository's history, and needs nothing else there."
+      note(
+        "#{said(u, plan)} is a worktree of #{u["of"]}, and that repository was not found on #{to.name}: it arrives as a repository of its own, with the whole history. Its other worktrees that move later join this one."
+      )
 
-  defp git_line(%{"git" => "repository"} = u, plan),
-    do: "#{said(u, plan)} is a repository: it travels whole, history and uncommitted work."
+  defp git_line(%{"git" => "repository"} = u, plan, _to),
+    do: note("#{said(u, plan)} is a repository: it travels whole, history and uncommitted work.")
 
-  defp git_line(_unit, _plan), do: nil
+  defp git_line(_unit, _plan, _to), do: nil
 
   @doc "A size in words: `1.2 GB`."
   def size(bytes) when is_integer(bytes) do
@@ -568,7 +659,19 @@ defmodule Loopyard.Moves do
         from = if rel == ".", do: plan["from_base"], else: Path.join(plan["from_start"], rel)
         to = if rel == ".", do: plan["to_base"], else: Path.join(to_start, rel)
         size = units[rel]["bytes"]
-        {folder(from), folder(to), size}
+
+        # A worktree whose repository is there: it joins it
+        # (`LoopyardRunner.Pack.Git`), and is sent what that one lacks.
+        case units[rel] do
+          %{"join" => %{"repo" => repo, "have" => have}, "facts" => facts} ->
+            there = Map.take(facts, ~w(head branch)) |> Map.put("repo", repo)
+
+            {Map.put(folder(from), "attach", %{"have" => have}),
+             Map.put(folder(to), "attach", there), size}
+
+          _ ->
+            {folder(from), folder(to), size}
+        end
       end
 
     # Riding with another agent's move, the folder is there already.
@@ -768,7 +871,10 @@ defmodule Loopyard.Moves do
     from_name = plan["from_name"]
     to_name = plan["to_name"]
     Loopyard.subscribe("pack:" <> id)
-    max = if is_integer(bytes), do: bytes + div(bytes, 10) + 16_000_000
+    # How many commits a joining worktree brings is only known roughly.
+    max =
+      if is_integer(bytes) and not is_map(from["attach"]),
+        do: bytes + div(bytes, 10) + 16_000_000
 
     # Held where it is written until every part is there (`place/3`).
     unpack = %{
@@ -842,6 +948,9 @@ defmodule Loopyard.Moves do
 
       {:error, {:refused, :outside}} ->
         {:error, "#{unit["path"]} is outside the folders agents may use on #{name}."}
+
+      {:error, {:refused, :git}} ->
+        {:error, "#{name} could not gather the commits of #{unit["path"]} with git."}
 
       {:error, {:refused, :missing}} ->
         {:error, "#{unit["path"]} is not there on #{name} any more."}

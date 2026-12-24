@@ -71,7 +71,13 @@ defmodule LoopyardRunner.Pack do
        fn stream ->
          note = fn progress -> GenServer.cast(link, {:push, {:packed, id, progress}}) end
          out = fn bytes -> Tether.Stream.send(stream, bytes, :infinity) end
-         pack(driver, sources, out, note)
+
+         try do
+           pack(driver, sources, out, note)
+         after
+           __MODULE__.Git.clean(sources)
+         end
+
          Tether.Stream.close(stream)
        end}
     else
@@ -123,6 +129,17 @@ defmodule LoopyardRunner.Pack do
   `{:error, reason}` for one this runner will not open (`:outside` the
   folders agents may start in, `:missing`, `:not_understood`).
   """
+  # A worktree that joins its repository on the other machine: the folder,
+  # and what that repository lacks (`LoopyardRunner.Pack.Git`).
+  def sources(%{"kind" => "folder", "path" => path, "attach" => %{} = attach})
+      when is_binary(path) do
+    with :ok <- inside(path),
+         :ok <- folder(path),
+         {:ok, riding} <- __MODULE__.Git.riding(path, attach["have"]) do
+      {:ok, [{:tree, "", [{path, [".git"]}], %{}} | riding]}
+    end
+  end
+
   def sources(%{"kind" => "folder", "path" => path}) when is_binary(path) do
     with :ok <- inside(path), :ok <- folder(path), do: {:ok, tree(path)}
   end
@@ -148,6 +165,20 @@ defmodule LoopyardRunner.Pack do
   end
 
   def sources(_unit), do: {:error, :not_understood}
+
+  @doc "A worktree's folder with the git folder that is its alone, and nothing of the repository's."
+  def own(path) do
+    case worktree(path) do
+      {own, _common} ->
+        [
+          {:tree, "", [{path, [".git"]}], %{}},
+          {:tree, ".git", [{own, ~w(gitdir commondir locked)}], %{}}
+        ]
+
+      nil ->
+        tree(path)
+    end
+  end
 
   defp inside(path) do
     case Roots.check(LoopyardRunner.roots(), path) do
@@ -539,9 +570,20 @@ defmodule LoopyardRunner.Pack do
   (loose files: one that is there already and differs is kept, and the
   one that came is put beside it).
   """
-  def place(%{"kind" => "folder", "path" => path}) when is_binary(path) do
+  def place(%{"kind" => "folder", "path" => path} = unit) when is_binary(path) do
+    attach =
+      case unit["attach"] do
+        %{"repo" => repo, "head" => head} = attach when is_binary(repo) and is_binary(head) ->
+          Map.take(attach, ~w(repo head branch))
+
+        _ ->
+          nil
+      end
+
     with :ok <- inside(path) do
-      if taken?(path), do: {:error, :exists}, else: {:ok, %{dir: path, how: :new}}
+      if taken?(path),
+        do: {:error, :exists},
+        else: {:ok, %{dir: path, how: :new, attach: attach}}
     end
   end
 
@@ -609,6 +651,7 @@ defmodule LoopyardRunner.Pack do
                 "dir" => place.dir,
                 "how" => Atom.to_string(place.how),
                 "cwd" => place[:cwd] && Tuple.to_list(place[:cwd]),
+                "attach" => place[:attach],
                 "files" => got.files,
                 "bytes" => got.bytes,
                 "sha" => sha,
@@ -630,6 +673,7 @@ defmodule LoopyardRunner.Pack do
 
             if opts[:move] do
               note(opts[:move], "placed", placed.placed)
+              note(opts[:move], "refs", placed[:refs] || [])
               note(opts[:move], "parents", placed.parents ++ made)
             end
 
@@ -978,12 +1022,23 @@ defmodule LoopyardRunner.Pack do
   # --- putting what arrived in place ---
 
   # The whole folder, in one rename.
-  defp put(_driver, %{how: :new, dir: dir}, temp, _got) do
+  defp put(_driver, %{how: :new, dir: dir} = place, temp, _got) do
     if taken?(dir), do: throw({:stop, "#{dir} is there already and holds something."})
 
+    # A worktree joining its repository here is registered there first:
+    # git is never run in the folder itself.
+    joined =
+      if place[:attach],
+        do: __MODULE__.Git.attach(temp, dir, place[:attach]),
+        else: %{placed: [], refs: []}
+
     case File.rename(temp, dir) do
-      :ok -> %{placed: [dir], parents: [], beside: []}
-      {:error, why} -> throw({:stop, "It could not be put at #{dir} (#{why})."})
+      :ok ->
+        %{placed: [dir | joined.placed], refs: joined.refs, parents: [], beside: []}
+
+      {:error, why} ->
+        __MODULE__.Git.undo(joined)
+        throw({:stop, "It could not be put at #{dir} (#{why})."})
     end
   end
 
@@ -1110,11 +1165,11 @@ defmodule LoopyardRunner.Pack do
   end
 
   defp listed(move) do
-    empty = %{"temps" => [], "held" => [], "placed" => [], "parents" => []}
+    empty = %{"temps" => [], "held" => [], "placed" => [], "refs" => [], "parents" => []}
 
     with {:ok, text} <- File.read(ledger(move)), {:ok, %{} = map} <- JSON.decode(text) do
       Map.new(empty, fn {key, _} ->
-        right? = if key == "held", do: &is_map/1, else: &is_binary/1
+        right? = if key in ["held", "refs"], do: &is_map/1, else: &is_binary/1
         {key, map |> Map.get(key, []) |> List.wrap() |> Enum.filter(right?)}
       end)
     else
@@ -1139,6 +1194,7 @@ defmodule LoopyardRunner.Pack do
       end
     end
 
+    __MODULE__.Git.sweep()
     :ok
   end
 
@@ -1148,8 +1204,10 @@ defmodule LoopyardRunner.Pack do
   only if nothing else is in it by then.
   """
   def discard(move) when is_binary(move) do
-    %{"placed" => placed, "parents" => parents, "temps" => temps} = listed(move)
+    %{"placed" => placed, "parents" => parents, "temps" => temps, "refs" => refs} = listed(move)
     Enum.each(temps ++ placed, &File.rm_rf/1)
+    # A worktree it joined to a repository here: the branch as it was.
+    __MODULE__.Git.undo(%{placed: [], refs: refs})
     for path <- Enum.sort_by(parents, &(-byte_size(&1))), do: File.rmdir(path)
     File.rm(ledger(move))
     %{"ok" => true, "removed" => length(placed)}
@@ -1201,11 +1259,13 @@ defmodule LoopyardRunner.Pack do
           place = %{
             dir: part["dir"],
             how: String.to_existing_atom(part["how"]),
-            cwd: part["cwd"] && List.to_tuple(part["cwd"])
+            cwd: part["cwd"] && List.to_tuple(part["cwd"]),
+            attach: part["attach"]
           }
 
           placed = put(driver, place, part["temp"], nil)
           note(move, "placed", placed.placed)
+          note(move, "refs", placed[:refs] || [])
           note(move, "parents", placed.parents)
           placed.beside
         end)
@@ -1243,6 +1303,9 @@ defmodule LoopyardRunner.Pack do
   def ask("room", params), do: LoopyardRunner.Pack.Survey.room(params)
   def ask("discard", %{"move" => move}) when is_binary(move), do: discard(move)
   def ask("settle", %{"move" => move}) when is_binary(move), do: settle(move)
+
+  def ask("repo", params), do: __MODULE__.Git.find(params)
+  def ask("lacking", params), do: __MODULE__.Git.lacking(params)
 
   def ask("place", %{"move" => move, "units" => units}) when is_binary(move) and is_list(units),
     do: commit(move, units)

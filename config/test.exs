@@ -67,3 +67,7 @@ config :loopyard, terminal_away_ms: 400
 # real one of whoever runs the tests.
 config :loopyard_runner,
   claude_dir: Path.join(System.tmp_dir!(), "loopyard-test-claude-#{System.pid()}")
+
+# The machines of a test share one disk, so a worktree's repository "on the
+# new machine" would be the one it leaves. Tests of joining turn this on.
+config :loopyard_runner, pack_git: false

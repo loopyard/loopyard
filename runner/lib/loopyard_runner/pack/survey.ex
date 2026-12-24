@@ -167,10 +167,19 @@ defmodule LoopyardRunner.Pack.Survey do
 
     row = %{"path" => rel, "wrote" => wrote?, "git" => git(path)}
 
+    # A worktree: whose it is, what identifies that repository, and how
+    # much is the worktree's own (what travels if the repository is on
+    # the other machine too).
     row =
       case Pack.worktree(path) do
-        {_own, common} -> Map.put(row, "of", Path.dirname(common))
-        nil -> row
+        {_own, common} ->
+          row
+          |> Map.put("of", Path.dirname(common))
+          |> Map.put("facts", Pack.Git.facts(path))
+          |> Map.put("own", sized(driver, Pack.own(path), deadline))
+
+        nil ->
+          row
       end
 
     case size do

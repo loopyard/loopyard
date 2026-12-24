@@ -534,7 +534,33 @@ defmodule Chaos do
         :worktree ->
           {Folders.worktree(base, bytes),
            [Path.join(base, "app"), Path.join(base, "app-feature")]}
+
+        # A worktree whose repository the other machine has too, as a
+        # clone made before the worktree's last commit.
+        :joining ->
+          tree = Folders.worktree(base, bytes)
+          there = dir("#{to}/work/#{name}/app")
+          File.mkdir_p!(Path.dirname(there))
+
+          Folders.git(Path.dirname(there), [
+            "clone",
+            "-q",
+            # Its own files: a clone on one disk shares them otherwise.
+            "--no-hardlinks",
+            Path.join(base, "app"),
+            there
+          ])
+
+          File.write!(Path.join(tree, "later.txt"), "a commit the other machine lacks\n")
+          Folders.git(tree, ["add", "later.txt"])
+          Folders.git(tree, ["commit", "-q", "-m", "later", "later.txt"])
+          File.write!(Path.join(tree, "staged.txt"), "staged, not committed\n")
+          Folders.git(tree, ["add", "staged.txt"])
+          {tree, [Path.join(base, "app"), Path.join(base, "app-feature")]}
       end
+
+    there = if kind == :joining, do: dir("#{to}/work/#{name}/app")
+    kind = if kind == :joining, do: :worktree, else: kind
 
     {:ok, agent} =
       m(@agents, :create, [
@@ -556,7 +582,8 @@ defmodule Chaos do
       to: to,
       folder: folder,
       target: target,
-      watched: watched
+      watched: watched,
+      there: there
     }
 
     case opts[:state] || :idle do
@@ -565,7 +592,18 @@ defmodule Chaos do
       :working -> work(scene)
     end
 
-    Map.put(scene, :before, snapshot(scene))
+    scene |> Map.put(:before, snapshot(scene)) |> Map.put(:before_trees, trees(scene))
+  end
+
+  def trees(scene), do: Map.new(scene.watched, &{&1, Folders.tree(&1)})
+
+  # Which names under the watched folders are not as they were.
+  def changed(scene) do
+    for {dir, was} <- scene[:before_trees] || %{},
+        now = Folders.tree(dir),
+        name <- Enum.uniq(Map.keys(was) ++ Map.keys(now)),
+        was[name] != now[name],
+        do: Path.join(Path.basename(dir), name)
   end
 
   def unmoved_note(id),
@@ -706,6 +744,7 @@ defmodule Chaos do
     move = view(scene.id)[:move]
 
     a = snapshot(scene) == scene.before
+    if not a, do: IO.puts("   the source changed: #{inspect(Enum.take(changed(scene), 12))}")
 
     b =
       cond do
@@ -815,6 +854,8 @@ defmodule Chaos do
 
         for name <- ["one", "two"], do: Proxy.set(name, :pass)
         result = check(scene, expect2)
+        # What a case looks at besides, before the move is made again.
+        also = expect2[:also] == nil or expect2[:also].() == true
 
         again =
           if expect2[:no_rerun], do: :skipped, else: rerun(expect2[:rerun_scene] || scene, result)
@@ -830,7 +871,7 @@ defmodule Chaos do
           name: name,
           want: want,
           a: result.a,
-          b: result.b,
+          b: result.b and also,
           c: result.c,
           d: result.d,
           e: result.e,
@@ -1010,6 +1051,17 @@ defmodule Chaos.Cases do
        %{moves: false, no_rerun: true}, &record_gone/0},
       {"link cut while the session record is sent, the folder already there", %{moves: false},
        &record_cut/0},
+
+      # ---- 13. a worktree whose repository is on the new machine too
+      {"idle, worktree whose repository is there: it joins it, the index byte for byte",
+       %{moves: true}, &joins/0},
+      {"joining worktree: its branch is checked out there while it is sent", %{moves: false},
+       &join_branch_taken/0},
+      {"joining worktree: link cut while it is sent", %{moves: false}, &join_cut/0},
+      {"joining worktree: the repository there is taken away while it is sent", %{moves: false},
+       &join_repo_gone/0},
+      {"two worktrees of a repository that is not there: the second joins the first",
+       %{moves: true}, &join_second/0},
 
       # ---- how fast (this computer to itself, through the proxy)
       {"200 MB in 20,000 small files", %{moves: true},
@@ -1258,6 +1310,128 @@ defmodule Chaos.Cases do
     true = Enum.any?(arriving(), &(Path.dirname(&1) == Path.dirname(scene.target)))
     Proxy.set("one", :down)
     settled(scene, 300_000)
+    scene
+  end
+
+  # ---- a worktree joining the repository on the new machine
+
+  defp registered(repo) do
+    case File.ls(Path.join(repo, ".git/worktrees")) do
+      {:ok, names} -> names
+      _ -> []
+    end
+  end
+
+  # Nothing of the worktree is known to the repository there.
+  defp unjoined(scene, refs),
+    do: registered(scene.there) == [] and Folders.git(scene.there, ["for-each-ref"]) == refs
+
+  defp joins do
+    scene = scene("j#{n()}", :joining)
+    index = File.read!(Path.join(scene.watched |> hd(), ".git/worktrees/app-feature/index"))
+    there = Folders.hash(scene.there, git: false)
+    plan = plan(scene)
+    true = Enum.any?(plan["checks"], &(&1["text"] =~ "the 1 commit that is not there yet"))
+    :ok = m(@agents, :move_machine, [scene.id, plan])
+    settled(scene)
+    admin = Path.join(scene.there, ".git/worktrees/app-feature")
+    # A worktree of the repository there, by one line; the index as it was sent.
+    true = File.read!(Path.join(scene.target, ".git")) == "gitdir: #{admin}\n"
+    true = File.read!(Path.join(admin, "index")) == index
+    true = Folders.git(scene.there, ["worktree", "list"]) =~ scene.target
+    # The repository's own checkout there is as it was.
+    true = Folders.hash(scene.there, git: false) == there
+    scene
+  end
+
+  defp join_sending do
+    scene = scene("j#{n()}", :joining, bytes: @mid)
+    refs = Folders.git(scene.there, ["for-each-ref"])
+    Proxy.set("one", @slow)
+    :ok = move(scene)
+    at(scene, "send")
+    wait(fn -> Proxy.passed("one") > 300_000 end, "bytes on their way", 30_000)
+    {scene, refs}
+  end
+
+  defp join_branch_taken do
+    {scene, _refs} = join_sending()
+    # Someone checks the branch out there while the worktree is on its way.
+    Folders.git(scene.there, ["checkout", "-q", "-b", "feature", "origin/feature"])
+    refs = Folders.git(scene.there, ["for-each-ref"])
+    Proxy.set("one", :pass)
+    settled(scene)
+
+    also = fn ->
+      ok = unjoined(scene, refs)
+      # Put right, for the move made again.
+      Folders.git(scene.there, ["checkout", "-q", "main"])
+      Folders.git(scene.there, ["branch", "-q", "-D", "feature"])
+      ok
+    end
+
+    {scene, %{also: also}}
+  end
+
+  defp join_cut do
+    {scene, refs} = join_sending()
+    Proxy.set("one", :down)
+    settled(scene, 300_000)
+    {scene, %{also: fn -> unjoined(scene, refs) end}}
+  end
+
+  defp join_repo_gone do
+    {scene, refs} = join_sending()
+    away = scene.there <> "-away"
+    File.rename!(scene.there, away)
+    Proxy.set("one", :pass)
+    settled(scene)
+
+    also = fn ->
+      ok = registered(away) == [] and Folders.git(away, ["for-each-ref"]) == refs
+      File.rename!(away, scene.there)
+      ok
+    end
+
+    {scene, %{also: also}}
+  end
+
+  defp join_second do
+    first = go(scene("j#{n()}", :worktree))
+    true = moved?(first)
+    org = Path.dirname(first.folder)
+    other = Path.join(org, "app-other")
+    Folders.git(Path.join(org, "app"), ["worktree", "add", "-q", "-b", "other", other])
+    File.write!(Path.join(other, "wip.txt"), "not committed\n")
+
+    {:ok, agent} =
+      m(@agents, :create, [
+        %{
+          "folder" => other,
+          "name" => first.name <> "-other",
+          "machine_id" => machine(first.from).id,
+          "account_id" => :persistent_term.get(:chaos_account).id
+        }
+      ])
+
+    scene = %{
+      first
+      | id: agent.id,
+        name: first.name <> "-other",
+        folder: other,
+        target: Path.join(Path.dirname(first.target), "app-other"),
+        watched: [Path.join(org, "app"), other]
+    }
+
+    talk(scene, "hello")
+    scene = Map.put(scene, :before, snapshot(scene))
+    plan = plan(scene)
+    true = Enum.any?(plan["checks"], &(&1["text"] =~ "it joins the same repository"))
+    :ok = m(@agents, :move_machine, [scene.id, plan])
+    settled(scene)
+    # The history came once: the second is a worktree of the first.
+    true = File.regular?(Path.join(scene.target, ".git"))
+    true = Folders.git(first.target, ["worktree", "list"]) =~ scene.target
     scene
   end
 

@@ -1470,11 +1470,30 @@ nothing; the mothership keeps what it still has to ask a machine to take
 away (`moves/owed.json`) until that machine has done it. The folder on the
 old machine is never changed.
 
-A worktree arrives as a repository of its own, carrying the history of the
-repository it belonged to: its `.git` is put together from that repository's
-git folder and the worktree's own index and HEAD. Nothing is registered in
-any other repository. Attaching it to a repository already on the new
-machine is not built.
+A worktree joins its repository when the new machine has it
+(`LoopyardRunner.Pack.Git`). The new machine looks where the repository is
+on the old one first, then under the folders agents may use, for one that
+shares its history (it holds the first commit). The worktree's files come
+from the pack as always; with them come the git folder that is the
+worktree's alone (HEAD, index, logs), the commits the repository there
+lacks as a git bundle, and the objects the index names that no commit holds
+(what was staged). There, the bundle and objects are added to the
+repository, the worktree's git folder becomes `.git/worktrees/<name>`, and
+the folder gets its one-line `.git` file. Git is never run in the arrived
+folder, so nothing in it is rewritten: the index is the bytes that were
+sent, and staged and unstaged work is as it was. A branch that is checked
+out there already, or that has commits the worktree does not have, is said
+in the summary and stops the move before anything is sent; it is looked at
+again as it is put in place. A move that fails or is put back takes the
+registration and the branch away again. Objects that were added stay,
+unreferenced, until git clears them.
+
+When the repository is not there, the worktree arrives as a repository of
+its own with the whole history (its `.git` put together from the
+repository's git folder and the worktree's own), and worktrees of the same
+repository that move later join that one: the history travels once. A
+worktree in the middle of a merge or rebase, one without a commit, and
+either machine without git also travel that way.
 
 A move is several parts (each folder, the files beside them, the attached
 files, the session record), and they are one thing. Each part is written

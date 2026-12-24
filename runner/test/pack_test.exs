@@ -39,6 +39,8 @@ defmodule LoopyardRunner.PackTest do
     {:ok, sources} = Pack.sources(unit)
     {:ok, agent} = Agent.start_link(fn -> [] end)
     result = Pack.pack(driver, sources, fn bytes -> Agent.update(agent, &[bytes | &1]) end)
+    # As the stream that carries a pack does once it is sent.
+    Pack.Git.clean(sources)
     {result, agent |> Agent.get(& &1) |> Enum.reverse()}
   end
 
@@ -529,6 +531,248 @@ defmodule LoopyardRunner.PackTest do
       assert git(dst, ~w(worktree list)) |> String.split("\n", trim: true) |> length() == 1
       # And the repository it came from lists the same worktrees as before.
       assert git(ctx.main, ~w(worktree list)) =~ "shop-feature"
+    end
+
+    # --- the same repository is on the new machine: it joins it there ---
+
+    defp seen(dir) do
+      %{
+        status: git(dir, ~w(status --porcelain=v1 --branch --ignored)),
+        diff: git(dir, ~w(diff)),
+        staged: git(dir, ~w(diff --cached)),
+        log: git(dir, ~w(log --format=%H%s feature)),
+        head: git(dir, ~w(rev-parse HEAD))
+      }
+    end
+
+    defp no_git(list),
+      do:
+        Map.reject(list, fn {name, _} -> name == ".git" or String.starts_with?(name, ".git/") end)
+
+    # The repository as another machine has it: a clone made before the
+    # worktree's last commit, so it lacks that one.
+    defp elsewhere(ctx, at \\ "may/a-two/shop") do
+      there = Path.join(ctx.tmp, at)
+      File.mkdir_p!(Path.dirname(there))
+      git(ctx.tmp, ["clone", "-q", "--no-hardlinks", ctx.main, there])
+      write(ctx.tree, "later.txt", "a commit the other machine has not got\n")
+      git(ctx.tree, ~w(add later.txt))
+      # Only that file: what else is staged stays staged.
+      git(ctx.tree, ~w(commit -qm later later.txt))
+      there
+    end
+
+    defp join(ctx, there, dst, opts \\ []) do
+      facts = Pack.Git.facts(ctx.tree)
+      ask = Map.merge(facts, %{"same" => opts[:same], "branch" => facts["branch"]})
+      found = Pack.ask("repo", ask)
+      assert found["found"] == there
+
+      from = %{"kind" => "folder", "path" => ctx.tree, "attach" => %{"have" => found["have"]}}
+
+      to = %{
+        "kind" => "folder",
+        "path" => dst,
+        "attach" => %{"repo" => there, "head" => facts["head"], "branch" => facts["branch"]}
+      }
+
+      {{:ok, sent}, chunks} = packed(from)
+      {result, _} = unpacked(chunks, to, move: opts[:move] || "join")
+      {facts, found, sent, result}
+    end
+
+    test "joins the repository that is on the new machine, and nothing in it is rewritten", ctx do
+      there = elsewhere(ctx)
+      {own, _common} = Pack.worktree(ctx.tree)
+      before = seen(ctx.tree)
+      index = File.read!(Path.join(own, "index"))
+      files_before = listing(ctx.tree)
+      main_before = listing(ctx.main)
+      there_before = no_git(listing(there))
+      there_main = git(there, ~w(rev-parse main))
+
+      facts = Pack.Git.facts(ctx.tree)
+      assert facts["branch"] == "feature" and facts["main"] == ctx.main
+      found = Pack.ask("repo", Map.put(facts, "same", there))
+      assert %{"found" => ^there, "checked_out" => nil, "branch_at" => nil} = found
+
+      # One commit is not there yet, and only that is counted to be sent.
+      assert %{"ok" => true, "commits" => 1, "continues" => true} =
+               Pack.ask("lacking", %{"path" => ctx.tree, "have" => found["have"]})
+
+      dst = Path.join(ctx.tmp, "may/a-two/shop-feature")
+      {_facts, _found, sent, result} = join(ctx, there, dst)
+      assert %{"ok" => true} = result
+
+      # The whole history did not travel: the pack is the folder and one commit.
+      {{:ok, whole}, _} = packed(%{"kind" => "folder", "path" => ctx.tree})
+      assert sent.files < whole.files
+
+      # Nothing on the machine it left changed, git's own files included.
+      assert listing(ctx.tree) == files_before
+      assert listing(ctx.main) == main_before
+      assert Path.wildcard(Path.join(ctx.tmp, "state/moves/riding/*")) == []
+
+      # Every file is byte for byte what it was, with its mode and time.
+      assert no_git(listing(dst)) == no_git(files_before)
+      # It is a worktree of the repository there, by one line in a file...
+      admin = Path.join(there, ".git/worktrees/shop-feature")
+      assert File.read!(Path.join(dst, ".git")) == "gitdir: #{admin}\n"
+      # ...and its index is the very bytes that were sent: git has not touched it.
+      assert File.read!(Path.join(admin, "index")) == index
+      refute File.exists?(Path.join(admin, "loopyard-arriving.bundle"))
+
+      # Git says the same of it as of the old one: branch, staged, unstaged,
+      # untracked, ignored, history.
+      assert seen(dst) == before
+      assert git(dst, ~w(rev-parse --git-common-dir)) |> String.trim() == Path.join(there, ".git")
+      assert git(there, ~w(worktree list)) =~ dst
+      assert git(there, ~w(fsck --no-dangling)) |> String.trim() == ""
+      # The repository there is as it was, but for the branch that came.
+      assert no_git(listing(there)) == there_before
+      assert git(there, ~w(rev-parse main)) == there_main
+      assert git(there, ~w(rev-parse feature)) == before.head
+      # What was staged can be committed there: its objects came too.
+      git(dst, ~w(commit -qm staged-work))
+      assert git(dst, ~w(show --stat --format=%s HEAD)) =~ "staged.txt"
+    end
+
+    test "a move that is put back leaves the repository there as it was: nothing registered",
+         ctx do
+      there = elsewhere(ctx)
+      refs = git(there, ~w(for-each-ref))
+      dst = Path.join(ctx.tmp, "may/a-two/shop-feature")
+      {_, _, _, result} = join(ctx, there, dst, move: "back")
+      assert result["ok"]
+      assert git(there, ~w(worktree list)) =~ dst
+
+      assert %{"ok" => true} = Pack.ask("discard", %{"move" => "back"})
+      refute File.exists?(dst)
+      assert File.ls(Path.join(there, ".git/worktrees")) in [{:ok, []}, {:error, :enoent}]
+      assert git(there, ~w(for-each-ref)) == refs
+      assert git(there, ~w(worktree list)) |> String.split("\n", trim: true) |> length() == 1
+    end
+
+    test "held with other parts, it is registered only when all of them are placed", ctx do
+      there = elsewhere(ctx)
+      facts = Pack.Git.facts(ctx.tree)
+      found = Pack.ask("repo", Map.put(facts, "same", there))
+      dst = Path.join(ctx.tmp, "may/a-two/shop-feature")
+      from = %{"kind" => "folder", "path" => ctx.tree, "attach" => %{"have" => found["have"]}}
+      attach = %{"repo" => there, "head" => facts["head"], "branch" => "feature"}
+      {{:ok, _}, chunks} = packed(from)
+
+      {%{"ok" => true, "held" => true} = got, _} =
+        unpacked(chunks, %{"kind" => "folder", "path" => dst, "attach" => attach},
+          move: "h1",
+          id: "h1-1",
+          hold: true
+        )
+
+      refs = git(there, ~w(for-each-ref))
+      refute File.exists?(Path.join(there, ".git/worktrees"))
+      part = got |> Map.take(~w(files bytes sha)) |> Map.put("id", "h1-1")
+      gone = %{"id" => "h1-2", "files" => 1, "bytes" => 1, "sha" => "00"}
+
+      # Another part is missing: nothing is registered, nothing is left.
+      assert %{"ok" => false} = Pack.ask("place", %{"move" => "h1", "units" => [part, gone]})
+      refute File.exists?(dst)
+      refute File.exists?(Path.join(there, ".git/worktrees"))
+      assert git(there, ~w(for-each-ref)) == refs
+
+      assert Path.wildcard(Path.join(ctx.tmp, "may/**/.loopyard-arriving-*"), match_dot: true) ==
+               []
+    end
+
+    test "its branch checked out there already: said before anything is sent, and refused if it happens meanwhile",
+         ctx do
+      there = elsewhere(ctx)
+      facts = Pack.Git.facts(ctx.tree)
+      found = Pack.ask("repo", Map.put(facts, "same", there))
+      # Someone checks the branch out there.
+      git(there, ~w(checkout -q -b feature origin/feature))
+      assert %{"checked_out" => ^there} = Pack.ask("repo", Map.put(facts, "same", there))
+
+      dst = Path.join(ctx.tmp, "may/a-two/shop-feature")
+      from = %{"kind" => "folder", "path" => ctx.tree, "attach" => %{"have" => found["have"]}}
+      attach = %{"repo" => there, "head" => facts["head"], "branch" => "feature"}
+      {{:ok, _}, chunks} = packed(from)
+
+      {result, _} =
+        unpacked(chunks, %{"kind" => "folder", "path" => dst, "attach" => attach}, move: "c1")
+
+      assert %{"ok" => false, "why" => "Branch feature is checked out at" <> _} = result
+      refute File.exists?(dst)
+      refute File.exists?(Path.join(there, ".git/worktrees"))
+
+      assert Path.wildcard(Path.join(ctx.tmp, "may/**/.loopyard-arriving-*"), match_dot: true) ==
+               []
+    end
+
+    test "its branch there has other commits: it does not continue it, and is not put over it",
+         ctx do
+      there = elsewhere(ctx)
+      git(there, ~w(branch feature origin/main))
+      write(there, "theirs.txt", "t\n")
+      git(there, ~w(add theirs.txt))
+      git(there, ~w(commit -qm theirs))
+      git(there, ~w(branch -f feature HEAD))
+      facts = Pack.Git.facts(ctx.tree)
+      found = Pack.ask("repo", Map.put(facts, "same", there))
+      assert is_binary(found["branch_at"]) and found["checked_out"] == nil
+
+      assert %{"continues" => false} =
+               Pack.ask("lacking", %{
+                 "path" => ctx.tree,
+                 "have" => found["have"],
+                 "branch_at" => found["branch_at"]
+               })
+
+      dst = Path.join(ctx.tmp, "may/a-two/shop-feature")
+      from = %{"kind" => "folder", "path" => ctx.tree, "attach" => %{"have" => found["have"]}}
+      attach = %{"repo" => there, "head" => facts["head"], "branch" => "feature"}
+      {{:ok, _}, chunks} = packed(from)
+      {result, _} = unpacked(chunks, %{"kind" => "folder", "path" => dst, "attach" => attach})
+      assert %{"ok" => false, "why" => why} = result
+      assert why =~ "has commits this worktree does not have"
+      assert git(there, ~w(rev-parse feature)) |> String.trim() == found["branch_at"]
+      refute File.exists?(dst)
+    end
+
+    test "the history travels once: a second worktree joins the first one that arrived", ctx do
+      other = Path.join(ctx.tmp, "may/org/shop-other")
+      git(ctx.main, ["worktree", "add", "-q", "-b", "other", other])
+      # No repository there yet: the first arrives whole, the old way.
+      first = Path.join(ctx.tmp, "may/a-two/shop-feature")
+      facts = Pack.Git.facts(ctx.tree)
+
+      assert %{"ok" => true, "found" => nil} =
+               Pack.ask("repo", Map.put(facts, "roots", ["0" |> String.duplicate(40)]))
+
+      {_sent, result} = carry(ctx.tree, first)
+      assert result["ok"]
+
+      # The second finds it by the history they share, and joins it.
+      facts = Pack.Git.facts(other)
+      found = Pack.ask("repo", facts)
+      assert found["found"] == first
+      second = Path.join(ctx.tmp, "may/a-two/shop-other")
+      from = %{"kind" => "folder", "path" => other, "attach" => %{"have" => found["have"]}}
+      attach = %{"repo" => first, "head" => facts["head"], "branch" => "other"}
+      {{:ok, sent}, chunks} = packed(from)
+      {result, _} = unpacked(chunks, %{"kind" => "folder", "path" => second, "attach" => attach})
+      assert result["ok"]
+      # Only its own files came: README, .gitignore, main-only and its git folder.
+      assert sent.files < 12
+      assert git(first, ~w(worktree list)) =~ second
+      assert git(second, ~w(status --porcelain)) == git(other, ~w(status --porcelain))
+      assert git(second, ~w(rev-parse HEAD)) == git(other, ~w(rev-parse HEAD))
+    end
+
+    test "a worktree in the middle of a merge does not join: it travels whole", ctx do
+      {own, _} = Pack.worktree(ctx.tree)
+      File.write!(Path.join(own, "MERGE_HEAD"), git(ctx.main, ~w(rev-parse HEAD)))
+      assert Pack.Git.facts(ctx.tree) == nil
     end
 
     test "the repository itself travels as it is", ctx do
