@@ -1524,13 +1524,17 @@ the exit status says what became of it: 0 taken; 10 it needs a restart,
 with the reasons, and `bin/live` does today's restart; 11 gone back from,
 and nothing was cut; 12 the server is not well, and `bin/live` starts the
 build before; anything else, the server could not be asked (it is not
-running, or older than this), and it is a restart. Rollback is always a
-restart: with the server stopped, the newer program runs `server undo --to
+running, or older than this), and it is a restart. A server with pages
+open can take half a minute to stop, and its home is in use until then:
+`bin/live` waits for its process to end before it goes on. Rollback is
+always a restart: with the server stopped, the newer program runs `server undo --to
 N` for the format the older one reads (`server format`).
 
 **Said on the page** (`LoopyardWeb.DeployLine`, on Home and Machines): one
 line for a day, "Loopyard was updated without a restart. Its migrate step
-ran.", or that it restarted and why, or that an update was undone and why.
+ran.", or that it restarted and why, or that an update was undone (by
+itself or by a rollback) and why, and that what its migrate step changed is
+restored.
 An exception's own words are shown only when they were written for a
 person: a `KeyError` quotes the state it was raised over, and that is for
 the log.
@@ -1538,7 +1542,10 @@ the log.
 **The machine next to it.** The server's own runner is replaced only when
 its code, its kernel or its Erlang changed (`LocalRunner.outdated?/1`), not
 because the program has a new number, so a deploy of server code leaves
-that link alone too.
+that link alone too. For that the same runner must be the same bundle
+whoever cuts it: `Keel.Bundle` writes what Elixir's compiler keeps in a
+consolidated protocol in a fixed order, where it came out in the order that
+VM had made its atoms.
 
 **Lines are never let go of unseen.** A runner that links again is asked to
 go on from the last line the server holds. A line printed before that
@@ -1562,7 +1569,24 @@ then restarts, and says so. A runner with new code is still offered it in
 turns, and its machine's link is made again as it switches. The launchd
 side of a restart is unchanged, and is run only by tests with a stand-in.
 
-RESULTS
+**Run for real** (`docs/testing-machine-links.md`, K): packed builds given
+through `bin/live` to a throwaway server with two real runners, a terminal
+running `top` on each, and a stand-in agent mid-turn on each, saying a
+numbered line every half second.
+
+| deploy | what became of it | time |
+|---|---|---|
+| a page, a context, a callback and 16 more modules, under a 3 GB download over a machine's link | hot; the download whole, no link made again, no line missing, the longest wait for one 0.55 s | 10.7 s |
+| ten of those in a row | hot; 1,224 to 1,229 processes, 132 to 142 MB, no old code, the same atoms | 10.5 to 10.9 s each |
+| a process's state and a file's format, both with a conversion | hot; both converted; a rollback put both back | 10.7 to 11.2 s |
+| the same, and a page that answers 500 | gone back from; the file and the state as they were | 6.4 s in all |
+| the same, and a conversion that raises | found in rehearsal: nothing was loaded, the file restored | 4.3 s in all |
+| a callback of the agents that raises; a link's handler that raises; a page that answers 500 | gone back from, nothing lost | 6 s in all, 21 s at the highest load |
+| a dependency and the supervision tree | restart, with both named | 17.8 s in all |
+| the migrate step at a restart, then killed before it was good | the older build restored the files as it started | |
+
+Ten seconds of each are the trial. On this Mac at a load over 300 a hot
+one took up to 30 s.
 
 ### Not built yet
 

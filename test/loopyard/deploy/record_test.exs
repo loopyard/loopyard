@@ -61,7 +61,7 @@ defmodule Loopyard.Deploy.RecordTest do
   test "a restart that did not come about: the one before was put back" do
     Record.started("one", %{})
     Record.write(%{"how" => "restarting", "build" => "two", "from" => "one"})
-    Record.started("one", %{"state" => "restored", "at" => System.os_time(:second)})
+    Record.started("one", %{"state" => "restored", "marked" => System.os_time(:second)})
     # The same build came back, and it was asked for another.
     assert Record.last()["how"] == "back"
 
@@ -69,10 +69,30 @@ defmodule Loopyard.Deploy.RecordTest do
              "An update was undone: it did not start. The version before it runs. What its migrate step changed is restored."
   end
 
+  test "a rollback, or a new build that ended too soon: undone, with its migrate step" do
+    Record.started("one", %{})
+    Record.started("two", %{"state" => "trying", "at" => System.os_time(:second)})
+    assert line() == "Loopyard was updated and restarted. Its migrate step ran."
+    Record.started("one", %{"state" => "restored", "marked" => System.os_time(:second)})
+
+    assert line() ==
+             "An update was undone. The version before it runs. What its migrate step changed is restored."
+
+    # Started again: still that. The next deploy is a new one.
+    Record.started("one", %{"state" => "restored", "marked" => System.os_time(:second)})
+    assert Record.last()["how"] == "back"
+    Record.started("two", %{})
+    assert line() == "Loopyard was updated and restarted."
+
+    Record.write(%{"how" => "hot", "build" => "three", "from" => "two"})
+    Record.started("two", %{})
+    assert line() == "An update was undone. The version before it runs."
+  end
+
   test "an undo of an older deploy is not this one's, and another build is no going back" do
     Record.started("one", %{})
     Record.write(%{"how" => "restarting", "build" => "two", "from" => "one"})
-    old = %{"state" => "restored", "at" => System.os_time(:second) - 100}
+    old = %{"state" => "restored", "marked" => System.os_time(:second) - 100}
     Record.started("one", old)
     assert %{"how" => "back", "migrated" => nil} = Record.last()
 

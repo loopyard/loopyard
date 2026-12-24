@@ -76,7 +76,13 @@ defmodule Loopyard.Snapshot do
 
   @doc "Say what became of it."
   def mark(home, state) do
-    with %{} = map <- read(home), do: write!(file(home), Map.put(map, "state", state))
+    with %{} = map <- read(home),
+         do:
+           write!(
+             file(home),
+             Map.merge(map, %{"state" => state, "marked" => System.os_time(:second)})
+           )
+
     :ok
   end
 

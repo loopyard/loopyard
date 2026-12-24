@@ -149,10 +149,11 @@ defmodule Loopyard.Deploy do
          {:ok, %{"take" => %{"root" => root, "exe" => exe, "build" => build}}} <-
            JSON.decode(text) do
       began = now()
+      from = LoopyardRunner.Upgrade.own()
       ask = fn what, ms -> ask(caller, what, ms) end
       {done, why, migrated} = take(%{root: root, exe: exe, build: build}, manifest, server, ask)
 
-      record(done, why, migrated, build, now() - began)
+      record(done, why, migrated, {build, from}, now() - began)
       say(caller, %{"done" => done, "why" => why, "migrated" => migrated, "ms" => now() - began})
 
       Logger.info(
@@ -192,13 +193,13 @@ defmodule Loopyard.Deploy do
 
   defp record("busy", _, _, _, _), do: :ok
 
-  defp record(done, why, migrated, build, ms) do
+  defp record(done, why, migrated, {build, from}, ms) do
     how = %{"taken" => "hot", "restart" => "restarting"}[done] || "back"
 
     Record.write(%{
       "how" => how,
       "build" => build,
-      "from" => if(how == "hot", do: nil, else: LoopyardRunner.Upgrade.own()),
+      "from" => from,
       "why" => List.first(why),
       "migrated" => migrated,
       "ms" => ms

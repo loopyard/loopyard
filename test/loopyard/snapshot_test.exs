@@ -59,6 +59,8 @@ defmodule Loopyard.SnapshotTest do
 
     assert Format.back(home, [&Loud.run/1]) == {:ok, :restored}
     assert {read(home, "a.txt"), Format.of(home), state(home)} == {"quiet", 1, "restored"}
+    # When, so a page can tell this undo from an older one.
+    assert (System.os_time(:second) - Loopyard.Snapshot.read(home)["marked"]) in 0..60
     refute File.exists?(Path.join(home, "more/new"))
     # What the newer code had is not thrown away.
     assert read(home, "snapshot/after/a.txt") == "QUIET"

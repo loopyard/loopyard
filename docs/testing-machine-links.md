@@ -622,6 +622,44 @@ the owner's `~/.claude` or `~/.codex`.
    machine and on a joined one, one of them mid-turn: afterwards no new
    start in any record, and 1 holds for each.
 
+## K. A deploy taken as the server runs
+
+A throwaway server as in I, with a second runner joined, and `bin/live`
+itself with a scratch `HOME`, `LOOPYARD_LIVE_PORT` outside 40xx and a
+`launchctl` first on its `PATH` that only writes down what it is asked.
+`bin/live` gives no `--home`, so what it is given is a small script that
+passes its arguments to the packed build with one. Needed: a base build A
+and variants of it, each packed (`mix package`), whose Machines page shows
+which build its page, a function and a `handle_call` come from, and
+`:code.all_loaded` modules that still have old code; a terminal running
+`top` on each machine; an agent on each that says a numbered line twice a
+second.
+
+1. **Hot.** A 3 GB download through a port of the joined machine; six
+   seconds in, deploy B (a page, a context, a callback changed): "Taken by
+   the running server in … s". The same server pid, the same pid of both
+   `top`s, the download's SHA-256 equal, Wire on both machines "Reconnects:
+   none", neither runner's log with a new line, the agents' numbers without
+   a gap, and all three say B.
+2. **Ten in a row**, A and B in turn: processes, memory, atoms and code
+   level, no module with old code.
+3. **Gone back from.** One whose agents' callback raises, one whose link
+   handler raises, one whose `/welcome` raises: exit 1, "Gone back from by
+   the server itself: …", 1 holds with the build before.
+4. **State.** One with a new state version of a process and a migrate step
+   for a file, each with its conversion: "Its migrate step ran", `format`
+   one higher, the file changed. `rollback`: the file and `format` as
+   before. The same with a page that raises, and with a conversion that
+   raises: exit 1, the file byte for byte as before.
+5. **A restart.** One with another dependency and another child of the
+   supervisor: both named, then the restart as before this.
+6. **Not proven.** Start the one of 4 by hand, kill it within ten seconds
+   (a pid this run started), start the build before it: the file as it was,
+   and "What its migrate step changed is restored" on the page.
+
+Under launchd it is the owner's to run: the next deploy after the one that
+brings this is the first the server can be asked.
+
 ## In the automated suite
 
 What the checks above prove by hand, the suite proves on every run
@@ -738,4 +776,9 @@ loopback.
 | 2026-12-23 | G 10 reloaded meanwhile | pass | the page reloaded 14 s after the server came back: "asked for again … from byte 0", the screen drawn again from the keeper's history, `top` (pid 20777 under the same shell) running on; a tab whose shell had ended opened a new one without a word |
 | 2026-12-23 | I 6, put right | found, fixed | started again on the good build: all three "up to date", but the machine that had gone back still said "Went back to 2.0.0-dev (069379d0)" in amber, of the software that was by then the right one (fixed in `SoftwareLine`: gone back to what the server offers now is at rest; by a test, not run again for real) |
 | 2026-12-23 | `server stop --agents` | found, fixed | it said "Loopyard and this machine's agents have stopped" while the three real agents ran on under their keepers (fixed: `LocalRunner.end_kept/1`; run against that same folder it ended the 3 keepers and all 11 processes under them) |
-
+| 2026-12-24 | K 1 hot | fail, fixed, pass | packed builds, a throwaway server on 47500, load 150 to 350: 3,000,000,000 bytes equal at 63 MB/s across it, taken in 10.7 s, 124 lines of each agent with none missing (longest wait 553 ms), no link made again. Found on the way: lines let go of when a runner links again (`Link.passes/2`, `Agents.Server`), and the server's own runner started again after every deploy (`LocalRunner.outdated?/1`, and a bundle whose hash changed with the order of atoms, `Keel.Bundle`) |
+| 2026-12-24 | K 2 ten in a row | pass | 10.5 to 10.9 s each; processes 1,224 to 1,229, memory 132 to 142 MB, code 27,333 to 27,336 kB, atoms 31,978 throughout, no old code; 275 lines each, none missing, longest wait 512 ms |
+| 2026-12-24 | K 3 gone back from | pass | "Loopyard.Agents.Server.handle_info/2: broken on purpose", "Loopyard.RunnerLink.handle_cast/2: link broken on purpose", "/welcome answers 500"; no line missing, longest wait 2.0 s over seven deploys |
+| 2026-12-24 | K 4 state | fail, fixed, pass | format 3 to 4 and back; found: `rollback` did not wait for a server that took 28 s to stop, so its migrate step was not undone and nothing came up (fixed in `bin/live`), and the page called an undone update "updated and restarted" (fixed, `Deploy.Record`) |
+| 2026-12-24 | K 5 a restart | pass | "jason changed; the server now also runs :hot_proof; Loopyard.Application changed, which is not replaced as it runs"; up in 17.8 s |
+| 2026-12-24 | K 6 not proven | pass | killed with the snapshot on trial; the build before restored `updates.json` and format 3 as it started |

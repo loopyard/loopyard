@@ -5,8 +5,10 @@ defmodule Loopyard.Deploy.Record do
   restart is part of it.
 
   `how` is `"hot"` (taken as it ran), `"restart"` (started again for it),
-  `"restarting"` (about to), `"first"` (no deploy: its first start), or `"back"` (tried, and gone back from);
-  `why` a phrase or nil; `migrated` is `"ran"`, `"undone"` or nil.
+  `"restarting"` (about to), `"first"` (no deploy: its first start), or
+  `"back"` (gone back from, by itself or by a rollback); `build` the
+  deploy's, `from` the one before it; `why` a phrase or nil; `migrated` is
+  `"ran"`, `"undone"` or nil.
   """
 
   defp file, do: Loopyard.path("deploy.json")
@@ -41,16 +43,14 @@ defmodule Loopyard.Deploy.Record do
       # The build that was there when the other was asked for is back.
       last && last["how"] == "restarting" && last["from"] == build &&
           System.os_time(:second) - last["at"] < 600 ->
-        write(%{
-          "how" => "back",
-          "build" => last["build"],
-          "from" => build,
-          "why" => "it did not start",
-          "migrated" => if(undone?(snapshot, last), do: "undone")
-        })
+        back(last, build, snapshot, "it did not start")
 
       running(last) == build ->
         last
+
+      # A rollback, or it ended before it had proved itself.
+      last && last["from"] == build ->
+        back(last, build, snapshot, nil)
 
       true ->
         write(%{
@@ -63,8 +63,18 @@ defmodule Loopyard.Deploy.Record do
     end
   end
 
+  defp back(last, build, snapshot, why) do
+    write(%{
+      "how" => "back",
+      "build" => last["build"],
+      "from" => build,
+      "why" => why,
+      "migrated" => if(undone?(snapshot, last), do: "undone")
+    })
+  end
+
   # Of that deploy, not one before it.
-  defp undone?(%{"state" => "restored", "at" => at}, last), do: at >= last["at"]
+  defp undone?(%{"state" => "restored", "marked" => at}, last), do: at >= last["at"]
   defp undone?(_, _), do: false
 
   # The build the server ran once that deploy was over.
