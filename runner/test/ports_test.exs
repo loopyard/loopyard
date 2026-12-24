@@ -76,6 +76,33 @@ defmodule LoopyardRunner.PortsTest do
     assert_receive {:DOWN, ^ref, _, _, _}, 2000
   end
 
+  test "a helper the runner refused asks again later, and is not gone for good", ctx do
+    # A runner that has only just started may refuse the agent's own
+    # tools for a moment; they then registered never again, and the agent
+    # was said to have lost them while they answered.
+    Application.put_env(:loopyard_runner, :tools_refused_ms, 100)
+    on_exit(fn -> Application.delete_env(:loopyard_runner, :tools_refused_ms) end)
+    path = Ports.socket(ctx.dir)
+
+    {:ok, listener} =
+      :gen_tcp.listen(0, [:binary, ifaddr: {:local, path}, active: false, packet: 4])
+
+    helper = MCP.Connection.monitor(path, "one.1")
+    on_exit(fn -> send(helper, :stop) end)
+
+    assert {:ok, first} = :gen_tcp.accept(listener, 3000)
+    assert {:ok, _} = :gen_tcp.recv(first, 0, 1000)
+    refusal = {:error, "Only the agent's own process can use its Loopyard tools."}
+    :ok = :gen_tcp.send(first, :erlang.term_to_binary(refusal))
+
+    assert {:ok, second} = :gen_tcp.accept(listener, 3000)
+    assert {:ok, bin} = :gen_tcp.recv(second, 0, 1000)
+    assert {:watch_tools, "one.1"} == :erlang.binary_to_term(bin, [:safe])
+    # Held this time: no third try while it is.
+    assert {:error, :timeout} = :gen_tcp.accept(listener, 400)
+    :gen_tcp.close(second)
+  end
+
   test "a lost response never resubmits an approval", ctx do
     path = Ports.socket(ctx.dir)
 
