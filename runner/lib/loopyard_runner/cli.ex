@@ -234,6 +234,7 @@ defmodule LoopyardRunner.CLI do
           pin: pin,
           socket: opts[:socket],
           link: opts[:link],
+          links: LoopyardRunner.LinkAt.kept(),
           relay: opts[:relay] || LoopyardRunner.RelayAt.kept(),
           machine: name(opts),
           server: LoopyardRunner.Join.server(),
@@ -349,7 +350,11 @@ defmodule LoopyardRunner.CLI do
 
   # A relay address given with a code is this join's; otherwise it seeds
   # the kept one, which after that is the server's to keep current.
+  # A join forgets the machine link's addresses another server said: the
+  # one it joins says its own as it attaches.
   defp keep_relay(opts) do
+    if opts[:join] != nil, do: LoopyardRunner.LinkAt.keep([])
+
     with {_host, _port} = relay <- opts[:relay],
          true <- opts[:join] != nil or LoopyardRunner.RelayAt.kept() == nil,
          do: LoopyardRunner.RelayAt.keep(LoopyardRunner.RelayAt.text(relay)),

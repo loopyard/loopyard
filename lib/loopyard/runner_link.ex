@@ -102,6 +102,75 @@ defmodule Loopyard.RunnerLink do
   @doc "Where the machine link is listening on this server: its port, or nil."
   def link_port, do: Application.get_env(:loopyard, :link_port)
 
+  # The most addresses said to a runner (`{:link_at, _}`): its bound.
+  @most_addresses 8
+
+  @doc """
+  Every address another machine can reach the machine link at now, as
+  `"host:port"`, best first (Wi-Fi or a cable, then Tailscale, then the
+  rest, as `Loopyard.Connect` orders them): said to each runner elsewhere
+  (`{:link_at, _}`), which keeps them and dials each in turn
+  (`LoopyardRunner.LinkAt`). Only where it listens: every address of this
+  machine but loopback when it listens on all of them (`--lan`), the one
+  address it was bound to (`--bind`), and none when it listens on this
+  machine only or the link is not listening.
+  """
+  def addresses do
+    addresses(
+      Application.get_env(:loopyard, :link_ip),
+      link_port(),
+      Application.get_env(:loopyard, :interfaces, &:inet.getifaddrs/0)
+    )
+  end
+
+  @doc false
+  # `interfaces` answers as `:inet.getifaddrs/0` does.
+  def addresses(ip, port, interfaces) when is_tuple(ip) and is_integer(port) do
+    hosts =
+      cond do
+        not Loopyard.CLI.exposed?(ip) -> []
+        ip in [{0, 0, 0, 0}, {0, 0, 0, 0, 0, 0, 0, 0}] -> every_address(interfaces)
+        true -> [ip]
+      end
+
+    hosts
+    |> Enum.map(&(&1 |> :inet.ntoa() |> to_string()))
+    |> Enum.uniq()
+    |> Enum.sort_by(&kind_order/1)
+    |> Enum.take(@most_addresses)
+    |> Enum.map(&LoopyardRunner.RelayAt.text({&1, port}))
+  end
+
+  def addresses(_ip, _port, _interfaces), do: []
+
+  # Listening on every address takes IPv4 ones (an IPv6 any-address takes
+  # them too, as the join command's address is one): those not on
+  # loopback, of interfaces that are up.
+  defp every_address(interfaces) do
+    case interfaces.() do
+      {:ok, list} ->
+        for {_name, facts} <- list,
+            :up in List.flatten(Keyword.get_values(facts, :flags)),
+            {:addr, {a, _, _, _} = ip} <- facts,
+            a != 127,
+            do: ip
+
+      _ ->
+        []
+    end
+  rescue
+    # What the system says of its interfaces is read, never trusted to
+    # keep `Loopyard.Machines` up.
+    _ -> []
+  end
+
+  defp kind_order(host),
+    do:
+      Enum.find_index(
+        ["Wi-Fi or LAN", "Tailscale", "VPN or other"],
+        &(&1 == Loopyard.Connect.kind(host))
+      )
+
   @doc """
   `{Loopyard.RunnerLink, {:network, ip, port}}` is the machine link;
   `Loopyard.RunnerLink` alone is the socket file.
