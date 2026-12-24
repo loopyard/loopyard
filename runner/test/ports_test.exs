@@ -95,6 +95,23 @@ defmodule LoopyardRunner.PortsTest do
     assert {:error, :timeout} = :gen_tcp.accept(listener, 200)
   end
 
+  test "an ask whose tools' connection closes is dropped, so nothing waits on it", ctx do
+    ports(ctx, owns?: fn _, _ -> true end)
+    id = agent(ctx)
+
+    {:ok, conn} =
+      :gen_tcp.connect({:local, Ports.socket(ctx.dir)}, 0, [:binary, active: false, packet: 4])
+
+    :ok = :gen_tcp.send(conn, :erlang.term_to_binary({:propose, id, %{"kind" => "confirm"}}))
+    assert_receive {:sent, {:propose, ^id, _ref, %{"kind" => "confirm"}}}, 3000
+    assert length(Ports.proposals()) == 1
+    assert Procs.waits_for() == 1
+
+    :gen_tcp.close(conn)
+    assert wait_for(fn -> Ports.proposals() == [] end)
+    assert Procs.waits_for() == 0
+  end
+
   test "a slow lookup cannot block a ping and expires independently", ctx do
     ports(ctx, owns?: fn _, _ -> true end)
     agent = agent(ctx)
@@ -487,6 +504,53 @@ defmodule LoopyardRunner.PortsTest do
     Ports.proc_ended(agent)
     [ended] = replies(session)
     assert ended["result"]["isError"] and text(ended) =~ "ended"
+  end
+
+  # A process of `agent`'s, its `n`th.
+  defp nth(ctx, agent, n) do
+    id = "#{agent}.#{n}"
+    spec = %{cmd: "/bin/sleep", args: ["600"], cwd: ctx.dir, env: %{}}
+
+    {:started, ^id, _} =
+      Procs.start(id, spec, sink: fn _ -> :ok end, state_dir: Path.join(ctx.dir, "state"))
+
+    on_exit(fn -> Proc.stop(id) end)
+    id
+  end
+
+  defp ended(id) do
+    Proc.stop(id)
+    assert wait_for(fn -> Proc.os_pid(id) == nil end)
+    Ports.proc_ended(id)
+  end
+
+  test "an agent started again has the ports it had, while the same server listens", ctx do
+    ports(ctx)
+    name = "b#{System.unique_integer([:positive])}"
+    {:ok, server} = :gen_tcp.listen(0, [:binary, ip: {127, 0, 0, 1}])
+    {:ok, port} = :inet.port(server)
+    {:ok, closing} = :gen_tcp.listen(0, [:binary, ip: {127, 0, 0, 1}])
+    {:ok, closed} = :inet.port(closing)
+    {:ok, dying} = :gen_tcp.listen(0, [:binary, ip: {127, 0, 0, 1}])
+    {:ok, dead} = :inet.port(dying)
+
+    first = nth(ctx, name, 1)
+    for p <- [port, closed, dead], do: registered(first, p)
+    # One the agent closed itself, and one whose server goes with it.
+    assert {:ok, _} = Ports.close(first, closed)
+    ended(first)
+    assert_receive {:sent, {:port_closed, ^first, ^port}}, 5_000
+    :gen_tcp.close(dying)
+
+    # Another agent's process has none of them.
+    nth(ctx, "c#{System.unique_integer([:positive])}", 1)
+    second = nth(ctx, name, 2)
+
+    assert_receive {:sent, {:port_opened, ^second, ^port, %{"name" => "web", "again" => true}}},
+                   10_000
+
+    refute_receive {:sent, {:port_opened, _, _, _}}, 1_000
+    assert [{^second, ^port, _}] = Ports.rows()
   end
 
   test "only the agent's own process may register its ports", ctx do

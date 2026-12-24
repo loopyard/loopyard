@@ -105,7 +105,8 @@ while IFS= read -r line; do
     *'"type":"user"'*)
       turn=$((turn + 1))
       text=$(printf '%s' "$line" | sed 's/.*"text":"\([^"]*\)".*/\1/')
-      printf '{"type":"system","subtype":"init","session_id":"%s","model":"fake-model","cwd":"%s"}\n' "$sid" "$PWD"
+      # FAKE_CLAUDE_VERSION: the version it says it is, as a real one does.
+      printf '{"type":"system","subtype":"init","session_id":"%s","model":"fake-model","cwd":"%s"%s}\n' "$sid" "$PWD" "${FAKE_CLAUDE_VERSION:+,\"claude_code_version\":\"$FAKE_CLAUDE_VERSION\"}"
       case "$line" in *'the earlier session'*'save marigold'*) text="recalled message" ;; esac
       if [ "$text" = "show controls" ] || [ "$text" = "recalled message" ]; then
         printf '{"type":"system","subtype":"init","session_id":"%s","model":"fake-model","permissionMode":"default","slash_commands":["compact","goal","review"],"skills":["deploy-test"],"claude_code_version":"2.1.346"}\n' "$sid"

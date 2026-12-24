@@ -97,7 +97,9 @@ defmodule LoopyardRunner.Link do
   @return_ms 60_000
   # How often the way is looked at.
   @tick_ms 1_000
-  # Each coding agent is looked at for a newer release once a day at most
+  # A machine the mothership leads fetches what it named and could not
+  # fetch before, hourly. One it does not lead looks at each coding agent
+  # for a newer release once a day at most
   # (`LoopyardRunner.Tools.roll_forward_all/1`): asked hourly, so a machine
   # asleep at the hour catches up soon after it wakes. The first look waits
   # a few minutes, out of the way of a start.
@@ -172,6 +174,13 @@ defmodule LoopyardRunner.Link do
       # phase}`, the phase `:taking`, `:staged`, `:switching` or `:ready`
       # (waiting for a start by hand); nil when there is none.
       upgrade: nil,
+      # The runner the server starts on its own machine, told the server's
+      # program is another build (`{:restart, build, how}`): `%{build, now}`
+      # while it waits to stop for the server to start the new one.
+      replacing: nil,
+      # Fetching the versions the mothership names: `{ref, again?}`, or nil.
+      catching_up: nil,
+      opts: Keyword.take(opts, [:catch_up]),
       # When the processes were last counted for a staged build.
       counted: 0,
       # Removed: nothing is dialled again.
@@ -248,11 +257,27 @@ defmodule LoopyardRunner.Link do
     Process.send_after(self(), :look_for_updates, @look_ms)
     link = self()
 
-    if Application.get_env(:loopyard_runner, :roll_forward, true),
-      do: LoopyardRunner.Tools.roll_forward_all(fn _ -> send(link, :tools_changed) end)
+    cond do
+      # Led by the mothership: what it named and could not be fetched
+      # before is tried again.
+      LoopyardRunner.Tools.led?() ->
+        {:noreply, catch_up(state)}
 
-    {:noreply, state}
+      Application.get_env(:loopyard_runner, :roll_forward, true) ->
+        LoopyardRunner.Tools.roll_forward_all(fn _ -> send(link, :tools_changed) end)
+        {:noreply, state}
+
+      true ->
+        {:noreply, state}
+    end
   end
+
+  def handle_info({:caught_up, ref}, %{catching_up: {ref, again?}} = state) do
+    state = send_term(%{state | catching_up: nil}, {:tools, LoopyardRunner.Tools.report()})
+    {:noreply, if(again?, do: catch_up(state), else: state)}
+  end
+
+  def handle_info({:caught_up, _ref}, state), do: {:noreply, state}
 
   def handle_info(:tools_changed, state),
     do: {:noreply, send_term(state, {:tools, LoopyardRunner.Tools.report()})}
@@ -743,6 +768,15 @@ defmodule LoopyardRunner.Link do
     send_term(state, {:tools, LoopyardRunner.Tools.report()})
   end
 
+  # The versions of each coding agent the mothership names for every
+  # machine: kept, and fetched in the background, one look at a time; what
+  # the machine has then is said (`tools`). While it is said, the machine
+  # looks for no release by itself (`LoopyardRunner.Tools.follow/1`).
+  defp act({:harness, versions}, state) do
+    LoopyardRunner.Tools.follow(versions)
+    catch_up(state)
+  end
+
   defp act({:resume, id, seq}, state), do: gone(Proc.resume(id, seq), id, state)
 
   defp act({:ack, id, seq}, state) do
@@ -843,6 +877,28 @@ defmodule LoopyardRunner.Link do
         take(state, build, sha, size, how == :now)
     end
   end
+
+  # The runner the server starts on its own machine (`--socket`): the
+  # server's program is now `build`, another than this one. It stops once
+  # every process here is held by a keeper and none waits on an answer
+  # (`Procs.waits_for/0`), or at once for Update now, and the server starts
+  # the new program, whose kernel runs the new runner, which takes the
+  # processes back. Until then it says what it waits for.
+  defp act({:restart, build, how}, %{socket: socket} = state) when is_binary(socket) do
+    cond do
+      build == state.build ->
+        state
+
+      match?(%{phase: :stopping}, state.replacing) ->
+        state
+
+      true ->
+        now? = how == :now or (state.replacing != nil and state.replacing.now)
+        replace_gate(%{state | replacing: %{build: build, now: now?, phase: :waiting}})
+    end
+  end
+
+  defp act({:restart, _build, _how}, state), do: state
 
   # The server saw this build attach: if it is on trial, it is the program now.
   defp act({:build_good, build}, %{build: build} = state) do
@@ -1062,7 +1118,43 @@ defmodule LoopyardRunner.Link do
     if now() - state.counted >= 5_000, do: gate(state), else: state
   end
 
+  defp idle_yet(%{replacing: %{phase: :waiting}} = state) do
+    if now() - state.counted >= 5_000, do: replace_gate(state), else: state
+  end
+
   defp idle_yet(state), do: state
+
+  defp replace_gate(%{replacing: replacing} = state) do
+    unkept = Procs.unkept()
+    asking = Procs.waits_for() - unkept
+
+    if replacing.now or unkept + asking == 0 do
+      kept = Procs.running() - unkept
+
+      Logger.warning(
+        "runner: stopping so the server starts build #{replacing.build}; " <>
+          "#{kept} processes run on through it"
+      )
+
+      Process.send_after(self(), :restart, 1_000)
+
+      %{state | replacing: %{replacing | phase: :stopping}}
+      |> send_term(
+        {:update, %{"state" => "switching", "build" => replacing.build, "kept" => kept}}
+      )
+    else
+      send_term(
+        %{state | counted: now()},
+        {:update,
+         %{
+           "state" => "waiting",
+           "build" => replacing.build,
+           "agents" => unkept,
+           "asking" => asking
+         }}
+      )
+    end
+  end
 
   # The trial is written down, then the runner stops for launchd to start
   # the program at its fixed path, whose launcher tries the new one. A
@@ -1167,6 +1259,8 @@ defmodule LoopyardRunner.Link do
     |> put_fact("acp", LoopyardRunner.acp())
     |> put_fact("files", Files.dir())
     |> put_fact("services", LoopyardRunner.Abilities.offered())
+    # An agent started again has its ports again (`Ports.proc_started/1`).
+    |> put_fact("ports_stay", true)
   end
 
   defp facts(%{on: :direct, link: {host, _port} = link} = state) do
@@ -1176,6 +1270,25 @@ defmodule LoopyardRunner.Link do
   end
 
   defp facts(state), do: state.facts
+
+  # One look at a time: told again while fetching, it looks once more after.
+  defp catch_up(%{catching_up: {ref, _}} = state), do: %{state | catching_up: {ref, true}}
+
+  defp catch_up(state) do
+    link = self()
+    ref = make_ref()
+    catch_up = Keyword.get(state.opts, :catch_up, &LoopyardRunner.Tools.catch_up/0)
+
+    Task.start(fn ->
+      try do
+        catch_up.()
+      after
+        send(link, {:caught_up, ref})
+      end
+    end)
+
+    %{state | catching_up: {ref, false}}
+  end
 
   # What it has of each coding agent, read again at every hello: versions
   # fetched, or marked bad, since the runner started.
@@ -1199,6 +1312,9 @@ defmodule LoopyardRunner.Link do
   # can take the server's, which program it runs and where that stands.
   defp program(facts, state) do
     facts = put_fact(facts, "build", state.build)
+    # The runner the server starts here stops for a new program when told
+    # (`{:restart, build, how}`).
+    facts = if state.socket, do: Map.put(facts, "restarts", true), else: facts
 
     if upgradable?(state) do
       facts

@@ -1517,10 +1517,15 @@ not yet over; "left in the background" and "going on now" are both read from
 it, where there used to be two lists.
 
 **Watching is a page with no way to act, not a switch.** A watch link opens
-`WatchLive` and the task page under `/watch/<token>`. Neither module has a
-single `handle_event`, so there is nothing a watcher's browser could send
-that would be acted on; a test holds that. The pages are built from the same
-components as the owner's (`UI.focus`, `Chat.items`), which take the address
+`WatchLive` and the task page under `/watch/<token>`. The task page has no
+`handle_event`, and `WatchLive` answers only the reader's own scrolling
+(`earlier`, `later`, `latest`), so there is nothing a watcher's browser could
+send that would change anything; a test holds that. The pages are built from
+the same components as the owner's (`UI.focus`, `Chat.conversation`, the
+`Scroll` hook, and `Chat.Window` for the part of the conversation on the
+page: the latest 60 items, more as the reader scrolls). The link is made at
+the Loopyard Link while browsers are let in there, else at the address a
+browser on the network uses (`Loopyard.Connect.share/1`). They take the address
 they hang off (`/agents/<id>` or `/watch/<token>`) and whether to show an
 open question without its buttons. The token is 32 random bytes, shown once
 and stored only as its SHA-256; it is checked when a page opens and again
@@ -2149,17 +2154,70 @@ claude|codex[@VERSION]` installs either on any machine, into
 (`LoopyardRunner.Tools`); a machine's page has an Install button that runs
 the same command through its runner as an ordinary process (an `install-`
 proc, `Loopyard.Installs`), so the wire did not change. An agent whose CLI
-is missing installs it first and starts when it is there. Agents roll
-forward: Claude Code updates itself (Loopyard never fights its updater),
-and the newest codex-acp is installed beside the others once a day as
-agents start. Every version an agent came up on is remembered
-(`Loopyard.AgentVersions`); an agent that does not come up on a newer one
-goes back to the newest that worked, pinned, and says so in the
-conversation. The pin lifts by itself when it did not help, or when a
-version newer than the failing one arrives; the person can pin and unpin on
-a machine's page. Claude at a pinned version runs from its updater's own
-`~/.local/share/claude/versions` or, when that has let it go, a copy
-fetched from Anthropic's release server and checked against its checksum.
+is missing installs it first and starts when it is there. Every version
+an agent came up on is remembered (`Loopyard.AgentVersions`). Claude at a
+named version runs from its updater's own `~/.local/share/claude/versions`
+or, when that has let it go, a copy fetched from Anthropic's release
+server and checked against its checksum.
+
+**One version for every machine (2026-12-22, #146, #150).** The mothership
+names the version of each harness piece every machine runs
+(`AgentVersions.fleet/1`): Claude Code, codex-acp, and the Node Loopyard
+fetches for Codex where a machine has none of its own.
+
+- *Looking.* `Loopyard.Harnesses` asks each maker for its newest release
+  once a day and on Check for updates (Machines page): Anthropic's
+  `latest`, the npm registry's `latest` tag, nodejs.org's newest LTS
+  (`release/0` of each installer, so the server needs no npm or Node).
+  Only those few bytes; never a build. A look that fails keeps the release
+  known before and says why on the page.
+- *Naming.* An owner's pin; else the newest release unless it is held;
+  else, while something is held, the newest version that worked and is not
+  held. Nil before the server has found any release: each machine runs its
+  own newest, as before.
+- *Telling.* Each attached machine is told when the named version changes,
+  and a machine as it attaches. A runner whose tools report says "follows"
+  gets `{:harness, versions}`, keeps it (`Tools.follow/1`, a file in the
+  tools folder, so `runner acp` started by an agent reads it too), fetches
+  exactly those with the same installers and checksums (`Tools.catch_up/1`;
+  Node is now checked against nodejs.org's `SHASUMS256.txt` too) and stops
+  looking for releases by itself; it retries a failed fetch hourly and says
+  it in its report ("failed"). A runner no mothership has told for three
+  days keeps up by itself again, as before. A runner from before is asked
+  to start `install-agent NAME@VERSION` for each piece it has but lacks;
+  it still rolls forward by itself, but its agents start on the named
+  version all the same (by path for Claude Code, `--agent-version` for
+  Codex).
+- *Starting.* An agent starts on the named version. A machine that could
+  not fetch it runs its own newest meanwhile, and the page says it lags.
+- *Moving.* An agent whose CLI says it runs an older version than the
+  named one is started again on it between turns, resuming its session,
+  once per named version (`Agents.Server` `move_to_fleet/1`, on turn close
+  and each minute). Only forwards; never on a version the agent has not
+  said (read from its log after a server restart); never mid-turn or while
+  a question, approval, task or background command waits; and only once
+  the machine has the version, so the start names it by path (Claude Code)
+  or `--agent-version` (Codex) rather than whatever the machine has on its
+  PATH. Once started it says what it came up on.
+- *The server's own machine.* The kernel offers bundles to every machine
+  but the server's, so `LocalRunner` follows the server's build itself. A
+  runner that says "restarts" is told `{:restart, build, :idle}` (again each
+  minute): its keepers hold every agent, so it stops once nothing it runs is
+  unkept and no tool request waits for an answer, and the server starts the
+  new one, which adopts them. Until then it says what it waits on
+  ("waiting", agents, asking) and the machine page offers Update now
+  (`{:restart, build, :now}`). An ask whose tools' connection closes, or
+  whose caller dies, is dropped, so a stale request cannot hold it forever.
+  A runner from before is replaced when it runs nothing; until then the
+  page says how many agents it waits on, and Update now stops them.
+- *Holding back.* A version that does not start on any machine (the
+  signal below) is held for every machine: they stay on, or go back to,
+  the newest that worked, until a newer release comes. If that one does not
+  start either, the version was not the problem and the hold is taken
+  back. Holds from before (an automatic pin) are read as holds.
+- *The page.* Machines lists each piece: the version, any hold or pin, how
+  many machines run it and which lag or could not fetch it, and when the
+  server last looked. A machine's page says how that machine stands.
 
 **When a harness fails on a machine (2026-12-21, #143).** The rule: a
 machine gets its coding agent's CLI running, upgrades it, and when an
@@ -2187,10 +2245,10 @@ back to 2.1.300, the last version that worked."). How it decides:
   machine's link was down, is never the version's fault. A build macOS
   kills as it launches ends the same way, so it is said, not gone back from.
 - Going back happens once. If the version gone back to does not start
-  either, the pin is lifted ("so the version was not the problem") and
-  nothing restarts until the next message: never a loop. Two agents ending
-  on the same new version both go to the one pin; only the pin itself
-  failing lifts it.
+  either, the hold is taken back ("so the version was not the problem")
+  and nothing restarts until the next message: never a loop. Two agents
+  ending on the same new version both go to the one version gone back to;
+  only that one failing takes the hold back.
 - The version a process ran is said first in its stderr ("Running
   codex-acp 2.17.0."; `Proc` for a kept Claude build, `Acp` for Codex),
   since the machine's facts are from its last hello and roll-forward may
@@ -2274,7 +2332,7 @@ after a switch. See `plans/inference-composition.md` for verification scope.
 ## The native app
 
 Loopyard runs as an iPhone, iPad and Mac app made with
-[Hyperkit](https://github.com/gbrainio/hyperkit) (0.6.0). The pages stay these pages, in a
+[Hyperkit](https://github.com/hyperkitapp/hyperkit) (0.6.0). The pages stay these pages, in a
 web view; the frame around them (a bar over each screen with its back button
 and buttons, the agents to its left, sheets) is drawn natively from what each
 page declares. The app's code is in the private repository `loopyard/apps`,
@@ -2799,7 +2857,8 @@ picture is the picture's.
   re-read every two seconds while the page is open, not a stream.
 - **A task cannot be stopped from its page.** Stopping is still the agent's.
 - **A watch link is for one agent, and shows all of it.** Whoever has the
-  link sees the whole conversation, tool output included. There are still no
+  link sees the whole conversation, tool output included, every step
+  written out (a watcher has no turn page to open a run of steps in). There are still no
   users: a link does not say who is watching, how many are, or when it was
   last used, and there is no link for the fleet page.
 - **Spending is counted per account only from records that say which account

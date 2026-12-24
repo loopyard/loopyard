@@ -73,6 +73,10 @@ defmodule LoopyardWeb.UI.Listing do
     default: false,
     doc: "its line about it may take two lines, where it says several facts"
 
+  attr :big_mark, :boolean,
+    default: false,
+    doc: "a mark that is a picture of it (a machine's chip)"
+
   attr :rest, :global
   slot :mark, doc: "its sign: a state's mark, an icon"
   slot :title, required: true, doc: "its name, most often a link to it"
@@ -96,7 +100,14 @@ defmodule LoopyardWeb.UI.Listing do
       <%!-- The mark stands as tall as the name and its line, centred beside
       them: one sign to skim down, not a small one pushing the name over. --%>
       <div class="listing-name col-span-full flex min-w-0 items-center gap-mid">
-        <span :if={@mark != []} class="flex size-10 flex-none items-center justify-center">
+        <span
+          :if={@mark != []}
+          class={[
+            "flex flex-none items-center justify-center",
+            @big_mark && "size-14",
+            !@big_mark && "size-10"
+          ]}
+        >
           {render_slot(@mark)}
         </span>
         <div class="min-w-0 flex-1">

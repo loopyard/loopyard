@@ -277,7 +277,7 @@ defmodule LoopyardWeb.DesignSystemTest do
   end
 
   # A page that stands by itself (`window`) is finished with
-  # `LoopyardWeb.Shell.done/2`, never by going somewhere: "go to /" is right
+  # `Hyperkit.Shell.close/2`, never by going somewhere: "go to /" is right
   # in a tab and turned a settings window into a second main window.
   test "a page in a window of its own never navigates away when it is finished" do
     offences =
@@ -288,7 +288,7 @@ defmodule LoopyardWeb.DesignSystemTest do
           Regex.match?(~r/push_navigate\(socket\b/, line),
           do: "#{file}:#{n}: #{String.trim(line)}"
 
-    assert offences == [], "use LoopyardWeb.Shell.done/2:\n" <> Enum.join(offences, "\n")
+    assert offences == [], "use Hyperkit.Shell.close/2:\n" <> Enum.join(offences, "\n")
   end
 
   # Drawn for the app or for a browser: one name, `@app`.

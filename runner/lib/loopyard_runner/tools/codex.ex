@@ -11,6 +11,18 @@ defmodule LoopyardRunner.Tools.Codex do
   defp node_dist,
     do: Application.get_env(:loopyard_runner, :node_dist, "https://nodejs.org/dist")
 
+  defp npm_registry,
+    do: Application.get_env(:loopyard_runner, :npm_registry, "https://registry.npmjs.org")
+
+  # npm's own registry unless one is set for Loopyard (a test's, out of
+  # reach): a person's own `.npmrc` mirror is otherwise left alone.
+  defp registry_args do
+    case Application.get_env(:loopyard_runner, :npm_registry) do
+      nil -> []
+      url -> ["--registry", url]
+    end
+  end
+
   def title, do: "Codex"
 
   defp codex_program(version),
@@ -44,7 +56,7 @@ defmodule LoopyardRunner.Tools.Codex do
 
     args =
       ~w(install --no-audit --no-fund --loglevel=error --prefix) ++
-        [part, "#{@codex}@#{version}"]
+        [part, "#{@codex}@#{version}"] ++ registry_args()
 
     case run(npm, args, say, [{"PATH", Path.dirname(npm) <> ":" <> OS.path()}]) do
       0 ->
@@ -70,6 +82,45 @@ defmodule LoopyardRunner.Tools.Codex do
     if own_node?(),
       do: [{"PATH", node_bin() <> ":" <> OS.path()}],
       else: [{"PATH", OS.path()}]
+  end
+
+  @doc """
+  The newest codex-acp, from the npm registry itself (its `latest` tag),
+  so a server with no npm or Node can learn it.
+  """
+  def release do
+    case fetch("#{npm_registry()}/#{String.replace(@codex, "/", "%2f")}/latest") do
+      {:ok, body} ->
+        with {:ok, %{"version" => v}} when is_binary(v) <- JSON.decode(body),
+             :ok <- version?(v) do
+          {:ok, v}
+        else
+          _ -> {:error, "The npm registry did not say which Codex is newest."}
+        end
+
+      _ ->
+        {:error, "Codex could not be looked for: the npm registry could not be reached."}
+    end
+  end
+
+  @doc "The newest long-term Node, as nodejs.org lists it: `{:ok, \"v24.12.0\"}` or `{:error, text}`."
+  def node_release, do: node_lts()
+
+  @doc """
+  Loopyard's own Node at `version` (`v24.12.0`), fetched beside the one in
+  use when this machine runs its own and does not have it; the two newest
+  are kept, and the one in use (`LoopyardRunner.Tools.node_bin/0`) is never
+  removed. A machine whose own Node Codex uses is left as it is.
+  """
+  def node(version, say) do
+    with true <- own_node?(),
+         false <- File.regular?(Path.join([dir(), "node", version, "bin", "node"])),
+         {:ok, _npm} <- fetch_node(version, say) do
+      prune_node()
+    else
+      {:error, _} = error -> error
+      _ -> :ok
+    end
   end
 
   @doc "The newest codex-acp npm has: `{:ok, version}` or `{:error, text}`."
@@ -99,8 +150,10 @@ defmodule LoopyardRunner.Tools.Codex do
 
   defp prune_node do
     root = Path.join(dir(), "node")
+    named = LoopyardRunner.Tools.named("node")
 
     for {_v, name} <- node_dirs(root) |> Enum.drop(2),
+        name != named,
         do: File.rm_rf(Path.join(root, name))
 
     :ok
@@ -111,7 +164,7 @@ defmodule LoopyardRunner.Tools.Codex do
   defp npm_version(npm, version) do
     spec = "#{@codex}@#{version || "latest"}"
 
-    case System.cmd(npm, ["view", spec, "version"],
+    case System.cmd(npm, ["view", spec, "version"] ++ registry_args(),
            stderr_to_stdout: true,
            env: [{"PATH", Path.dirname(npm) <> ":" <> OS.path()}]
          ) do
@@ -164,27 +217,79 @@ defmodule LoopyardRunner.Tools.Codex do
     end
   end
 
+  # Node's build for this machine, checked against the SHA-256 nodejs.org
+  # lists for it (`SHASUMS256.txt`) before it is unpacked.
   defp fetch_node(version, say) do
     with {:ok, os, arch} <- os_arch(),
-         :ok <- room(200) do
-      file = "node-#{version}-#{os}-#{arch}.tar.gz"
+         :ok <- room(200),
+         file = "node-#{version}-#{os}-#{arch}.tar.gz",
+         {:ok, sum} <- node_sum(version, file) do
       target = Path.join([dir(), "node", version])
 
       say.("Fetching Node #{version} for Loopyard's own use.")
 
       tmp = part(target)
-      script = ~s(curl -fsSL --connect-timeout 20 "$0" | tar xz -C "$1" --strip-components 1)
+      tarball = Path.join(tmp, file)
 
-      case run("/bin/sh", ["-c", script, "#{node_dist()}/#{version}/#{file}", tmp], say) do
-        0 ->
-          settle(tmp, target, &File.regular?(Path.join([&1, "bin", "node"])))
-          {:ok, Path.join([target, "bin", "npm"])}
+      fetched =
+        run(
+          "curl",
+          [
+            "-fsSL",
+            "--connect-timeout",
+            "20",
+            "-o",
+            tarball,
+            "#{node_dist()}/#{version}/#{file}"
+          ],
+          say
+        )
 
-        _ ->
+      cond do
+        fetched != 0 ->
           File.rm_rf!(tmp)
           {:error, "Codex could not be fetched: Node could not be fetched from nodejs.org."}
+
+        sha256(tarball) != sum ->
+          File.rm_rf!(tmp)
+
+          {:error,
+           "Node #{version} came down incomplete or changed (its checksum did not match), so it was not kept."}
+
+        run("tar", ["xzf", tarball, "-C", tmp, "--strip-components", "1"], say) != 0 ->
+          File.rm_rf!(tmp)
+          {:error, "Node #{version} could not be unpacked."}
+
+        true ->
+          File.rm!(tarball)
+          settle(tmp, target, &File.regular?(Path.join([&1, "bin", "node"])))
+          {:ok, Path.join([target, "bin", "npm"])}
       end
     end
+  end
+
+  defp node_sum(version, file) do
+    with {:ok, text} <- fetch("#{node_dist()}/#{version}/SHASUMS256.txt"),
+         [sum] <-
+           for(
+             line <- String.split(text, "\n"),
+             [sum, ^file] <- [String.split(line)],
+             do: String.downcase(sum)
+           ) do
+      {:ok, sum}
+    else
+      _ ->
+        {:error,
+         "Codex could not be fetched: nodejs.org has no checksum for Node #{version} here."}
+    end
+  end
+
+  defp sha256(file) do
+    file
+    |> File.stream!(65_536)
+    |> Enum.reduce(:crypto.hash_init(:sha256), &:crypto.hash_update(&2, &1))
+    |> :crypto.hash_final()
+    |> Base.encode16(case: :lower)
   end
 
   # The newest long-term release.

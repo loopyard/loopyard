@@ -3,16 +3,24 @@ defmodule LoopyardRunner.Tools do
   The coding agents Loopyard runs, and which versions of each are on this
   machine.
 
-  Loopyard keeps every piece of each harness itself and updates it: agents
-  run the newest version in `TOOLS` that has not failed on this machine,
-  never the person's own install unless nothing could be fetched. Once a
-  day at most, as an agent starts, each tool's newest release is fetched
-  beside the others in the background (`roll_forward/2`, through the
-  tool's `LoopyardRunner.Tools.Installer`), so the next start runs it and
-  agents already running are untouched. A version that does not start is
-  marked bad here (`mark/3`, told by the mothership) and passed over
-  (`find/2`) until a newer one arrives. Versions are kept side by side and
-  never written over:
+  Loopyard keeps every piece of each harness itself. The mothership names
+  one version of each for every machine (`{:harness, versions}`, kept by
+  `follow/1`): this machine fetches exactly those (`catch_up/1`, through
+  each tool's `LoopyardRunner.Tools.Installer`, checked as it checks
+  them), and agents run them. While a mothership leads it (`fleet/0`, told
+  again at every link and at least daily) the machine looks for no
+  release by itself.
+
+  A runner no mothership has led for three days (one linked to a server
+  from before this) keeps up by itself, as it always did: once a day at
+  most, as an agent starts, each tool's newest release is fetched beside
+  the others in the background (`roll_forward/2`), so the next start runs
+  it. Either way agents run the newest version in `TOOLS` that has not
+  failed on this machine when none is asked for, never the person's own
+  install unless nothing could be fetched, and agents already running are
+  untouched. A version marked bad here by an older mothership (`mark/3`)
+  is passed over (`find/2`) until a newer one arrives. Versions are kept
+  side by side and never written over:
 
     * Claude Code's own updater keeps its builds in
       `~/.local/share/claude/versions/VERSION`; one it has let go, or one it
@@ -83,10 +91,16 @@ defmodule LoopyardRunner.Tools do
   """
   def node_bin do
     root = Path.join(dir(), "node")
+    named = fleet_version("node")
 
     case node_dirs(root) do
-      [{_v, name} | _] -> Path.join([root, name, "bin"])
-      [] -> Path.join(root, "bin")
+      [_ | _] = dirs ->
+        # The one the mothership names, when it is here; else the newest.
+        {_v, name} = Enum.find(dirs, hd(dirs), fn {_v, name} -> name == named end)
+        Path.join([root, name, "bin"])
+
+      [] ->
+        Path.join(root, "bin")
     end
   end
 
@@ -174,7 +188,7 @@ defmodule LoopyardRunner.Tools do
   """
   def find(name, version \\ nil)
 
-  def find(name, nil), do: newest(name) || path_unless_bad(name)
+  def find(name, nil), do: led(name) || newest(name) || path_unless_bad(name)
 
   def find(name, version), do: Enum.find_value(versions(name), fn {v, p} -> v == version && p end)
 
@@ -185,6 +199,11 @@ defmodule LoopyardRunner.Tools do
   end
 
   defp newest(name), do: with({_, path} <- current(name), do: path)
+
+  # The version the mothership names for every machine, when it is here.
+  defp led(name) do
+    with v when is_binary(v) <- fleet_version(name), do: find(name, v)
+  end
 
   defp path_unless_bad(name) do
     with path when is_binary(path) <- on_path(name) do
@@ -237,8 +256,11 @@ defmodule LoopyardRunner.Tools do
   @doc """
   What this machine has of each tool, for the mothership: "versions"
   (program => version => path), "bad" (program => versions) and "checked"
-  (program => unix seconds). Said in `acp` at hello, and as `tools` after
-  anything changes it.
+  (program => unix seconds); "follows" (true: it takes `{:harness, …}`
+  and fetches what it names), "failed" (program => `%{"version",
+  "reason"}`, a named version it could not fetch) and "node" (the Node
+  versions Loopyard fetched for its own use, newest first). Said in `acp`
+  at hello, and as `tools` after anything changes it.
   """
   def report do
     programs = Enum.map(registry(), & &1.program)
@@ -246,8 +268,125 @@ defmodule LoopyardRunner.Tools do
     %{
       "versions" => installed(),
       "bad" => Map.new(programs, &{&1, bad(&1)}),
-      "checked" => for(p <- programs, at = checked(p), into: %{}, do: {p, at})
+      "checked" => for(p <- programs, at = checked(p), into: %{}, do: {p, at}),
+      "follows" => true,
+      "failed" => failed(),
+      "node" => for({v, _name} <- node_dirs(Path.join(dir(), "node")), do: "v" <> v)
     }
+  end
+
+  # --- the versions the mothership names ---
+
+  # How long a mothership's word holds without being said again: it says
+  # it at every link and daily, so a runner whose server no longer leads
+  # (an older one) keeps up by itself again after this.
+  @led_s 3 * 24 * 60 * 60
+
+  defp fleet_file, do: Path.join(dir(), ".fleet.json")
+
+  @doc """
+  Keep the versions the mothership names for every machine (`{:harness,
+  versions}`: program, or "node", => version). Agents asking for no
+  version run them once they are here (`find/2`), and the machine stops
+  looking for releases by itself (`roll_forward/2`) while it holds.
+  """
+  def follow(versions) when is_map(versions) do
+    versions = for {k, v} <- versions, is_binary(v), version_or_node?(v), into: %{}, do: {k, v}
+    File.mkdir_p!(dir())
+    tmp = fleet_file() <> ".#{System.unique_integer([:positive])}"
+    File.write!(tmp, JSON.encode!(%{"at" => System.os_time(:second), "versions" => versions}))
+    File.rename!(tmp, fleet_file())
+    :ok
+  rescue
+    _ -> :error
+  end
+
+  defp version_or_node?("v" <> v), do: version?(v) == :ok
+  defp version_or_node?(v), do: version?(v) == :ok
+
+  @doc """
+  The versions the mothership names (program => version), or nil when no
+  mothership has said them within #{div(@led_s, 86_400)} days.
+  """
+  def fleet do
+    with {:ok, text} <- File.read(fleet_file()),
+         {:ok, %{"at" => at, "versions" => %{} = versions}} when is_integer(at) <-
+           JSON.decode(text),
+         true <- System.os_time(:second) - at < @led_s do
+      versions
+    else
+      _ -> nil
+    end
+  end
+
+  @doc "Whether a mothership names the versions here (`fleet/0`)."
+  def led?, do: fleet() != nil
+
+  @doc "The version of `name` (a program, or \"node\") the mothership names, or nil."
+  def named(name), do: (fleet() || %{})[name]
+
+  defp fleet_version(name), do: named(name)
+
+  defp failed_file, do: Path.join(dir(), ".failed.json")
+
+  @doc "The versions the mothership named that could not be fetched here: program => version and reason."
+  def failed do
+    with {:ok, text} <- File.read(failed_file()),
+         {:ok, %{} = failed} <- JSON.decode(text) do
+      failed
+    else
+      _ -> %{}
+    end
+  end
+
+  defp put_failed(program, nil) do
+    write_failed(Map.delete(failed(), program))
+  end
+
+  defp put_failed(program, {version, reason}) do
+    write_failed(Map.put(failed(), program, %{"version" => version, "reason" => reason}))
+  end
+
+  defp write_failed(map) do
+    File.mkdir_p!(dir())
+    File.write!(failed_file(), JSON.encode!(map))
+  rescue
+    _ -> :ok
+  end
+
+  @doc """
+  Fetch each version the mothership names (`fleet/0`) that is not here,
+  one at a time, with the tool's own installer, checked as it checks it.
+  Only for tools this machine has (a machine without Codex is not given
+  it; an agent that needs it installs it as it starts), and Node only
+  where Loopyard runs its own. What could not be fetched is kept for the
+  report (`failed/0`) and tried again the next time. `done` is called
+  once it is over. Answers `:ok`.
+  """
+  def catch_up(say \\ fn _ -> :ok end) do
+    versions = fleet() || %{}
+
+    for %{program: program} = tool <- registry(),
+        v = versions[program],
+        is_binary(v),
+        versions(program) != [],
+        find(program, v) == nil do
+      case safely(tool, v, say) do
+        {:ok, _} -> put_failed(program, nil)
+        {:error, text} -> put_failed(program, {v, text})
+      end
+    end
+
+    with v when is_binary(v) <- versions["node"],
+         %{installer: installer} <- program("codex-acp"),
+         true <- exported?(installer, :node, 2) do
+      case installer.node(v, say) do
+        :ok -> put_failed("node", nil)
+        {:error, text} -> put_failed("node", {v, text})
+      end
+    end
+
+    :ok
   end
 
   def on_path(name) do
@@ -461,8 +600,8 @@ defmodule LoopyardRunner.Tools do
   @day_s 24 * 60 * 60
 
   @doc """
-  Once a day at most, as an agent starts: in the background, the newest
-  release of `name` (and anything it runs on, `refresh/1` of its
+  For a machine no mothership leads (`led?/0`), once a day at most, as an
+  agent starts: in the background, the newest release of `name` (and anything it runs on, `refresh/1` of its
   installer) is fetched beside the others, checked as its installer
   checks it, so the next start runs it. Nothing running is touched. A
   release marked bad here is not fetched again. `done` is called when the
@@ -470,6 +609,7 @@ defmodule LoopyardRunner.Tools do
   """
   def roll_forward(name, done \\ fn -> :ok end) do
     with true <- Application.get_env(:loopyard_runner, :roll_forward, true),
+         false <- led?(),
          %{} = tool <- tool(name),
          false <- fresh?(tool.program) do
       stamp(tool.program)
@@ -504,7 +644,7 @@ defmodule LoopyardRunner.Tools do
   `done` is called with the tool's name after each look.
   """
   def roll_forward_all(done \\ fn _ -> :ok end) do
-    for %{program: program} <- registry(), current(program) do
+    for %{program: program} <- registry(), not led?(), current(program) do
       roll_forward(program, fn -> done.(program) end)
     end
 

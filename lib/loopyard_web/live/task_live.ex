@@ -108,12 +108,15 @@ defmodule LoopyardWeb.TaskLive do
         {:noreply, assign(socket, agent: agent, session: Agents.summary(id).session)}
 
       _ when token == nil ->
-        {:noreply, LoopyardWeb.Shell.done(socket)}
+        {:noreply, Hyperkit.Shell.close(socket)}
 
       _ ->
         case Agents.watched(token) do
           %{id: ^id} = agent -> {:noreply, assign(socket, agent: agent)}
-          _ -> {:noreply, LoopyardWeb.Shell.done(socket, base)}
+          # Ended by its owner: this page stops here, on the server, and is
+          # not asked to leave (`close`), which a browser could ignore and
+          # go on being sent the agent's work.
+          _ -> {:noreply, socket |> push_navigate(to: base)}
         end
     end
   end
@@ -140,7 +143,7 @@ defmodule LoopyardWeb.TaskLive do
 
   # Its agent was archived: nothing here is of anything now.
   def handle_info({:agent_archived, _id}, socket),
-    do: {:noreply, LoopyardWeb.Shell.done(socket)}
+    do: {:noreply, Hyperkit.Shell.close(socket)}
 
   def handle_info(_other, socket), do: {:noreply, socket}
 

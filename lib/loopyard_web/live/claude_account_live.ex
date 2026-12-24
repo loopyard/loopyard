@@ -90,8 +90,8 @@ defmodule LoopyardWeb.ClaudeAccountLive do
       )
       when is_binary(url) do
     socket =
-      if socket.assigns.sign_in.url != url,
-        do: push_event(socket, "open_url", %{url: url}),
+      if socket.assigns.sign_in.url != url and String.starts_with?(url, "https://"),
+        do: Hyperkit.Shell.open_outside(socket, url),
         else: socket
 
     {:noreply, assign(socket, sign_in: state)}

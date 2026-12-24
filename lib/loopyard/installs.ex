@@ -56,10 +56,9 @@ defmodule Loopyard.Installs do
   end
 
   @doc """
-  Whether a machine's runner keeps versions that failed to start apart
-  itself (its "acp" fact says "bad"): then a version that fails there is
-  marked bad on that machine only. A runner from before that is held back
-  by the version pin shared by every machine (`Loopyard.AgentVersions`).
+  Whether a machine's runner runs Loopyard's own builds first (its "acp"
+  fact says "bad"), rather than the `claude` on its PATH: which one a start
+  that asks for no version runs there.
   """
   def per_machine?(facts), do: match?(%{"acp" => %{"bad" => %{}}}, facts)
 

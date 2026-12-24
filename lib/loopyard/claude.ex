@@ -81,6 +81,10 @@ defmodule Loopyard.Claude do
       cwd: Context.expand(agent.folder, home),
       env: %{
         "CLAUDE_CODE_OAUTH_TOKEN" => token,
+        # How long the Loopyard tools may take to start. Claude Code's own 30 s
+        # ran out on a machine at a load of 800, and the agent was left
+        # without them (2026-12-23).
+        "MCP_TIMEOUT" => "180000",
         "MCP_TOOL_TIMEOUT" => Integer.to_string(@tool_wait_ms),
         "CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT" => Integer.to_string(@tool_wait_ms)
       }

@@ -173,7 +173,7 @@ defmodule LoopyardWeb.UI.Panel do
       style={"anchor-name: --#{@popover}"}
       title={@title}
       class={[
-        "focus-ring graph-host col-span-3 -mx-mid grid min-h-7 grid-cols-subgrid items-center rounded-md px-mid text-left",
+        "focus-ring graph-host col-span-3 -mx-mid grid min-h-7 coarse:min-h-11 grid-cols-subgrid items-center rounded-md px-mid text-left",
         hover_class()
       ]}
       {@rest}
@@ -274,7 +274,7 @@ defmodule LoopyardWeb.UI.Panel do
         navigate={@navigate}
         data-shell={@shell}
         class={[
-          "focus-ring col-span-3 -mx-mid grid min-h-7 grid-cols-subgrid items-center rounded-lg px-mid",
+          "focus-ring col-span-3 -mx-mid grid min-h-7 coarse:min-h-11 grid-cols-subgrid items-center rounded-lg px-mid",
           hover_class()
         ]}
       >
@@ -333,7 +333,7 @@ defmodule LoopyardWeb.UI.Panel do
 
   defp item_class,
     do:
-      "focus-ring col-span-3 -mx-mid flex min-h-7 min-w-0 items-center gap-near rounded-md px-mid text-left"
+      "focus-ring col-span-3 -mx-mid flex min-h-7 coarse:min-h-11 min-w-0 items-center gap-near rounded-md px-mid text-left"
 
   defp item_inside(assigns) do
     ~H"""
@@ -426,6 +426,11 @@ defmodule LoopyardWeb.UI.Panel do
     doc:
       "hangs from its opener's leading edge (an opener at the left of the page), else its trailing"
 
+  attr :wide, :boolean,
+    default: false,
+    doc:
+      "a picker to look through before choosing (a machine, a folder): a window in the middle of a wide screen, a sheet on a phone"
+
   attr :rest, :global
   slot :inner_block, required: true
 
@@ -444,7 +449,7 @@ defmodule LoopyardWeb.UI.Panel do
     <div
       id={@id}
       popover
-      class={["panel-popover", @start && "pop-start", @title && "pop-page"]}
+      class={["panel-popover", @start && "pop-start", @title && "pop-page", @wide && "pop-wide"]}
       style={"position-anchor: --#{@id}"}
       {@rest}
     >

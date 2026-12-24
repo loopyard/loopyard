@@ -702,35 +702,16 @@ defmodule Loopyard.Machines do
     learned(id, fn facts ->
       case facts["acp"] do
         %{} = acp ->
-          Map.put(facts, "acp", Map.merge(acp, Map.take(report, ~w(versions bad checked))))
+          Map.put(
+            facts,
+            "acp",
+            Map.merge(acp, Map.take(report, ~w(versions bad checked follows failed node)))
+          )
 
         _ ->
           facts
       end
     end)
-  end
-
-  @doc """
-  Tell machine `id`'s runner that `version` of `program` did not start
-  there (`bad?` true), or that it was not the version's fault after all
-  (false). Its runner passes over a bad one until a newer one comes, and
-  answers with what it has (`tools/2`). What the server holds is changed
-  at once, so the next start already knows.
-  """
-  def bad_version(id, program, version, bad?) do
-    learned(id, fn facts ->
-      case facts["acp"] do
-        %{"bad" => %{} = bad} = acp ->
-          now = bad[program] || []
-          list = if bad?, do: Enum.uniq([version | now]), else: List.delete(now, version)
-          Map.put(facts, "acp", Map.put(acp, "bad", Map.put(bad, program, list)))
-
-        _ ->
-          facts
-      end
-    end)
-
-    send_to(id, {:bad_version, program, version, bad?})
   end
 
   @doc """
@@ -779,6 +760,8 @@ defmodule Loopyard.Machines do
   `:unavailable` when its runner cannot take a build this way or this
   server has none for it.
   """
+  def offer_build(@local, :now), do: Loopyard.LocalRunner.replace_now()
+
   def offer_build(id, how) when how in [:now, :retry] do
     facts = facts(id)
 
@@ -1196,6 +1179,8 @@ defmodule Loopyard.Machines do
     offer_on_attach(pid, facts, via)
     Loopyard.broadcast(@topic, {:machines, :changed})
     Loopyard.Agents.machine_attached(id, procs)
+    # The versions of each coding agent every machine runs.
+    Loopyard.Harnesses.attached(id)
   end
 
   # What the runner said that matters while it is away: its folders and home.

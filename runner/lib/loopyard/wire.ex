@@ -20,6 +20,13 @@ defmodule Loopyard.Wire do
       agent did not start on this machine (`true`): the runner passes over
       it (`LoopyardRunner.Tools.mark/3`) until a newer one comes; `false`
       takes that back. Answered with `tools`
+    * `{:harness, versions}` — the version of each coding agent every
+      machine runs, named by the mothership (a map of program, or "node",
+      to version): the runner keeps it, fetches exactly those it lacks with
+      each tool's installer (`LoopyardRunner.Tools.follow/1`, `catch_up/1`)
+      and stops looking for releases by itself while it is said. Said to a
+      runner whose tools report says "follows", as it attaches and when the
+      versions change. Answered with `tools`
     * `{:ack, proc, seq}` — output up to `seq` is stored; the runner may drop it
     * `{:resume, proc, seq}` — send again everything after `seq`
     * `{:peek, proc, ref, path}` — the end of the file a background command
@@ -80,6 +87,15 @@ defmodule Loopyard.Wire do
       runs there), `:now` (an owner pressed Update now: switch, stopping
       them) or `:retry` (an owner pressed Try again: forget that this build
       was refused there). Said as it attaches, and when an owner asks
+    * `{:restart, build, how}` — to the runner the server starts on its own
+      machine (one whose hello says "restarts"): the server's program is now
+      `build`. The runner stops once every process is held by a keeper and
+      none waits on an answer (`:idle`), or at once (`:now`), saying where it
+      stands as `update` ("waiting" with "agents" no keeper holds and
+      "asking" answers waited for, then "switching"); the server then starts
+      the new program, whose runner takes the processes back. Added without
+      moving the version: a runner from before drops it, and the server
+      replaces that one only while it runs nothing
     * `{:build_good, build}` — a runner on trial with `build` attached:
       it is good, and becomes the program
 
@@ -170,6 +186,12 @@ defmodule Loopyard.Wire do
   The service stream and `resize` were added without moving the version
   too: a runner from before them refuses the stream as not understood,
   which the server says as the machine needing its update.
+
+  `harness` was added without moving the version: a runner from before
+  it says no "follows" and is sent none (the mothership fetches for it by
+  starting `install-agent NAME@VERSION` and starts its agents on the named
+  version all the same); an older mothership sends none, so a newer
+  runner keeps up by itself, as before, three days after one last led it.
 
   `installing`, `tools` and `bad_version` were added without moving the
   version either: each end drops what it does not know, so an older

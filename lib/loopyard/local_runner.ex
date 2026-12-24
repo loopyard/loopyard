@@ -7,6 +7,17 @@ defmodule Loopyard.LocalRunner do
   running; when the mothership comes back the runner reattaches by itself.
   This module only starts one when none is attached and none is alive.
 
+  **Taking the server's build.** After a deploy the runner it started is
+  still the build before (`build/0` differs from its "build" fact). One
+  that says it can (`"restarts"`) is told `{:restart, build, :idle}`: it
+  stops once every process is held by a keeper and none waits on an
+  answer, saying what it waits for meanwhile, and this module starts the
+  new program, whose kernel runs the new runner, which takes the processes
+  back. A runner from before keepers holds its agents itself, so stopping
+  it would end them: it is replaced only when it runs no process (or when
+  an owner presses Update now, `replace_now/0`), and the machine page says
+  it is waiting for its agents.
+
   It reaches this server through a Unix socket (`Loopyard.RunnerLink`),
   not the network.
 
@@ -49,12 +60,48 @@ defmodule Loopyard.LocalRunner do
 
   def outdated(_machine), do: :ok
 
+  @doc "This server's build, which the runner on its machine should be: nil from a checkout."
+  def build, do: Application.get_env(:loopyard, :build) || LoopyardRunner.Upgrade.own()
+
+  @doc """
+  Update now on this machine's page: the runner stops at once for the
+  server's build (a runner from before keepers is ended, and its agents
+  with it; each keeps its conversation and starts again with its next
+  message).
+  """
+  def replace_now, do: GenServer.call(__MODULE__, :replace_now)
+
   @impl true
   def init(nil) do
     Machines.local()
     # A runner that outlived the last mothership needs a moment to reattach.
     Process.send_after(self(), :check, 3_000)
-    {:ok, %{unattached_since: nil, launched: nil}}
+    {:ok, %{unattached_since: nil, launched: nil, told: nil}}
+  end
+
+  @impl true
+  def handle_call(:replace_now, _from, state) do
+    facts = Machines.facts("local")
+
+    cond do
+      not Machines.attached?("local") ->
+        {:reply, :offline, state}
+
+      not outdated?(facts) ->
+        {:reply, :unavailable, state}
+
+      facts["restarts"] == true ->
+        Machines.send_to("local", {:restart, build(), :now})
+        {:reply, :ok, state}
+
+      pid = alive() ->
+        Logger.warning("local runner #{pid} is build #{facts["build"]}; ending it now, as asked")
+        System.cmd("kill", [Integer.to_string(pid)], stderr_to_stdout: true)
+        {:reply, :ok, state}
+
+      true ->
+        {:reply, :unavailable, state}
+    end
   end
 
   @impl true
@@ -62,7 +109,7 @@ defmodule Loopyard.LocalRunner do
     state =
       cond do
         Machines.attached?("local") ->
-          %{state | unattached_since: nil}
+          follow_build(%{state | unattached_since: nil})
 
         pid = alive() ->
           since = state.unattached_since || now()
@@ -101,6 +148,81 @@ defmodule Loopyard.LocalRunner do
     end
 
     {:noreply, %{state | unattached_since: nil}}
+  end
+
+  @doc false
+  # Whether the attached runner's facts say another build than this server's.
+  def outdated?(facts) do
+    server = build()
+    runner = facts["build"]
+    is_binary(server) and is_binary(runner) and server != runner
+  end
+
+  # How often a runner told to restart is told again (it waits by itself,
+  # and says why; this only covers a word lost on the way).
+  @tell_ms 60_000
+
+  defp follow_build(state) do
+    facts = Machines.facts("local")
+
+    cond do
+      not outdated?(facts) ->
+        %{state | told: nil}
+
+      facts["restarts"] == true ->
+        had = facts["build"]
+
+        case state.told do
+          {^had, at} when is_integer(at) ->
+            if now() - at >= @tell_ms, do: tell_restart(state, facts), else: state
+
+          _ ->
+            tell_restart(state, facts)
+        end
+
+      true ->
+        replace_when_idle(state, facts)
+    end
+  end
+
+  defp tell_restart(state, facts) do
+    Machines.send_to("local", {:restart, build(), :idle})
+    %{state | told: {facts["build"], now()}}
+  end
+
+  # A runner from before keepers: replaced only while it runs nothing,
+  # since its agents would end with it. Until then the page says so.
+  defp replace_when_idle(state, facts) do
+    case running_procs() do
+      0 ->
+        with pid when is_integer(pid) <- alive() do
+          Logger.info(
+            "local runner #{pid} is build #{facts["build"]}, not #{build()}, and runs nothing; " <>
+              "replacing it"
+          )
+
+          System.cmd("kill", [Integer.to_string(pid)], stderr_to_stdout: true)
+        end
+
+        state
+
+      n when is_integer(n) ->
+        if facts["update"] != %{"state" => "waiting", "build" => build(), "agents" => n},
+          do: Machines.update("local", %{"state" => "waiting", "build" => build(), "agents" => n})
+
+        state
+
+      nil ->
+        state
+    end
+  end
+
+  # What the runner here runs now, as its vitals say: nil before it said.
+  defp running_procs do
+    case Enum.find(Machines.list(), &(&1.machine.id == "local")) do
+      %{vitals: %{"procs" => rows}} when is_list(rows) -> length(rows)
+      _ -> nil
+    end
   end
 
   defp launch do

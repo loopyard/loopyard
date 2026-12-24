@@ -68,8 +68,15 @@ defmodule LoopyardWeb.AgentAccountLive do
   @impl true
   def handle_event("move", %{"to" => to}, socket) do
     case Agents.move(socket.assigns.id, to, :drain) do
-      :ok -> {:noreply, socket |> assign(error: nil) |> load() |> push_event("dismiss", %{})}
-      {:error, why} -> {:noreply, assign(socket, error: why)}
+      :ok ->
+        {:noreply,
+         socket
+         |> assign(error: nil)
+         |> load()
+         |> Hyperkit.Shell.close(~p"/agents/#{socket.assigns.id}")}
+
+      {:error, why} ->
+        {:noreply, assign(socket, error: why)}
     end
   end
 
@@ -79,7 +86,7 @@ defmodule LoopyardWeb.AgentAccountLive do
   @impl true
   def render(assigns) do
     ~H"""
-    <%!-- Choosing an account closes it (`Dismiss`). --%>
+    <%!-- Choosing an account closes it (`Hyperkit.Shell.close/2`). --%>
     <.sheet
       id="account-sheet"
       title="Account"

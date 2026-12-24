@@ -7,7 +7,7 @@ import {Socket} from "phoenix"
 import {LiveSocket} from "phoenix_live_view"
 import {dictate, dictating, draftsChanged} from "./dictation"
 import {keepListening, sharesMicrophone} from "hyperkit/elixir/priv/static/dictation.js"
-import {settle, openOutside} from "hyperkit/elixir/priv/static/shell.js"
+import {settle, fromServer, onMessage} from "hyperkit/elixir/priv/static/shell.js"
 import * as purchases from "hyperkit/elixir/priv/static/purchases.js"
 
 const Hooks = {}
@@ -108,8 +108,17 @@ Hooks.Scroll = {
     // the keeping below.
     const anchored = CSS.supports?.("overflow-anchor", "auto")
     // The box's shape as last dealt with: what a scroll is told apart by.
-    const seen = () => { this.shape = el.clientHeight + "/" + el.scrollHeight }
-    const bottom = () => { el.scrollTop = el.scrollHeight; seen() }
+    const seen = () => {
+      this.shape = el.clientHeight + "/" + el.scrollHeight
+      this.end = el.scrollHeight - el.clientHeight
+    }
+    // Back at the very end by hand, measured against the end as last seen:
+    // output that came in the same frame moved the end on before the scroll
+    // was looked at, and a reader scrolling down to it never caught it.
+    const reached = () => !short() && el.scrollTop >= (this.end ?? Infinity) - 1
+    // Where the scroll was last seen, ours or the reader's: a scroll up from
+    // it is the reader's, as nothing here ever scrolls up while following.
+    const bottom = () => { el.scrollTop = el.scrollHeight; seen(); this.top = el.scrollTop }
     // Following the end as words come in: the end stays where it is, in
     // the same frame as the words, and what came before moves up. What
     // stands at the end (Claude's working line, the message box) never
@@ -214,15 +223,48 @@ Hooks.Scroll = {
     // Once a frame, however many scroll events came: a phone sends several a
     // frame, and each measured the page (the probe's reports showed the
     // conversation's own scrolling some 40 ms late a second).
+    // Following lets go at the reader's first move up, however small, as a
+    // terminal does: judged by a distance from the end, a nudge up still
+    // counted as the end and the next words pulled it back down (Brad,
+    // 2026-12-22: "it keeps getting pushed down during the tail"). It takes
+    // hold again only at the very end, or from the arrow.
+    const release = () => {
+      if (!this.pinned) return
+      this.pinned = false
+      this.mark()
+      note()
+    }
+    // Told by the hand itself, before the scroll it makes: while the page
+    // grows every frame, the scroll alone reads as the page changing shape.
+    el.addEventListener("wheel", e => { if (e.deltaY < 0) release() }, {passive: true})
+    let finger = null
+    el.addEventListener("touchstart", e => { finger = e.touches[0]?.clientY ?? null }, {passive: true})
+    el.addEventListener("touchmove", e => {
+      const y = e.touches[0]?.clientY
+      if (finger != null && y != null && y > finger + 2) release()
+      finger = y ?? finger
+    }, {passive: true})
+    el.addEventListener("touchend", () => { finger = null }, {passive: true})
+    this.keyed = e => {
+      if (e.target.closest?.("input, textarea, select, [contenteditable]")) return
+      if (["ArrowUp", "PageUp", "Home"].includes(e.key) || (e.key === " " && e.shiftKey)) release()
+    }
+    document.addEventListener("keydown", this.keyed)
     let scrolled = false
     const onScroll = () => {
       scrolled = false
       const was = this.shape
+      const back = !this.pinned && reached()
       seen()
+      this.top = el.scrollTop
       if (was !== this.shape && this.pinned) return bottom()
       const left = below()
       this.below = left
-      this.pinned = left < 120 && !short()
+      if (short()) this.pinned = false
+      else if (!this.pinned && (left < 2 || back)) {
+        this.pinned = true
+        if (left >= 2) bottom()
+      }
       this.mark()
       // Measured after a change and before it is kept, the item would be
       // where the change left it: it is noted again once that is done.
@@ -252,6 +294,15 @@ Hooks.Scroll = {
     }
     el.addEventListener("click", this.readTurn)
     el.addEventListener("scroll", () => {
+      // Up from where it was (a scrollbar dragged, anything the hand did
+      // that sent no event above), told at once: by the next frame output
+      // may have taken it back to the end. A bounce past the end settling
+      // back is not a move up: measured from the end at most. Nor is the
+      // browser keeping what is seen in place while the oldest leaves above
+      // (`overflow-anchor`): only a scroll with the page its known shape.
+      const top = el.scrollTop
+      if (this.pinned && el.clientHeight + "/" + el.scrollHeight === this.shape &&
+          top < Math.min(this.top ?? top, el.scrollHeight - el.clientHeight) - 1) release()
       if (!scrolled) { scrolled = true; requestAnimationFrame(onScroll) }
     }, {passive: true})
     // Where the reader is, measured again, as a scroll would: on coming back
@@ -272,6 +323,7 @@ Hooks.Scroll = {
       // tick, a hand scrolling slowly near the end jittered, and lost its
       // rubber band.
       if (el.clientHeight + "/" + el.scrollHeight === this.shape) return
+      if (!this.pinned && this.top != null && el.scrollTop > this.top + 1 && reached()) { this.pinned = true; this.mark() }
       if (this.pinned) bottom()
       else {
         const was = this.below ?? below()
@@ -311,6 +363,7 @@ Hooks.Scroll = {
       if (!item) return
       item.scrollIntoView({block: "nearest"})
       this.pinned = below() < 120 && !short()
+      this.top = this.el.scrollTop
       this.mark()
       note()
     })
@@ -348,6 +401,7 @@ Hooks.Scroll = {
   reconnected() { this.rewatch(); requestAnimationFrame(this.sync) },
   destroyed() {
     document.removeEventListener("visibilitychange", this.shown)
+    document.removeEventListener("keydown", this.keyed)
     this.el.removeEventListener("click", this.readTurn)
     this.observer.disconnect()
     this.sized.disconnect()
@@ -379,46 +433,59 @@ for (const kind of ["dragenter", "dragover", "drop"])
     if ([...(e.dataTransfer?.types || [])].includes(OWN)) e.stopImmediatePropagation()
   }, true)
 
-// FILES DROPPED ON AN AGENT in the left column go to that agent: the page
-// goes there and its message box takes them. Files cannot be sent ahead of
-// the page that will hold them, so they are carried here across the change
-// of page, which is not a reload.
-let carried = null
+// FILES DROPPED ON AN AGENT in the left column go into that agent's message
+// box, and the page stays where it is: drop on one agent, then another,
+// and each keeps its own. Into the box itself where it is on this page;
+// otherwise into the agent's tray (below), added to what it holds, and its
+// box starts from the tray when it is opened. Before (2026-12-22, "sidebar
+// drag and drop is still broken"): a drop took the page to the agent and
+// the files were carried in a page variable, so a second drop before the
+// page got there replaced the first, one that came in while the box was
+// being set up was written over, and a drop on the agent already open
+// loaded its page again under the files on their way.
+const toAgent = (agent, files) => {
+  const here = document.querySelector(`#composer[data-agent="${CSS.escape(agent)}"]`)
+  if (here) here.dispatchEvent(new CustomEvent("loopyard:files", {detail: files}))
+  else return tray.add(agent, files)
+}
 const dropRow = e => e.target.closest?.("[data-drop-agent]")
 const withFiles = e => [...(e.dataTransfer?.types || [])].includes("Files")
+// A file let go anywhere that does not take one is nothing: the browser,
+// and the app's web views, otherwise opened the file in the page's place.
+const takesFiles = e => dropRow(e) || e.target.closest?.("[phx-drop-target]")
 addEventListener("dragover", e => {
-  const row = dropRow(e)
-  if (!row || !withFiles(e)) return
+  if (!withFiles(e)) return
   e.preventDefault()
+  const row = dropRow(e)
+  if (!takesFiles(e)) e.dataTransfer.dropEffect = "none"
+  if (!row) return
   e.dataTransfer.dropEffect = "copy"
   row.toggleAttribute("data-over", true)
 })
-addEventListener("dragleave", e => dropRow(e)?.removeAttribute("data-over"))
-addEventListener("drop", e => {
+// Lit only while the files are over it: leaving for one of its own parts
+// is not leaving.
+addEventListener("dragleave", e => {
   const row = dropRow(e)
-  if (!row || !withFiles(e)) return
+  if (row && !row.contains(e.relatedTarget)) row.removeAttribute("data-over")
+})
+addEventListener("drop", e => {
+  if (!withFiles(e)) return
   e.preventDefault()
-  row.removeAttribute("data-over")
+  for (const lit of document.querySelectorAll("[data-drop-agent][data-over]")) lit.removeAttribute("data-over")
+  const row = dropRow(e)
+  if (!row) return
   const files = [...e.dataTransfer.files], agent = row.dataset.dropAgent
   if (!files.length) return
-  const here = document.querySelector(`#composer[data-agent="${CSS.escape(agent)}"]`)
-  if (here) here.dispatchEvent(new CustomEvent("loopyard:files", {detail: files}))
   // The app's sidebar is a page of its own beside the main one: the files
-  // go to it over the app's bus, and the row takes it to the agent.
-  else if (document.documentElement.classList.contains("shell-pane-sidebar") && window.shellBus) {
-    window.shellBus.post("main", "files", {agent, files})
-    row.click()
-  }
-  else { carried = {agent, files}; row.click() }
+  // go to the main one over the app's bus, which has the agent's box if it
+  // is open there. Too big for the bus: into the tray from here.
+  if (document.documentElement.classList.contains("shell-pane-sidebar") && window.shellBus)
+    window.shellBus.post("main", "files", {agent, files}).catch(() => tray.add(agent, files))
+  else toAgent(agent, files)
 })
-// Files that came from the sidebar beside this page (above): taken as if
-// dropped here, by the agent's box now or once the page has gone to it.
-addEventListener("shell:message", e => {
-  const {name, detail} = e.detail || {}
-  if (name !== "files" || !detail?.agent || !detail.files?.length) return
-  const here = document.querySelector(`#composer[data-agent="${CSS.escape(detail.agent)}"]`)
-  if (here) here.dispatchEvent(new CustomEvent("loopyard:files", {detail: detail.files}))
-  else carried = {agent: detail.agent, files: detail.files}
+// Files dropped on a row in the sidebar beside this page (above).
+onMessage("files", detail => {
+  if (detail?.agent && detail.files?.length) toAgent(detail.agent, detail.files)
 })
 
 // How long Claude has been at its turn, from when it began (data-since, ms),
@@ -435,18 +502,24 @@ Hooks.Elapsed = {
   }
 }
 
-// A sheet that is done closes itself (the server says when): its link back
-// says `data-shell="dismiss"`, which the app takes as closing the sheet, and
-// a browser as going back to the page.
-Hooks.Dismiss = {
-  mounted() { this.handleEvent("dismiss", () => this.el.querySelector("[data-dismiss]")?.click()) }
-}
-
 // Files given to a message and not yet sent, kept in the browser (IndexedDB,
 // which holds File objects as they are) by agent: a page reloaded (a new
 // version of the app, a crash, a closed tab) gives them back to the box.
+// One change at a time, in the order asked: a read in the middle of
+// another's write gave a box that missed a file just added.
 const tray = {
   db: null,
+  chain: Promise.resolve(),
+  turn(f) { return (this.chain = this.chain.then(f, f)) },
+  put(agent, files) { return this.turn(() => this.write(agent, files)) },
+  get(agent) { return this.turn(() => this.read(agent)) },
+  // Added to what the tray holds for the agent, never over it.
+  add(agent, files) {
+    return this.turn(async () => {
+      const kept = await this.read(agent)
+      await this.write(agent, [...kept, ...files.filter(f => !kept.includes(f))])
+    })
+  },
   open() {
     return this.db ||= new Promise((ok, no) => {
       const r = indexedDB.open("loopyard-tray", 1)
@@ -458,7 +531,7 @@ const tray = {
   // Kept, or if they cannot be (a file that can no longer be read, no
   // room), forgotten: never left as they were before, which gave a file
   // taken off back to the box at the next load.
-  async put(agent, files) {
+  async write(agent, files) {
     try {
       const db = await this.open()
       const write = f => new Promise(ok => {
@@ -471,7 +544,7 @@ const tray = {
       if (!kept) await write(s => s.delete(agent))
     } catch (_) {}
   },
-  async get(agent) {
+  async read(agent) {
     try {
       const db = await this.open()
       return await new Promise(ok => {
@@ -492,15 +565,19 @@ const tray = {
 // Read whole: WebKit can give back a file whose first byte reads and whose
 // rest is gone (an app updated or restarted), or one with nothing in it.
 const canRead = f => f.size > 0
-  ? f.arrayBuffer().then(b => b.byteLength === f.size, () => false)
+  ? f.arrayBuffer().then(b => b.byteLength === f.size && b, () => false)
   : Promise.resolve(false)
+// The third list: a copy of each good one (LiveView skips a file it already
+// took on this input, though the process that took it is gone), made from
+// the bytes just read. A copy of the file itself only points at it: one
+// kept in the tray read whole here and then failed when LiveView read it
+// (WebKitBlobResource).
 const sift = async files => {
-  const ok = await Promise.all(files.map(canRead))
-  return [files.filter((_, i) => ok[i]), files.filter((_, i) => !ok[i])]
+  const read = await Promise.all(files.map(canRead))
+  const good = files.filter((_, i) => read[i])
+  const copies = read.filter(Boolean).map((b, i) => new File([b], good[i].name, {type: good[i].type, lastModified: good[i].lastModified}))
+  return [good, files.filter((_, i) => !read[i]), copies]
 }
-// A copy: LiveView skips a file it already took on this input, though the
-// process that took it is gone.
-const copy = f => new File([f], f.name, {type: f.type, lastModified: f.lastModified})
 
 // The message box: grows with its text, sends on Enter where there is a real
 // keyboard, keeps an unsent draft, and never clears text it could not send.
@@ -551,8 +628,24 @@ Hooks.Composer = {
     // Every file given to this message, kept here until it is sent: the
     // server holds a file only while this page's process lives, and a
     // reconnect (a restart, a dropped link) lost them. Given again then.
+    // The tray is where they are kept: the box starts from what it holds
+    // (a visit before, a drop on this agent's row), and every change to
+    // the box goes through one line (`queue`), in order, so a file given
+    // while the box was still reading the tray, or while the server's new
+    // page process was being given the rest (`fresh`), is added to them,
+    // never written over (2026-12-22: "the files don't accumulate").
     this.held = []
-    const keep = () => tray.put(form.dataset.agent, this.held)
+    let line = Promise.resolve()
+    const queue = f => (line = line.then(f).catch(e => console.error(e)))
+    const keep = () => queue(() => tray.put(form.dataset.agent, this.held))
+    queue(async () => {
+      const kept = await tray.get(form.dataset.agent)
+      this.held = [...kept, ...this.held.filter(f => !kept.includes(f))]
+    })
+    // Up to the server only once its page process is ready (`fresh`), which
+    // gives it every file held: given sooner, while the page was still being
+    // joined, the upload threw and the same files went up twice.
+    this.joined = false
     const push = (event, payload) => {
       try { this.pushEvent(event, payload) } catch (_) {}
     }
@@ -572,23 +665,26 @@ Hooks.Composer = {
       const pictures = bad.filter(f => f.type?.startsWith("image/")).length
       push("files_left_out", {pictures, files: bad.length - pictures})
     }
-    this.give = async files => {
+    this.give = files => queue(async () => {
       const [good, bad] = await sift([...files])
       if (this.gone) return
       this.leftOut(bad)
-      if (!good.length) return
-      this.held.push(...good)
-      keep()
-      try { this.upload("files", good) } catch (e) { console.error(e) }
-    }
+      const added = good.filter(f => !this.held.includes(f))
+      if (!added.length) return
+      this.held.push(...added)
+      await tray.put(form.dataset.agent, this.held)
+      if (this.joined) try { this.upload("files", added) } catch (e) { console.error(e) }
+    })
     // Picked with the +: LiveView has them already. One that cannot be read
     // is taken back off (its ref is known by the time it has been read).
     form.addEventListener("change", e => {
       const input = e.target
       if (input.type === "file" && input.files?.length) {
         const picked = [...input.files]
-        for (const f of picked) if (!this.held.includes(f)) this.held.push(f)
-        keep()
+        queue(() => {
+          for (const f of picked) if (!this.held.includes(f)) this.held.push(f)
+          return tray.put(form.dataset.agent, this.held)
+        })
         sift(picked).then(([, bad]) => {
           if (!bad.length || this.gone) return
           this.held = this.held.filter(f => !bad.includes(f))
@@ -637,20 +733,21 @@ Hooks.Composer = {
     this.handleEvent("fresh", async ({build}) => {
       const mine = document.querySelector("script[phx-track-static]")?.getAttribute("src")
       if (build && mine && build !== mine) { location.reload(); return }
-      let files = this.held.length ? this.held : await tray.get(form.dataset.agent)
-      for (const f of this.carried || []) if (!files.some(h => h.name === f.name && h.size === f.size)) files = [...files, f]
-      this.carried = null
-      // Every file is read again, those held here too: one can stop being
-      // readable while the page is open (the app updated under it).
-      const [good, bad] = await sift(files)
+      await queue(async () => {
+        // Every file is read again: one can stop being readable while the
+        // page is open (the app updated under it).
+        const [, bad, copies] = await sift(this.held)
+        if (this.gone) return
+        this.held = copies
+        this.joined = true
+        // Written either way: a tray that held only files that cannot be read is emptied.
+        await tray.put(form.dataset.agent, this.held)
+        if (this.held.length) {
+          try { this.upload("files", this.held) } catch (e) { console.error(e) }
+        }
+        this.leftOut(bad)
+      })
       if (this.gone) return
-      this.held = good.map(copy)
-      // Written either way: a tray that held only files that cannot be read is emptied.
-      tray.put(form.dataset.agent, this.held)
-      if (this.held.length) {
-        try { this.upload("files", this.held) } catch (e) { console.error(e) }
-      }
-      this.leftOut(bad)
       // A message that was on its way when the page or the link went: sent
       // again with its stamp. If it went, the server says so and that is all.
       let pending = null
@@ -746,9 +843,8 @@ Hooks.Composer = {
       const stuck = this.held.filter(f => stalled.refs.includes(f._phxRef))
       this.held = this.held.filter(f => !stuck.includes(f))
       if (!without) {
-        const [good, bad] = await sift(stuck)
+        const [, bad, copies] = await sift(stuck)
         if (this.gone) return
-        const copies = good.map(copy)
         this.held.push(...copies)
         this.leftOut(bad)
         if (copies.length) {
@@ -849,15 +945,10 @@ Hooks.Composer = {
       this.give(files)
     }
     addEventListener("drop", this.dropped, true)
-    // Files dropped on this agent in the left column: now, or carried here.
+    // Files dropped on this agent in the left column while it is open (before,
+    // they went into its tray, and the box starts from that).
     const take = files => { this.give(files); box.focus() }
     form.addEventListener("loopyard:files", e => take(e.detail))
-    // Carried here from a drop on this agent's row: held, and given to the
-    // server with the rest when it says it is ready (`fresh`, below). Given
-    // now, while the page was still being joined, the upload threw and the
-    // rest of the box was never set up (no mic, no +), and `fresh` then gave
-    // the same files a second time.
-    if (carried?.agent === form.dataset.agent) { this.carried = carried.files; carried = null }
 
     // A tap anywhere else puts the keys away, as a click elsewhere does
     // with a mouse (a touch screen leaves the box in focus). A tap here; a
@@ -1170,12 +1261,16 @@ Hooks.Picker = {
   mounted() {
     const box = () => this.el.querySelector('input[name="agent[folder]"]')
     const picker = () => this.el.querySelector("#folder-picker")
+    // A picker closes once its choice is made (a machine, a model), and
+    // its line in the summary takes the focus back. Choosing an account
+    // keeps it open: its models are chosen next.
+    const closePicker = pop => {
+      if (!pop?.matches(":popover-open")) return
+      pop.hidePopover()
+      this.el.querySelector(`[popovertarget="${pop.id}"]`)?.focus({preventScroll: true})
+    }
     const closeChoice = target => {
-      const field = target.closest("details[data-picker-field]")
-      if (field && target.type === "radio") {
-        field.open = false
-        field.querySelector("summary").focus({preventScroll: true})
-      }
+      if (target.type === "radio" && target.hasAttribute("data-close")) closePicker(target.closest("[popover]"))
     }
     // A tap on the current choice is still a choice, even though it
     // doesn't fire change. Arrow keys can move freely before Enter.
@@ -1185,8 +1280,13 @@ Hooks.Picker = {
     this.el.addEventListener("click", e => { if (!arrow) closeChoice(e.target) })
     // Opened for a machine (Start an agent on it): the box takes the typing,
     // after what is in it.
+    // Folders are read only while their picker is open.
+    this.el.querySelector("#new-folder-pop")?.addEventListener("toggle", e => {
+      if (e.newState === "closed") this.pushEvent("done", {})
+    })
     const taken = box()
     if (taken?.hasAttribute("data-take")) {
+      taken.closest("[popover]")?.showPopover()
       taken.focus()
       taken.setSelectionRange(taken.value.length, taken.value.length)
     }
@@ -1198,18 +1298,8 @@ Hooks.Picker = {
         closeChoice(e.target)
         return
       }
-      if (e.key === "Escape") {
-        const field = e.target.closest("details[open]")
-        if (field) {
-          field.open = false
-          field.querySelector("summary").focus()
-        } else if (picker().contains(e.target)) {
-          this.pushEvent("done", {})
-          e.target.blur()
-        } else return
-        e.preventDefault()
-        return
-      }
+      // Escape closes the picker, as the web's popover does by itself.
+      if (e.key === "Escape") return
       if (!picker().contains(e.target)) return
       const results = this.el.querySelector("#found-pop")
       const current = results && results.dataset.query === box().value
@@ -1231,14 +1321,11 @@ Hooks.Picker = {
       // even while the server is still looking up the first few letters.
       if (e.target === box() && e.key === "Enter") {
         e.preventDefault()
-        if (!results) { box().blur(); return }
+        if (!results) { closePicker(box().closest("[popover]")); return }
         if (!current || results.querySelector('[role="status"]')) return
         const match = results.querySelector("#found [phx-value-use]")
         if (match) match.click()
-        else if (box().value.trim().match(/^(~(\/|$)|\/)/)) {
-          this.pushEvent("done", {})
-          box().blur()
-        }
+        else if (box().value.trim().match(/^(~(\/|$)|\/)/)) closePicker(box().closest("[popover]"))
         return
       }
       if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return
@@ -1251,10 +1338,11 @@ Hooks.Picker = {
     // written into the box here, whether or not the box is in focus. With a
     // keyboard the box is taken up again; on a touch screen the keys go away
     // so the list can be seen.
-    this.handleEvent("folder", ({path, machine}) => {
+    this.handleEvent("folder", ({path, machine, use}) => {
       if (machine !== picker().dataset.machine) return
       const b = box()
       b.value = path
+      if (use) { closePicker(b.closest("[popover]")); return }
       const found = picker().querySelector("#found")
       if (found) found.scrollTop = 0
       if (matchMedia("(pointer: fine)").matches) { b.focus(); b.setSelectionRange(path.length, path.length) }
@@ -1282,37 +1370,9 @@ if (navigator.standalone) document.documentElement.classList.add("app")
 // the box at the top of the screen over a blank page. (Leaving this to a
 // native hold in the app, Hyperkit 0.33, brought that back: Brad,
 // 2026-12-10.)
-// Hyperkit's settle() does it; `.app` is both the app and the home screen.
-const settlePage = settle({page: ".h-page", pinned: () => document.documentElement.classList.contains("app")})
-// A docked iPad keyboard can pan the document farther than the remaining
-// window is tall. The window itself resizes even if WebKit misses the
-// visual viewport events. Recheck the document before the next paint.
-// On iPad the web view can also be panned entirely out of sight. WebKit
-// then reports both height and scroll position as zero, so scrollTo(0, 0)
-// alone does nothing. Give the pinned document one real scroll step and
-// return it to the origin. Leave the transcript and focused draft alone.
-let recoveringPage = false
-function recoverComposer() {
-  const root = document.documentElement
-  if (recoveringPage || innerHeight || !root.classList.contains("app") ||
-      !document.activeElement?.matches("#composer textarea")) return
-  const height = document.querySelector(".h-page")?.offsetHeight
-  if (!height) return
-  recoveringPage = true
-  const previous = root.style.minHeight
-  root.style.minHeight = (height + 2) + "px"
-  scrollTo(0, 1)
-  requestAnimationFrame(() => {
-    scrollTo(0, 0)
-    root.style.minHeight = previous
-    recoveringPage = false
-  })
-}
-window.visualViewport?.addEventListener("resize", recoverComposer)
-addEventListener("resize", () => {
-  recoverComposer()
-  requestAnimationFrame(settlePage)
-})
+// Hyperkit's settle() does it, and brings back a page an iPad's docked
+// keyboard panned out of sight; `.app` is both the app and the home screen.
+settle({page: ".h-page", pinned: () => document.documentElement.classList.contains("app")})
 
 let audio = null, rest = null
 // The sound output is open only while a tone plays. Left running, even
@@ -1358,17 +1418,12 @@ const play = kind => {
 // where that screen is whenever it moves, and the server lights its row.
 Hooks.MainPane = {
   mounted() {
-    this.on = e => {
-      const {from, name, detail} = e.detail || {}
-      if (from !== "shell" || name !== "main" || !detail?.url) return
+    this.stop = onMessage("main", (detail, from) => {
+      if (from !== "shell" || !detail?.url) return
       try { this.pushEvent("main_at", {path: new URL(detail.url).pathname}) } catch (_) {}
-    }
-    addEventListener("shell:message", this.on)
-    // Said before this page was listening: the last word stands.
-    const last = window.shellBus?.last?.main
-    if (last) this.on({detail: last})
+    })
   },
-  destroyed() { removeEventListener("shell:message", this.on) },
+  destroyed() { this.stop() },
 }
 
 Hooks.Asks = {
@@ -1437,10 +1492,9 @@ Hooks.Sound = {
   }
 }
 
-// The server asks for a page to be opened outside (a sign-in address): a
-// link that says so is clicked, which the app takes to the system's browser
-// and a browser to a new tab.
-window.addEventListener("phx:open_url", ({detail}) => openOutside(detail?.url))
+// The server says a page is finished (a sheet closes) or opens an address
+// outside (a sign-in): `Hyperkit.Shell.close/2` and `open_outside/2`.
+fromServer()
 
 // What the page itself marks while dictation listens (the box listening, how
 // loud the voice is) the server knows nothing of: a patch keeps them

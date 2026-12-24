@@ -52,7 +52,12 @@ config :loopyard_runner,
   # and Anthropic's and Node's servers out of reach.
   roll_forward: false,
   claude_releases: "http://127.0.0.1:9/nowhere",
-  node_dist: "http://127.0.0.1:9/nowhere"
+  node_dist: "http://127.0.0.1:9/nowhere",
+  npm_registry: "http://127.0.0.1:9/nowhere"
+
+# The server looks for no release by itself (`Loopyard.Harnesses`); a test
+# that wants a look sets `:harness_releases` and calls `check/0`.
+config :loopyard, harness_every_ms: false
 
 # A terminal whose page went away ends this long after, not 30 s.
 config :loopyard, terminal_away_ms: 400

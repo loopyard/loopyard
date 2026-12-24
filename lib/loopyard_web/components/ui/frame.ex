@@ -421,22 +421,6 @@ defmodule LoopyardWeb.UI.Frame do
   defp me_id(%{me: %{id: id}}), do: id
   defp me_id(_assigns), do: nil
 
-  attr :to, :string, default: "/"
-
-  @doc """
-  The way out of a page that is finished, pressed by the server
-  (`LoopyardWeb.Shell.done/2`): in the app it closes whatever holds the page
-  (`data-shell="dismiss"`: a page's own window, a sheet, a pushed screen),
-  and where nothing holds it, it is a link to `to`. Never seen.
-  """
-  def done(assigns) do
-    ~H"""
-    <div id="done" phx-hook="Dismiss" hidden>
-      <a data-dismiss data-shell="dismiss" href={@to}></a>
-    </div>
-    """
-  end
-
   attr :named, :string, required: true, doc: "the pane's name, for the window's title"
   slot :inner_block, required: true
 
@@ -494,7 +478,7 @@ defmodule LoopyardWeb.UI.Frame do
   of it land where it was opened from), with no column beside it; in a
   browser a page with the way back to what it is of.
 
-  It never navigates away when it is finished: `LoopyardWeb.Shell.done/2`.
+  It never navigates away when it is finished: `Hyperkit.Shell.close/2`.
   """
   def window(assigns) do
     ~H"""
@@ -502,7 +486,6 @@ defmodule LoopyardWeb.UI.Frame do
       named={@named || @title}
       present={@app && "sheet"}
       back={!@app && @back}
-      done={@back}
       back_label={@back_label}
       title={@title}
       facts={@facts}
@@ -532,10 +515,6 @@ defmodule LoopyardWeb.UI.Frame do
   end
 
   attr :back, :string, default: nil, doc: "where the ‹ goes; none for a page with nowhere back"
-
-  attr :done, :string,
-    default: nil,
-    doc: "where a finished page leads when nothing holds it (`done/1`); the way back, else home"
 
   attr :named, :string,
     default: nil,
@@ -616,7 +595,6 @@ defmodule LoopyardWeb.UI.Frame do
     own. Each column scrolls by itself; the window never does. --%>
     <meta :if={@named} name="shell:title" content={@named} />
     <div class="relative flex h-page" data-shell-present={@present}>
-      <.done to={@done || @back || "/"} />
       <.agents_column :if={@socket} socket={@socket} me={@me} current={@current} panes={@panes} />
       <%!-- The whole column takes a dropped file; only the message box
       lights up while one is held over it (`[data-dropbox]` in app.css). --%>
@@ -857,15 +835,13 @@ defmodule LoopyardWeb.UI.Frame do
   Something opened over a page, to choose or add something and go back: a
   model, an account, files. In the app it is a sheet whose
   own bar names it and closes it, so its head here is a browser's alone
-  (`data-shell-chrome`). Done (the server pushing `dismiss`) closes it in
-  either.
+  (`data-shell-chrome`). `Hyperkit.Shell.close/2` closes it in either.
   """
   def sheet(assigns) do
     ~H"""
     <div
       id={@id}
       data-shell-present={@present}
-      phx-hook="Dismiss"
       class="mx-auto max-w-md"
     >
       <.sheet_head title={@title} close={@close} />
@@ -908,7 +884,6 @@ defmodule LoopyardWeb.UI.Frame do
         label="Close"
         icon={:cross}
         data-shell="dismiss"
-        data-dismiss
       />
     </div>
     """

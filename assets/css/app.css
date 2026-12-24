@@ -997,6 +997,16 @@ html:not([data-hearing]) .dictation-mark {
     max-height: min(28rem, calc(100dvh - var(--safe-top) - var(--safe-bottom) - 4rem));
   }
 }
+/* A picker looked through before choosing: a window of its own in the
+   middle of a wide screen, over the page dimmed a little. (A phone's
+   width makes it a sheet, below.) */
+.panel-popover.pop-wide {
+  inset: 0;
+  margin: auto;
+  width: min(34rem, calc(100vw - 2rem));
+  max-height: min(44rem, calc(100dvh - 4rem));
+}
+.panel-popover.pop-wide::backdrop { background: rgb(0 0 0 / 0.2); }
 /* In the app's wide window the settings are opened from its own toolbar,
    which the page cannot hang anything from: a card in the middle of the
    window, the page dimmed a little behind it. */

@@ -535,14 +535,50 @@ defmodule LoopyardRunner.OS do
   The disk agents work on (the home folder's): `disk_total_kb` and
   `disk_free_kb`, what a program may still write. One `df`, which reads the
   file system's own count and walks nothing; nothing when it will not say.
+
+  On macOS `df` leaves out what the system clears by itself as room is
+  needed (local Time Machine snapshots, caches): a Mac that Finder says has
+  hundreds of gigabytes looked nearly full here. Free is macOS's own figure
+  there, the one Finder shows, and `disk_now_kb` what `df` says is free
+  this moment; `df` alone when macOS will not say.
   """
   def disk(path \\ System.user_home() || "/") do
     case System.cmd("df", ["-kP", path], stderr_to_stdout: true) do
-      {text, 0} -> df(text)
+      {text, 0} -> text |> df() |> with_purgeable(purgeable_free(path))
       _ -> %{}
     end
   rescue
     _ -> %{}
+  end
+
+  @doc false
+  def with_purgeable(%{"disk_total_kb" => total, "disk_free_kb" => now} = disk, free)
+      when is_integer(free) and free > 0 do
+    %{disk | "disk_free_kb" => free |> max(now) |> min(total)} |> Map.put("disk_now_kb", now)
+  end
+
+  def with_purgeable(disk, _unknown), do: disk
+
+  @free_script """
+  ObjC.import("Foundation")
+  function run(a) {
+    const free = Ref()
+    $.NSURL.fileURLWithPath(a[0]).getResourceValueForKeyError(
+      free, $.NSURLVolumeAvailableCapacityForImportantUsageKey, null)
+    return String(ObjC.unwrap(free[0]))
+  }
+  """
+
+  # In KB, or nil: not a Mac, or it did not say in time.
+  defp purgeable_free(path) do
+    with {:unix, :darwin} <- :os.type(),
+         {:ok, {text, 0}} <-
+           within(2_000, "/usr/bin/osascript", ["-l", "JavaScript", "-e", @free_script, path]),
+         {bytes, ""} <- Integer.parse(String.trim(text)) do
+      div(bytes, 1024)
+    else
+      _ -> nil
+    end
   end
 
   @doc false

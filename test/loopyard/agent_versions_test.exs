@@ -10,32 +10,88 @@ defmodule Loopyard.AgentVersionsTest do
     :ok
   end
 
-  test "versions that worked are kept newest first, and a roll back goes to the newest older one" do
+  test "versions that worked are kept newest first, and a hold goes back to the newest older one" do
     for v <- ["2.1.9", "2.1.10", "2.1.8"], do: AgentVersions.worked("codex", v)
     assert AgentVersions.info("codex").good == ["2.1.10", "2.1.9", "2.1.8"]
+    # Nothing found by the server yet, nothing held: each machine its own.
+    assert AgentVersions.fleet("codex") == nil
 
-    # 2.2.0 did not start: back to 2.1.10, pinned, saying from what.
-    assert {:rolled_back, "2.1.10"} = AgentVersions.roll_back("codex", "2.2.0")
-    assert %{pin: "2.1.10", auto: true, from: "2.2.0"} = AgentVersions.info("codex")
+    # 2.2.0 did not start: held for every machine, which go back to 2.1.10.
+    assert {:held, "2.1.10"} = AgentVersions.hold("codex", "2.2.0")
+    assert %{fleet: "2.1.10", held: ["2.2.0"], pin: nil} = AgentVersions.info("codex")
 
     # And that did not start either: the version was not the problem.
-    assert :unpinned = AgentVersions.roll_back("codex", "2.1.10")
-    assert AgentVersions.pin("codex") == nil
+    assert :released = AgentVersions.hold("codex", "2.1.10")
+    assert %{fleet: nil, held: []} = AgentVersions.info("codex")
   end
 
-  test "a pin the person chose is left alone" do
+  test "the version for every machine is the newest release, unless held" do
+    AgentVersions.worked("claude", "2.1.346")
+    assert :ok = AgentVersions.released("claude", {:ok, "2.1.354"})
+    assert AgentVersions.fleet("claude") == "2.1.354"
+    assert is_integer(AgentVersions.info("claude").checked)
+
+    # A failed look keeps what was found before, and says why.
+    AgentVersions.released("claude", {:error, "Anthropic's release server could not be reached."})
+    assert %{fleet: "2.1.354", error: "Anthropic's" <> _} = AgentVersions.info("claude")
+
+    # A release the maker pulled is gone back from with it.
+    AgentVersions.released("claude", {:ok, "2.1.350"})
+    assert AgentVersions.fleet("claude") == "2.1.350"
+    AgentVersions.released("claude", {:ok, "2.1.354"})
+
+    # 2.1.354 does not start: every machine back to 2.1.346.
+    assert {:held, "2.1.346"} = AgentVersions.hold("claude", "2.1.354")
+    assert AgentVersions.fleet("claude") == "2.1.346"
+
+    # A newer release moves every machine on; the held one stays held.
+    AgentVersions.released("claude", {:ok, "2.1.355"})
+    assert AgentVersions.fleet("claude") == "2.1.355"
+
+    # And that one failing is held too, not taken for the fallback failing.
+    AgentVersions.worked("claude", "2.1.346")
+    assert {:held, "2.1.346"} = AgentVersions.hold("claude", "2.1.355")
+    assert AgentVersions.info("claude").held == ["2.1.355", "2.1.354"]
+  end
+
+  test "a pin the person chose is left alone, and names the version for every machine" do
     AgentVersions.worked("claude", "2.1.300")
+    AgentVersions.released("claude", {:ok, "2.1.354"})
     AgentVersions.pin("claude", "2.1.340")
-    assert :none = AgentVersions.roll_back("claude", "2.1.340")
+    assert AgentVersions.fleet("claude") == "2.1.340"
+    assert :none = AgentVersions.hold("claude", "2.1.340")
     assert AgentVersions.pin("claude") == "2.1.340"
     AgentVersions.unpin("claude")
     assert AgentVersions.pin("claude") == nil
+    assert AgentVersions.fleet("claude") == "2.1.354"
   end
 
-  test "nothing older that worked: nothing to go back to" do
+  test "nothing older that worked: nothing to go back to, nothing held" do
     AgentVersions.worked("claude", "2.1.346")
-    assert :none = AgentVersions.roll_back("claude", "2.1.346")
-    assert :none = AgentVersions.roll_back("codex", "1.0.0")
+    assert :none = AgentVersions.hold("claude", "2.1.346")
+    assert :none = AgentVersions.hold("codex", "1.0.0")
+    assert AgentVersions.info("claude").held == []
+  end
+
+  test "an automatic pin from before is read as a hold" do
+    Loopyard.Settings.put("agent_versions", %{
+      "claude" => %{
+        "pin" => "2.1.300",
+        "auto" => true,
+        "from" => "2.1.400",
+        "good" => ["2.1.300"]
+      }
+    })
+
+    assert %{fleet: "2.1.300", pin: nil, held: ["2.1.400"]} = AgentVersions.info("claude")
+  end
+
+  test "before the server has looked, a version a machine has past the held one moves everyone on" do
+    AgentVersions.worked("claude", "2.1.300")
+    {:held, "2.1.300"} = AgentVersions.hold("claude", "2.1.400")
+    refute AgentVersions.seen("claude", "2.1.400")
+    assert AgentVersions.seen("claude", "2.1.401")
+    assert AgentVersions.fleet("claude") == "2.1.401"
   end
 
   # --- Claude Code: stand-ins for each way a new version fails ---
@@ -76,10 +132,10 @@ defmodule Loopyard.AgentVersionsTest do
 
     assert noted?(
              agent.id,
-             "Claude Code 2.1.400 did not start. That's okay: went back to 2.1.300"
+             "Claude Code 2.1.400 did not start. That's okay: every machine went back to 2.1.300"
            )
 
-    assert %{pin: "2.1.300", auto: true, from: "2.1.400"} = AgentVersions.info("claude")
+    assert %{fleet: "2.1.300", pin: nil, held: ["2.1.400"]} = AgentVersions.info("claude")
     calm!(agent.id)
     # Why, for whoever looks: what it said as it ended.
     assert Enum.any?(
@@ -98,10 +154,10 @@ defmodule Loopyard.AgentVersionsTest do
 
     assert noted?(
              agent.id,
-             "2.1.400 stopped seconds after it started. That's okay: went back to 2.1.300"
+             "2.1.400 stopped seconds after it started. That's okay: every machine went back to 2.1.300"
            )
 
-    assert AgentVersions.pin("claude") == "2.1.300"
+    assert AgentVersions.fleet("claude") == "2.1.300"
     calm!(agent.id)
   end
 
@@ -117,9 +173,156 @@ defmodule Loopyard.AgentVersionsTest do
 
     assert noted?(
              agent.id,
-             "2.1.400 did not answer as it started. That's okay: went back to 2.1.300"
+             "2.1.400 did not answer as it started. That's okay: every machine went back to 2.1.300"
            )
 
+    calm!(agent.id)
+  end
+
+  # A stand-in Claude Code that says it is `version`.
+  defp claude_saying(version) do
+    path = Path.join(System.tmp_dir!(), "ly-fleet-claude-#{System.unique_integer([:positive])}")
+
+    File.write!(
+      path,
+      "#!/bin/sh\nFAKE_CLAUDE_VERSION=#{version} exec '#{support("fake_claude")}' \"$@\"\n"
+    )
+
+    File.chmod!(path, 0o755)
+    on_exit(fn -> File.rm(path) end)
+    path
+  end
+
+  defp versions_here(ctx, versions) do
+    Machines.learned(ctx.machine.id, fn facts ->
+      Map.put(facts, "acp", %{"versions" => %{"claude" => versions}})
+    end)
+
+    eventually(fn ->
+      get_in(Machines.facts(ctx.machine.id), ["acp", "versions", "claude"]) == versions
+    end)
+  end
+
+  test "between turns, an agent on an older version moves to the one every machine runs, once",
+       ctx do
+    versions_here(ctx, %{"2.1.346" => claude_saying("2.1.346")})
+    AgentVersions.released("claude", {:ok, "2.1.346"})
+    agent = agent(ctx)
+    :ok = Agents.send_message(agent.id, "hello")
+    eventually(fn -> said(agent.id) != [] end, "an answer on 2.1.346", 800)
+    before = Agents.get(agent.id).incarnation
+
+    # Named, but not on the machine yet: nothing moves to a version a start
+    # would not run.
+    AgentVersions.released("claude", {:ok, "2.1.355"})
+    :ok = Agents.send_message(agent.id, "again")
+    eventually(fn -> length(said(agent.id)) >= 2 end, "the second answer", 800)
+    [{pid, _}] = Registry.lookup(Loopyard.Agents.Registry, agent.id)
+    send(pid, :minute)
+    Process.sleep(300)
+    assert Agents.get(agent.id).incarnation == before
+
+    # Fetched: it moves after the next turn, and says what it came up on.
+    versions_here(ctx, %{
+      "2.1.346" => claude_saying("2.1.346"),
+      "2.1.355" => claude_saying("2.1.355")
+    })
+
+    :ok = Agents.send_message(agent.id, "and again")
+
+    eventually(
+      fn -> noted?(agent.id, "Moving from Claude Code 2.1.346 to 2.1.355") end,
+      "the move said",
+      800
+    )
+
+    eventually(fn -> Agents.get(agent.id).incarnation == before + 1 end, "started again", 800)
+    :ok = Agents.send_message(agent.id, "once more")
+
+    eventually(
+      fn -> noted?(agent.id, "Now on Claude Code 2.1.355.") end,
+      "what it came up on",
+      800
+    )
+
+    eventually(fn -> phase(agent.id) == :ready end)
+    Process.sleep(300)
+    assert Agents.get(agent.id).incarnation == before + 1
+    assert Enum.count(notes(agent.id), fn {_, t} -> t =~ "Moving from" end) == 1
+    calm!(agent.id)
+  end
+
+  test "an agent with a dev server open is not moved on a runner that would close it", ctx do
+    versions_here(ctx, %{
+      "2.1.346" => claude_saying("2.1.346"),
+      "2.1.355" => claude_saying("2.1.355")
+    })
+
+    AgentVersions.released("claude", {:ok, "2.1.346"})
+    agent = agent(ctx)
+    :ok = Agents.send_message(agent.id, "hello")
+    eventually(fn -> said(agent.id) != [] end, "an answer on 2.1.346", 800)
+    before = Agents.get(agent.id).incarnation
+
+    # A runner from before ports stayed with their agent.
+    Machines.learned(ctx.machine.id, &Map.delete(&1, "ports_stay"))
+    proc = Agents.proc_id(Agents.get(agent.id))
+    Loopyard.Ports.from_runner(ctx.machine.id, {:port_opened, proc, 4567, %{}})
+    eventually(fn -> Loopyard.Ports.for_agent(agent.id) != [] end, "the port")
+
+    AgentVersions.released("claude", {:ok, "2.1.355"})
+    :ok = Agents.send_message(agent.id, "again")
+    eventually(fn -> length(said(agent.id)) >= 2 end, "the second answer", 800)
+    [{pid, _}] = Registry.lookup(Loopyard.Agents.Registry, agent.id)
+    send(pid, :minute)
+    Process.sleep(500)
+    assert Agents.get(agent.id).incarnation == before
+    assert Loopyard.Ports.for_agent(agent.id) != []
+
+    # One that keeps them: it moves.
+    Machines.learned(ctx.machine.id, &Map.put(&1, "ports_stay", true))
+    Process.sleep(100)
+    send(pid, :minute)
+    eventually(fn -> noted?(agent.id, "Moving from Claude Code 2.1.346 to 2.1.355") end, "", 800)
+  end
+
+  test "an agent never moves backwards, nor on a version it has not said", ctx do
+    versions_here(ctx, %{
+      "2.1.355" => claude_saying("2.1.355"),
+      "2.1.356" => claude_saying("2.1.356")
+    })
+
+    # Running 2.1.356 while the maker names 2.1.355: it stays.
+    AgentVersions.released("claude", {:ok, "2.1.356"})
+    agent = agent(ctx)
+    :ok = Agents.send_message(agent.id, "hello")
+    eventually(fn -> said(agent.id) != [] end, "an answer", 800)
+    before = Agents.get(agent.id).incarnation
+    AgentVersions.released("claude", {:ok, "2.1.355"})
+    :ok = Agents.send_message(agent.id, "again")
+    eventually(fn -> length(said(agent.id)) >= 2 end, "the second answer", 800)
+    Process.sleep(300)
+    assert Agents.get(agent.id).incarnation == before
+    refute noted?(agent.id, "Moving from")
+    calm!(agent.id)
+  end
+
+  test "an agent whose CLI never says its version is left as it is", ctx do
+    versions_here(ctx, %{
+      "2.1.346" => support("fake_claude"),
+      "2.1.355" => claude_saying("2.1.355")
+    })
+
+    AgentVersions.released("claude", {:ok, "2.1.346"})
+    agent = agent(ctx)
+    :ok = Agents.send_message(agent.id, "hello")
+    eventually(fn -> said(agent.id) != [] end, "an answer", 800)
+    before = Agents.get(agent.id).incarnation
+    AgentVersions.released("claude", {:ok, "2.1.355"})
+    :ok = Agents.send_message(agent.id, "again")
+    eventually(fn -> length(said(agent.id)) >= 2 end, "the second answer", 800)
+    Process.sleep(300)
+    assert Agents.get(agent.id).incarnation == before
     calm!(agent.id)
   end
 
@@ -323,8 +526,13 @@ defmodule Loopyard.AgentVersionsTest do
     :ok = Agents.send_message(agent.id, "hello")
 
     eventually(fn -> Agents.summary(agent.id).session.ready end, "the session on 2.16.1", 1200)
-    assert noted?(agent.id, "Codex 2.17.0 did not start. That's okay: went back to 2.16.1")
-    assert %{pin: "2.16.1", auto: true, from: "2.17.0"} = AgentVersions.info("codex")
+
+    assert noted?(
+             agent.id,
+             "Codex 2.17.0 did not start. That's okay: every machine went back to 2.16.1"
+           )
+
+    assert %{fleet: "2.16.1", held: ["2.17.0"]} = AgentVersions.info("codex")
     calm!(agent.id)
   end
 
@@ -344,7 +552,7 @@ defmodule Loopyard.AgentVersionsTest do
   test "a Codex version that cannot be fetched on the machine changes nothing, and says so",
        ctx do
     AgentVersions.worked("codex", "2.16.1")
-    {:rolled_back, "2.16.1"} = AgentVersions.roll_back("codex", "2.17.0")
+    {:held, "2.16.1"} = AgentVersions.hold("codex", "2.17.0")
 
     # 2.16.1 has gone from the machine, and npm cannot reach its registry.
     bin = Path.join(System.tmp_dir!(), "ly-npm-#{System.unique_integer([:positive])}")
@@ -359,17 +567,17 @@ defmodule Loopyard.AgentVersionsTest do
 
     eventually(fn -> noted?(agent.id, "could not be fetched") end, "the line", 1200)
     assert noted?(agent.id, "Codex 2.16.1 is not on this machine and could not be fetched")
-    assert %{pin: "2.16.1", auto: true} = AgentVersions.info("codex")
+    assert %{fleet: "2.16.1", held: ["2.17.0"]} = AgentVersions.info("codex")
     calm!(agent.id)
   end
 
-  test "two agents ending on the same new version both go to the one pin" do
+  test "two agents ending on the same new version both go to the one version gone back to" do
     AgentVersions.worked("codex", "2.16.1")
-    assert {:rolled_back, "2.16.1"} = AgentVersions.roll_back("codex", "2.17.0")
-    assert {:rolled_back, "2.16.1"} = AgentVersions.roll_back("codex", "2.17.0")
-    assert AgentVersions.pin("codex") == "2.16.1"
-    # Only the pin itself failing lets it go.
-    assert :unpinned = AgentVersions.roll_back("codex", "2.16.1")
+    assert {:held, "2.16.1"} = AgentVersions.hold("codex", "2.17.0")
+    assert {:held, "2.16.1"} = AgentVersions.hold("codex", "2.17.0")
+    assert AgentVersions.fleet("codex") == "2.16.1"
+    # Only the one gone back to failing lets the hold go.
+    assert :released = AgentVersions.hold("codex", "2.16.1")
   end
 
   test "why an agent ended: the account, the machine, or the version" do

@@ -24,7 +24,7 @@ defmodule LoopyardWeb.InstallOnStartTest do
        %{conn: conn} = ctx do
     agent = agent(ctx)
     :ok = Agents.send_message(agent.id, "hello")
-    assert_receive {:installer, installer}, 10_000
+    assert_receive {:installer, installer, _version}, 10_000
 
     {:ok, page, _} = live(conn, ~p"/agents/#{agent.id}")
     eventually(fn -> has_element?(page, "#working", "Installing Claude Code") end)
@@ -58,15 +58,22 @@ defmodule LoopyardWeb.InstallOnStartTest do
     assert has_element?(page, "#coding-agent-claude", "2.1.0")
     refute has_element?(page, "#coding-agent-claude button", "Install")
 
-    page |> element("#coding-agent-claude button", "Check for updates") |> render_click()
-    # Run on the machine by its runner (`install-agent claude`), and done.
-    eventually(fn ->
-      match?(%{phase: :done}, Loopyard.Installs.state(ctx.machine.id, "claude"))
+    # The server looks for every machine at once.
+    was = Loopyard.Settings.get("agent_versions")
+    on_exit(fn -> Loopyard.Settings.put("agent_versions", was) end)
+    Loopyard.Settings.put("agent_versions", %{})
+    test = self()
+
+    Application.put_env(:loopyard, :harness_releases, fn ->
+      send(test, :looked)
+      [{"claude", {:ok, "2.1.5"}}]
     end)
 
-    assert has_element?(page, "#coding-agent-claude button", "Check for updates")
-    # It counts as the machine's latest check (what it found is the
-    # runner's last line: `ToolsUpdateTest`).
-    assert is_integer(Loopyard.Installs.checked(Machines.facts(ctx.machine.id), "claude"))
+    on_exit(fn -> Application.delete_env(:loopyard, :harness_releases) end)
+
+    page |> element("#coding-agent-claude button", "Check for updates") |> render_click()
+    assert_receive :looked, 2_000
+    eventually(fn -> Loopyard.AgentVersions.fleet("claude") == "2.1.5" end)
+    eventually(fn -> has_element?(page, "#coding-agent-claude button", "Check for updates") end)
   end
 end

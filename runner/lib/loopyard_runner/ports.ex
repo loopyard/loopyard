@@ -20,6 +20,14 @@ defmodule LoopyardRunner.Ports do
   at most 16 ports, a port at most 64 connections at once, and a process's
   ports close when it ends, and their connections with them.
 
+  A dev server often outlives the process that registered it: an agent
+  started again (a new version of its CLI, a restart) is the same agent
+  serving the same thing. So the ports a process had as it ended are
+  remembered for its agent (`agent.N`, the same `agent`), and its next
+  process has them again (`proc_started/1`) where the very same program
+  still listens there; `"again"` in the port's info says so. One the agent
+  closed, or whose server is gone or is another program, is not.
+
   The ports registered are kept on disk too (`ports.term` beside the
   socket file, 0600), so a process that outlives its runner in a keeper
   (`LoopyardRunner.Keeper`) still has them when the runner starts again
@@ -84,6 +92,13 @@ defmodule LoopyardRunner.Ports do
 
   @doc "Process `proc` ended: its ports close."
   def proc_ended(proc), do: GenServer.cast(__MODULE__, {:proc_ended, proc})
+
+  @doc """
+  Process `proc` started: the ports its agent's last process had are its
+  own, where the same program still listens (looked up away from here, as
+  it takes a moment).
+  """
+  def proc_started(proc), do: GenServer.cast(__MODULE__, {:proc_started, proc})
 
   @doc "The mothership serves a port at `urls`, or will not."
   def ready(proc, port, urls), do: GenServer.cast(__MODULE__, {:answer, proc, port, {:ok, urls}})
@@ -151,6 +166,9 @@ defmodule LoopyardRunner.Ports do
       # The processes carrying a connection: pid => {proc, port}, each
       # monitored, so one that ends is forgotten.
       carrying: %{},
+      # What each agent's last process had open as it ended: agent =>
+      # %{port => info}.
+      left: %{},
       listener: nil,
       kept: nil
     }
@@ -235,7 +253,11 @@ defmodule LoopyardRunner.Ports do
         Process.send_after(self(), {:lookup_expired, ref}, 25_000)
       end
 
-      {:noreply, put_in(state.asks[ref], %{proc: proc, request: request, from: from})}
+      # Whoever asked (the tools' connection) may go first: its ask goes
+      # with it, so a switch never waits on an answer nobody can take.
+      mon = Process.monitor(elem(from, 0))
+
+      {:noreply, put_in(state.asks[ref], %{proc: proc, request: request, from: from, mon: mon})}
     end
   end
 
@@ -266,6 +288,34 @@ defmodule LoopyardRunner.Ports do
 
   @impl true
   def handle_cast({:proc_ended, proc}, state), do: {:noreply, drop_proc(state, proc)}
+
+  def handle_cast({:proc_started, proc}, state) do
+    {left, rest} = Map.pop(state.left, agent(proc), %{})
+
+    for {port, info} <- left do
+      spawn(fn ->
+        if same_server?(info, OS.listener(port)),
+          do: GenServer.cast(__MODULE__, {:again, proc, port, info})
+      end)
+    end
+
+    {:noreply, %{state | left: rest}}
+  end
+
+  def handle_cast({:again, proc, port, info}, state) do
+    mine = Map.get(state.ports, proc, %{})
+
+    # Not one registered since by the new process itself, which said more.
+    if Proc.os_pid(proc) != nil and not is_map_key(mine, port) and map_size(mine) < @max_ports do
+      info = Map.put(info, "again", true)
+      mine = Map.put(mine, port, %{info: info, urls: nil})
+      state = state |> put_in([:ports, proc], mine) |> watch(proc) |> keep()
+      state.sink.({:port_opened, proc, port, info})
+      {:noreply, state}
+    else
+      {:noreply, state}
+    end
+  end
 
   def handle_cast({:answer, proc, port, answer}, state) do
     state =
@@ -308,14 +358,21 @@ defmodule LoopyardRunner.Ports do
     {:noreply, answer(state, proc, port, {:ok, text})}
   end
 
-  def handle_info({:DOWN, ref, :process, pid, _reason}, state) do
+  def handle_info({:DOWN, ref, :process, pid, reason}, state) do
+    case Enum.find(state.asks, fn {_ref, a} -> a[:mon] == ref end) do
+      {ask, _} -> {:noreply, %{state | asks: Map.delete(state.asks, ask)}}
+      nil -> down(ref, pid, reason, state)
+    end
+  end
+
+  def handle_info(_other, state), do: {:noreply, state}
+
+  defp down(ref, pid, _reason, state) do
     case Enum.find(state.watched, fn {_proc, watched} -> watched == ref end) do
       {proc, _} -> {:noreply, drop_proc(state, proc)}
       nil -> {:noreply, %{state | carrying: Map.delete(state.carrying, pid)}}
     end
   end
-
-  def handle_info(_other, state), do: {:noreply, state}
 
   # --- keeping track ---
 
@@ -333,12 +390,27 @@ defmodule LoopyardRunner.Ports do
     {gone, asks} = Enum.split_with(state.asks, fn {_ref, a} -> a.proc == proc end)
     for {_ref, a} <- gone, do: GenServer.reply(a.from, {:error, "The process ended."})
     state = %{state | watched: Map.delete(state.watched, proc), asks: Map.new(asks)}
+    state = leave(state, proc)
 
     state.ports
     |> Map.get(proc, %{})
     |> Map.keys()
     |> Enum.reduce(state, &drop(&2, proc, &1))
   end
+
+  defp leave(state, proc) do
+    case Map.get(state.ports, proc, %{}) do
+      none when none == %{} -> state
+      mine -> put_in(state.left[agent(proc)], Map.new(mine, fn {p, e} -> {p, e.info} end))
+    end
+  end
+
+  defp agent(proc), do: proc |> String.split(".") |> hd()
+
+  # Only when both looks could tell, and by its process id: another program
+  # that took the port since is not what the agent registered.
+  defp same_server?(%{"pid" => pid}, %{"pid" => pid}) when is_integer(pid), do: true
+  defp same_server?(_was, _now), do: false
 
   defp drop(state, proc, port) do
     # Its connections end with it: each carrier's stream is reset as its
@@ -456,7 +528,16 @@ defmodule LoopyardRunner.Ports do
           :error -> {:error, "This runner cannot tell which process is asking on this system."}
         end
 
+      reply =
+        case reply do
+          {:propose_wait, proc, request} -> await_answer(client, proc, request)
+          other -> other
+        end
+
       case reply do
+        :closed ->
+          :ok
+
         :watch_tools ->
           # The socket worker ends on EOF, even if the helper crashed.
           :inet.setopts(client, packet: :raw)
@@ -468,6 +549,37 @@ defmodule LoopyardRunner.Ports do
     end
 
     :gen_tcp.close(client)
+  end
+
+  # A proposal waits for a person, maybe for hours. Its tools' connection
+  # closing meanwhile (the agent's process gone, its tools restarted) ends
+  # the wait, and with it the ask (`handle_info/2`'s monitor): a runner
+  # switch never waits on an answer nobody can take.
+  defp await_answer(client, proc, request) do
+    me = self()
+    {pid, mref} = spawn_monitor(fn -> send(me, {:answer, self(), propose(proc, request)}) end)
+    :inet.setopts(client, active: :once)
+    awaiting(client, pid, mref)
+  end
+
+  defp awaiting(client, pid, mref) do
+    receive do
+      {:answer, ^pid, reply} ->
+        Process.demonitor(mref, [:flush])
+        :inet.setopts(client, active: false)
+        reply
+
+      {:tcp_closed, ^client} ->
+        Process.exit(pid, :kill)
+        :closed
+
+      {:tcp, ^client, _} ->
+        :inet.setopts(client, active: :once)
+        awaiting(client, pid, mref)
+
+      {:DOWN, ^mref, :process, ^pid, _} ->
+        {:error, "This runner is not taking ports right now."}
+    end
   end
 
   @doc false
@@ -510,7 +622,7 @@ defmodule LoopyardRunner.Ports do
           {:close, proc, port} -> close(proc, port)
           {:watch_tools, proc} -> Proc.watch_tools(proc)
           {:list, proc} -> list(proc)
-          {:propose, proc, request} -> propose(proc, request)
+          {:propose, proc, request} -> {:propose_wait, proc, request}
         end
     end
   end

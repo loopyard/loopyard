@@ -57,7 +57,7 @@ defmodule LoopyardWeb.AttachLive do
       other = if name == :files, do: :camera, else: :files
 
       if left == [] and socket.assigns.uploads[other].entries == [],
-        do: {:noreply, push_event(socket, "dismiss", %{})},
+        do: {:noreply, Hyperkit.Shell.close(socket, ~p"/agents/#{socket.assigns.id}")},
         else: {:noreply, socket}
     else
       {:noreply, socket}

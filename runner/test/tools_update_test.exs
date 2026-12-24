@@ -183,4 +183,90 @@ defmodule LoopyardRunner.ToolsUpdateTest do
     assert_receive {:exited, ^id, _, _, tail}, 5_000
     assert tail =~ "Running fakeagent 1.0.0."
   end
+
+  # --- led by the mothership: one version for every machine ---
+
+  test "the version the mothership names is fetched exactly, and run when none is asked for" do
+    Fake.put("1.0.0")
+    newest = Fake.put("1.3.0")
+    assert Tools.follow(%{"fakeagent" => "1.2.0", "node" => "v24.1.0"}) == :ok
+    assert Tools.led?()
+    assert Tools.named("fakeagent") == "1.2.0"
+
+    assert Tools.catch_up() == :ok
+    assert_received {:installed, "1.2.0"}
+    # Not the newest here: the one named.
+    assert Tools.find("fakeagent") =~ "1.2.0"
+    assert Tools.find("fakeagent", "1.3.0") == newest
+    assert %{"follows" => true, "failed" => %{}} = Tools.report()
+
+    # Already here: not fetched again.
+    Tools.catch_up()
+    refute_received {:installed, _}
+  end
+
+  test "a tool this machine does not have is not fetched for it" do
+    Tools.follow(%{"fakeagent" => "1.2.0"})
+    Tools.catch_up()
+    refute_received {:installed, _}
+  end
+
+  test "while led, the machine looks for no release by itself" do
+    Fake.put("1.0.0")
+    Tools.follow(%{"fakeagent" => "1.0.0"})
+    test = self()
+    assert Tools.roll_forward("fakeagent", fn -> send(test, :looked) end) == :fresh
+    Tools.roll_forward_all(fn name -> send(test, {:looked, name}) end)
+    refute_receive {:looked, _}, 200
+    refute_received {:installed, _}
+  end
+
+  test "a mothership silent for three days leads no longer", %{dir: dir} do
+    Fake.put("1.0.0")
+    Tools.follow(%{"fakeagent" => "1.0.0"})
+    file = Path.join([dir, "tools", ".fleet.json"])
+    stale = %{JSON.decode!(File.read!(file)) | "at" => System.os_time(:second) - 3 * 86_400 - 1}
+    File.write!(file, JSON.encode!(stale))
+    refute Tools.led?()
+    test = self()
+    assert Tools.roll_forward("fakeagent", fn -> send(test, :looked) end) == :started
+    assert_receive {:installed, "1.1.0"}, 2_000
+    # The install has finished writing before the folder goes.
+    assert_receive :looked, 2_000
+  end
+
+  test "a named version that cannot be fetched is said, and tried again next time" do
+    defmodule Failing do
+      def title, do: "Failing agent"
+      def versions, do: [{"0.1.0", "/bin/cat"}]
+      def install(v, _say), do: {:error, "Failing agent #{v} could not be fetched: no network."}
+    end
+
+    Application.put_env(:loopyard_runner, :tools, [
+      %{kind: "failing", program: "failing", installer: Failing, prefer_path: false, fact: nil}
+    ])
+
+    Tools.follow(%{"failing" => "0.2.0"})
+    Tools.catch_up()
+
+    assert %{"failed" => %{"failing" => %{"version" => "0.2.0", "reason" => reason}}} =
+             Tools.report()
+
+    assert reason =~ "no network"
+  end
+
+  test "an agent installed first on a led machine gets the version named, not the newest", %{
+    dir: dir
+  } do
+    Tools.follow(%{"fakeagent" => "1.0.5"})
+    id = "u#{System.unique_integer([:positive])}"
+    test = self()
+    spec = %{cmd: "fakeagent", args: [], cwd: dir, env: %{}}
+    opts = [sink: &send(test, &1), state_dir: Path.join(dir, "state")]
+
+    assert {_, ^id, _} = Procs.start(id, spec, opts)
+    assert_receive {:installed, "1.0.5"}, 2_000
+    refute_received {:installed, "1.1.0"}
+    Proc.stop(id)
+  end
 end

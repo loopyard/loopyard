@@ -243,6 +243,7 @@ defmodule Loopyard.Fleet do
       used_kb: vitals["mem_used_kb"],
       disk: Loopyard.Vitals.disk_used(disk_of(vitals)),
       disk_tone: Loopyard.Vitals.disk_tone(disk_of(vitals)),
+      strain: Loopyard.Vitals.strain(vitals, m.facts["cores"]),
       runner_kb: if(is_integer(vitals["runner_memory"]), do: div(vitals["runner_memory"], 1024))
     }
   end

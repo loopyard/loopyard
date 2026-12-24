@@ -43,7 +43,7 @@ defmodule LoopyardWeb.AgentVitalsLive do
       # flat 0: CPU against one whole core at least, memory against 2 GB at
       # least.
       disk: disk,
-      disk_tone: Vitals.disk_tone(host),
+      disk_tone: exceptional(Vitals.strain(host).disk),
       cpu_line: bars(points(history, :cpu), 100),
       memory_line: bars(points(history, :rss_kb), 2_097_152)
     )

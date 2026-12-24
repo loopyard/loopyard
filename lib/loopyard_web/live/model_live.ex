@@ -54,7 +54,11 @@ defmodule LoopyardWeb.ModelLive do
   def handle_event("move", %{"to" => to, "mode" => "drain"}, socket) do
     case Agents.move(socket.assigns.id, to, :drain) do
       :ok ->
-        {:noreply, socket |> assign(choice_error: nil) |> load() |> push_event("dismiss", %{})}
+        {:noreply,
+         socket
+         |> assign(choice_error: nil)
+         |> load()
+         |> Hyperkit.Shell.close(~p"/agents/#{socket.assigns.id}")}
 
       {:error, why} ->
         {:noreply, assign(socket, choice_error: why)}

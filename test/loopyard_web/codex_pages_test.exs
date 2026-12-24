@@ -1265,7 +1265,7 @@ defmodule LoopyardWeb.CodexPagesTest do
     on_exit(fn -> Loopyard.Settings.put("agent_versions", was) end)
     Loopyard.Settings.put("agent_versions", %{})
     Loopyard.AgentVersions.worked("codex", "2.16.1")
-    {:rolled_back, "2.16.1"} = Loopyard.AgentVersions.roll_back("codex", "2.17.0")
+    {:held, "2.16.1"} = Loopyard.AgentVersions.hold("codex", "2.17.0")
 
     Machines.learned(
       ctx.machine.id,
@@ -1279,7 +1279,7 @@ defmodule LoopyardWeb.CodexPagesTest do
     assert has_element?(
              machine,
              "#coding-agent-codex",
-             "2.17.0 did not work, so agents went back to 2.16.1"
+             "Codex 2.17.0 did not work, so every machine went back to 2.16.1"
            )
 
     assert html =~ "This Mac has no command line tools"
@@ -1318,10 +1318,9 @@ defmodule LoopyardWeb.CodexPagesTest do
     eventually(fn -> Machines.facts(ctx.machine.id)["claude"] == "Claude Code" end)
     {:ok, machine, _html} = live(ctx.conn, ~p"/machines/#{ctx.machine.id}")
     assert has_element?(machine, "#coding-agent-claude", "Installed, version not read")
-    refute has_element?(machine, "#coding-agent-claude button", "Pin")
     refute has_element?(machine, "#coding-agent-claude button", "Install")
 
-    # Kept by Loopyard (not on the PATH): its version, and it can be pinned.
+    # Kept by Loopyard (not on the PATH): its version.
     Machines.learned(ctx.machine.id, fn facts ->
       facts
       |> Map.delete("claude")
@@ -1331,7 +1330,7 @@ defmodule LoopyardWeb.CodexPagesTest do
     eventually(fn -> Machines.facts(ctx.machine.id)["claude"] == nil end)
     {:ok, machine, _html} = live(ctx.conn, ~p"/machines/#{ctx.machine.id}")
     assert has_element?(machine, "#coding-agent-claude", "2.1.346")
-    assert has_element?(machine, "#coding-agent-claude button", "Pin")
+    assert has_element?(machine, "#coding-agent-claude button", "Check for updates")
   end
 
   test "an install runs as a process of its own on the machine" do

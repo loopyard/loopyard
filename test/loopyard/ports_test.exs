@@ -539,6 +539,35 @@ defmodule Loopyard.PortsTest do
              :gen_tcp.connect({127, 0, 0, 1}, listen, [:binary, active: false], 2_000)
   end
 
+  test "an agent started again has its port at the same number, but not one the person removed",
+       %{agent: agent, proc: proc} do
+    {_listener, port} = echo_server()
+    assert {:ok, _} = register(proc, port, "shop")
+    [%{listen: listen}] = Ports.list()
+
+    :ok = Agents.stop(agent.id)
+    eventually(fn -> Ports.list() == [] end, "the port closing")
+    :ok = Agents.send_message(agent.id, "carry on")
+
+    eventually(
+      fn -> match?([%{listen: ^listen, port: ^port, name: "shop"}], Ports.list()) end,
+      "the port being back",
+      800
+    )
+
+    next = Agents.proc_id(Agents.get(agent.id))
+    assert next != proc
+    assert [%{proc: ^next}] = Ports.list()
+
+    :ok = Ports.remove(listen)
+    :ok = Agents.stop(agent.id)
+    eventually(fn -> phase(agent.id) not in [:ready, :working] end, "the agent stopping", 800)
+    :ok = Agents.send_message(agent.id, "and again")
+    eventually(fn -> phase(agent.id) == :ready end, "the agent being ready", 800)
+    Process.sleep(1_500)
+    assert Ports.list() == []
+  end
+
   test "a port is closed when the runner says so, and one no agent owns is not served",
        %{proc: proc} = ctx do
     {_listener, port} = echo_server()
@@ -580,6 +609,8 @@ defmodule Loopyard.PortsTest do
     # An older runner says nothing about tools, and nothing is added.
     # A tool waiting on the person is not ended for being quiet: both of
     # Claude Code's limits are a day, not its idle half hour.
+    # And a busy machine has three minutes to start them, not 30 seconds.
+    assert spec.env["MCP_TIMEOUT"] == "180000"
     assert spec.env["MCP_TOOL_TIMEOUT"] == "86400000"
     assert spec.env["CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT"] == "86400000"
 

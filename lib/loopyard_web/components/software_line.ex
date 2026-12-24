@@ -82,6 +82,21 @@ defmodule LoopyardWeb.SoftwareLine do
        when is_integer(n) and n > 0,
        do: waiting(n, name)
 
+  # Every agent runs on through it; one waits for a person's answer, which
+  # stopping now would cut.
+  defp program(%{"state" => "waiting", "asking" => n}, name, _kept)
+       when is_integer(n) and n > 0 do
+    asks = if n == 1, do: "an answer to a request", else: "answers to #{n} requests"
+
+    %{
+      say("Update ready, waiting for #{asks} on #{name}")
+      | action: {"now", "Update now"},
+        confirm:
+          "Update now? Its agents keep running, but a request still waiting for an answer " <>
+            "is cut and must be asked again."
+    }
+  end
+
   defp program(%{"state" => "ready"}, name, _kept),
     do: say("Update ready. #{name} takes it the next time its runner is started.")
 
