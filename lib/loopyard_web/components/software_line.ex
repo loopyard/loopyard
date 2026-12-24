@@ -180,6 +180,17 @@ defmodule LoopyardWeb.SoftwareLine do
       {:refused, hash, :wrong_runtime, reason} ->
         say("Did not take #{label.(hash)}: #{reason}", :warn)
 
+      # Offered again what it went back from, it says no again: what
+      # happened is still that it went back.
+      {:refused, hash, :already_failed, reason} ->
+        line =
+          case went_back(kernel[:history], hash) do
+            %{step: {_, from, to, why}} -> went_back(from, to, why, label)
+            nil -> "Did not take #{label.(hash)}: #{reason}"
+          end
+
+        %{say(line, :warn) | action: {"retry", "Try again"}}
+
       {:refused, hash, _why, reason} ->
         %{say("Did not take #{label.(hash)}: #{reason}", :warn) | action: {"retry", "Try again"}}
 
@@ -193,6 +204,11 @@ defmodule LoopyardWeb.SoftwareLine do
         rest("Checked in")
     end
   end
+
+  defp went_back(history, id) when is_list(history),
+    do: Enum.find(history, &match?(%{step: {:rolled_back, ^id, _, _}}, &1))
+
+  defp went_back(_history, _id), do: nil
 
   defp went_back(from, nil, why, label),
     do: "Went back from #{label.(from)}, and runs nothing: #{why}"
@@ -213,12 +229,18 @@ defmodule LoopyardWeb.SoftwareLine do
     label = &label(&1, bundle)
 
     lines =
-      for %{step: step, at: at} <- steps, words = step_words(step, label), do: {words, at}
+      for %{step: step, at: at} <- steps,
+          not again?(step, steps),
+          words = step_words(step, label),
+          do: {words, at}
 
     if length(lines) > 1, do: Enum.take(lines, n), else: []
   end
 
   def history(_kernel, _bundle, _n), do: []
+
+  defp again?({:refused, id, :already_failed, _}, steps), do: went_back(steps, id) != nil
+  defp again?(_step, _steps), do: false
 
   defp step_words({:waiting, id}, label), do: "#{label.(id)} came, and waited"
   defp step_words({:trial, id}, label), do: "Tried #{label.(id)}"

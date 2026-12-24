@@ -292,7 +292,7 @@ defmodule Keel.Stack do
   def handle_info({:gate, id}, %{settling: id} = s), do: {:noreply, s}
 
   def handle_info({:gate, id}, %{st: %{"trial" => %{"stack" => id}}} = s),
-    do: {:noreply, go_back(s, "it was not called good within #{div(s.gate_ms, 1000)} s")}
+    do: {:noreply, go_back(s, "it did not prove itself within #{div(s.gate_ms, 1000)} s")}
 
   def handle_info({:gate, _}, s), do: {:noreply, s}
 

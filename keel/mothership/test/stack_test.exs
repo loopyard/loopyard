@@ -359,7 +359,7 @@ defmodule Keel.StackTest do
       File.write!(Path.join(ctx.dir, "queue/new"), "new")
       assert {:undone, _, _} = kind(:undone)
       assert {:rolled_back, _, _, why} = kind(:rolled_back)
-      assert why =~ "not called good"
+      assert why =~ "did not prove itself"
       assert tree(ctx.dir) == before
       assert Stack.info().numbers == nil
       assert Stack.info().running == ctx.old.hash

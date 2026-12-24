@@ -108,7 +108,7 @@ defmodule Keel.LinkTest do
     hash = second.hash
     to = first.hash
     assert_receive {:kernel, _, %{step: {:rolled_back, ^hash, ^to, why}}}, 20_000
-    assert why =~ "not called good"
+    assert why =~ "did not prove itself"
     assert Keel.running() == first.hash
     assert started?()
   end

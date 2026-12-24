@@ -197,7 +197,9 @@ defmodule LoopyardWeb.KernelPagesTest do
       {:trial, @bundle},
       {:undone, @bundle, "runner 1"},
       {:rolled_back, @bundle, @before, "it stopped"},
-      {:state, "runner 1"}
+      {:state, "runner 1"},
+      # Offered it again, the machine says no again: the same news.
+      {:refused, @bundle, :already_failed, "it stopped"}
     ])
 
     {:ok, page, _} = live(ctx.conn, ~p"/machines/#{ctx.id}")
@@ -213,6 +215,8 @@ defmodule LoopyardWeb.KernelPagesTest do
           do: html |> :binary.match(words) |> elem(0)
 
     assert order == Enum.sort(order)
+    refute html =~ "Did not take"
+    assert line(page, ctx, :page) =~ "Went back from a1a1a1a1 to b2b2b2b2: it stopped"
     refute line(page, ctx, :page) =~ "format of what it keeps"
     Kernels.progress(ctx.id, {:state, "runner 2"})
 

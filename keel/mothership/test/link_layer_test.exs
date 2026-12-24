@@ -158,7 +158,7 @@ defmodule Keel.LinkLayerTest do
 
     for {mode, said} <- [
           {"crash", "link-crash: its entry raised RuntimeError"},
-          {"mute", "it was not called good within 8 s"},
+          {"mute", "it did not prove itself within 8 s"},
           {"hang", "link-hang: it did not start within 20 s"}
         ] do
       bad = app(ctx, link(ctx, mode), "on-" <> mode)
