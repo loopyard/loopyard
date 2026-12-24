@@ -60,6 +60,55 @@ defmodule Loopyard.Inference.Handoff do
     end
   end
 
+  # --- prompts around an update of the agent's machine (`Loopyard.Agents.Pause`) ---
+
+  @doc "What a working agent is asked before its machine is updated."
+  def update_drain_prompt do
+    "Loopyard: this machine is about to be updated. This conversation carries on right after, " <>
+      "here, with you, on the same account. Do not start anything new. Let what is nearly done " <>
+      "finish and stop anything else still running. In a few lines, note what you were doing, " <>
+      "what is finished, and the exact next step, so you can pick up from this note."
+  end
+
+  @doc """
+  What the agent is told once it is running again after the update. `how`:
+  `:noted` (it left a note), `:cut` (stopped as it was, no note) or
+  `:between` (between turns, with work still going in the background).
+  """
+  def update_continue_prompt(how, interrupted, background) do
+    cut =
+      case interrupted do
+        [] ->
+          ""
+
+        names ->
+          " These were running when it stopped and may be half done: #{Enum.join(names, ", ")}."
+      end
+
+    lost =
+      case background do
+        [] ->
+          ""
+
+        names ->
+          " These were running in the background and were stopped: " <>
+            Enum.join(names, "; ") <> ". Start them again if the work still needs them."
+      end
+
+    case how do
+      :noted ->
+        "Loopyard: the update is done." <> cut <> lost <> " Carry on from your note above."
+
+      :cut ->
+        "Loopyard: this conversation was stopped part-way for an update of its machine, " <>
+          "which is done." <> cut <> lost <> " Check the state of the work first, then carry on."
+
+      _ ->
+        "Loopyard: this machine was updated while you were between turns." <>
+          lost <> " Then carry on with what you were waiting for."
+    end
+  end
+
   def rebuild_prompt(record) do
     "Loopyard: the earlier session could not be resumed directly, so this is a new session. " <>
       "What follows is Loopyard's record of the conversation so far. Read it, check the state of " <>
