@@ -462,14 +462,22 @@ html.shell-pane-sidebar main { display: none !important; }
 }
 
 /* The conversation keeps the reader's place by the browser's own scroll
- * anchoring where it has it; the Scroll hook keeps it only elsewhere. */
+ * anchoring, except under a finger, where Safari has it and does not do it:
+ * there the Scroll hook does, with the browser's off, as two would move the
+ * page twice. `--held` is what came in above while it was still moving. */
+@media (any-pointer: coarse) {
+  [phx-hook="Scroll"] { overflow-anchor: none; }
+  [phx-hook="Scroll"] > :first-child { margin-top: var(--held, 0px); }
+}
 
 /* What comes into the conversation eases in rather than landing in one
  * frame: the page still follows it to the end at once, but the new item
  * rises and fades up from just below, so arrivals read as a flow. CSS only;
- * an item changed in place keeps its element and does not replay it. */
+ * an item changed in place keeps its element and does not replay it. Only
+ * what comes at the end: a piece of the conversation scrolled back to dimmed
+ * the whole screen as it came in. */
 @media (prefers-reduced-motion: no-preference) {
-  #items > * {
+  [phx-hook="Scroll"]:not([data-away]) #items > :nth-last-child(-n + 2) {
     transition: opacity 220ms ease-out, translate 220ms ease-out;
     @starting-style { opacity: 0; translate: 0 8px; }
   }
