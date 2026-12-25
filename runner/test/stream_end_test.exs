@@ -156,7 +156,7 @@ defmodule LoopyardRunner.StreamEndTest do
          "part" => "m1-1"
        }}
 
-    Stream.open(ctx.peer, open, timeout: 5_000)
+    Stream.open(ctx.peer, open, 5_000)
   end
 
   defp under(ctx, what),
