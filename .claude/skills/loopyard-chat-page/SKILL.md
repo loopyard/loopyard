@@ -123,7 +123,12 @@ workaround. Each line below was a bug on the phone.
   dropped too. Each piece put above left the reader at its top and asked for
   the next. With `any-pointer: coarse` the hook keeps the place: `--held`
   shifts the content while it moves and becomes scroll once it is still.
-  Headless WebKit does not show this; fling hard on the iOS simulator.
+  Headless WebKit does not show this; fling hard on the iOS simulator, on a
+  copy of a long real conversation with output streaming in. A made-up chat
+  passed while the real one still jumped.
+- A page made shorter near its end has its `scrollTop` pulled up by the
+  browser at the first measurement. Read it before the change, or use the
+  hook's own record (`stood`).
 - Elsewhere the browser keeps the reader's place (`overflow-anchor`, WebKit
   27+). The hook only fixes it where anchoring is unsupported, or at
   `scrollTop` 0 (no browser anchors there), or when a queued message
