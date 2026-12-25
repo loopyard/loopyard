@@ -47,6 +47,16 @@ defmodule Chaos.Proxy do
 
   def passed(name), do: :ets.lookup_element(:chaos, {:up, name}, 2)
 
+  @doc "All that passed since `zero/0`: to the mothership (`:up`) or from it."
+  def total(name, way) do
+    case :ets.lookup(:chaos, {:total, name, way}) do
+      [{_, n}] -> n
+      _ -> 0
+    end
+  end
+
+  def zero, do: :ets.match_delete(:chaos, {{:total, :_, :_}, :_})
+
   defp accept(name, listen, to_port) do
     {:ok, client} = :gen_tcp.accept(listen)
 
@@ -137,8 +147,11 @@ defmodule Chaos.Proxy do
     end
   end
 
-  defp count(name, :up, data), do: :ets.update_counter(:chaos, {:up, name}, byte_size(data))
-  defp count(_name, :down, _data), do: 0
+  defp count(name, way, data) do
+    key = {:total, name, way}
+    :ets.update_counter(:chaos, key, byte_size(data), {key, 0})
+    if way == :up, do: :ets.update_counter(:chaos, {:up, name}, byte_size(data)), else: 0
+  end
 end
 
 defmodule Chaos.World do
@@ -826,11 +839,27 @@ defmodule Chaos do
       )
   end
 
+  # Nothing of a move anywhere; or, for one that is kept for another try,
+  # what arrived of it in one place, and one note of that.
+  def quiet?(kept?) do
+    busy() == [] and
+      if kept? do
+        there = arriving()
+
+        length(ledgers()) == 1 and there != [] and
+          Enum.all?(there, &String.starts_with?(Path.basename(&1), ".loopyard-arriving-"))
+      else
+        arriving() == [] and ledgers() == []
+      end
+  end
+
   def check(scene, expect) do
+    kept? = expect[:kept] == true
+
     # Everything is given a moment to be put back before it is looked at.
     quiet =
       try do
-        wait(fn -> arriving() == [] and busy() == [] and ledgers() == [] end, "quiet", 60_000)
+        wait(fn -> quiet?(kept?) end, "quiet", 60_000)
         true
       catch
         _ ->
@@ -856,7 +885,7 @@ defmodule Chaos do
           Folders.hash(scene.target) == Folders.hash(scene.folder)
 
         true ->
-          arriving() == [] and (expect[:target_kept] || not File.exists?(scene.target))
+          expect[:target_kept] || not File.exists?(scene.target)
       end
 
     # Startable on exactly one machine, with what was said still there.
@@ -920,6 +949,18 @@ defmodule Chaos do
     %{a: a, b: b, c: c, d: d, e: e, moved: moved, said: said, record: record}
   end
 
+  # What a case leaves for a next try (looked at by then) is not the next
+  # case's.
+  defp clear do
+    for name <- names(),
+        path <- Path.wildcard(dir("#{name}/state/moves/*.json")),
+        do: m(Loopyard.Moves, :discard, [machine(name).id, Path.basename(path, ".json")])
+
+    wait(fn -> quiet?(false) end, "everything cleared", 30_000)
+  catch
+    _kind, _ -> IO.puts("   not cleared: #{inspect({arriving(), ledgers(), busy()}, limit: 40)}")
+  end
+
   # The move made again once what was wrong is put right.
   def rerun(scene, result) do
     if result.moved do
@@ -932,7 +973,8 @@ defmodule Chaos do
         case move(scene) do
           :ok ->
             settled(scene, 300_000) == :done and moved?(scene) and
-              Folders.hash(scene.target, git: false) == Folders.hash(scene.folder, git: false)
+              Folders.hash(scene.target, git: false) == Folders.hash(scene.folder, git: false) and
+              wait(fn -> quiet?(false) end, "nothing left of either try", 60_000)
 
           other ->
             {:refused, other}
@@ -960,8 +1002,22 @@ defmodule Chaos do
         # What a case looks at besides, before the move is made again.
         also = expect2[:also] == nil or expect2[:also].() == true
 
+        Proxy.zero()
+
         again =
           if expect2[:no_rerun], do: :skipped, else: rerun(expect2[:rerun_scene] || scene, result)
+
+        # Made again, only what had not arrived is sent.
+        again =
+          case expect2[:rest] do
+            most when is_integer(most) and again == true ->
+              sent = Proxy.total(scene.from, :up)
+              IO.puts("   made again: #{mb(sent)} sent, at most #{mb(most)} looked for")
+              sent < most
+
+            _ ->
+              again
+          end
 
         want =
           case expect2[:moves] do
@@ -989,6 +1045,7 @@ defmodule Chaos do
           %{name: name, error: inspect(thrown, limit: 8, printable_limit: 200)}
       end
 
+    clear()
     ms = System.monotonic_time(:millisecond) - started
     row = Map.put(row, :ms, ms)
     IO.puts(line(row))
@@ -1016,6 +1073,8 @@ defmodule Chaos do
   catch
     kind, what -> IO.inspect({kind, what}, limit: 20)
   end
+
+  def mb(bytes), do: "#{Float.round(bytes / 1_000_000, 1)} MB"
 
   defp mark(true), do: "ok"
   defp mark(:already), do: "-"
@@ -1066,12 +1125,284 @@ defmodule Chaos.Cases do
 
   # A move under way and slowed, caught while it is sending.
   defp sending(kind \\ :plain, opts \\ []) do
+    {rate, opts} = Keyword.pop(opts, :rate, @slow)
+    {upto, opts} = Keyword.pop(opts, :upto, 300_000)
     scene = scene("c#{n()}", kind, Keyword.merge([bytes: @mid], opts))
-    Proxy.set(scene.from, @slow)
+    Proxy.zero()
+    Proxy.set(scene.from, rate)
     :ok = move(scene)
     at(scene, "send")
-    wait(fn -> Proxy.passed(scene.from) > 300_000 end, "bytes on their way", 30_000)
+    wait(fn -> Proxy.passed(scene.from) > upto end, "bytes on their way", 60_000)
     scene
+  end
+
+  # 40 MB in 400 files, half of it random: about 20 MB as it is packed.
+  @halfway [files: 400, rate: {:slow, 4_000_000}, upto: 12_000_000]
+  @packed 20_500_000
+
+  # How long a move waits, for one case (ten minutes otherwise).
+  defp waits(ms, fun) do
+    m(Application, :put_env, [:loopyard, :move_wait_ms, ms])
+
+    try do
+      fun.()
+    after
+      m(Application, :delete_env, [:loopyard, :move_wait_ms])
+    end
+  end
+
+  defp waiting?(scene) do
+    match?(%{move: %{steps: _}}, view(scene.id)) and
+      Enum.any?(view(scene.id).move.steps, &(to_string(&1.detail) =~ "Waiting for "))
+  end
+
+  defp waiting(scene),
+    do: wait(fn -> waiting?(scene) end, "it saying that it waits", 60_000)
+
+  # What passed on each leg, against the whole pack: what arrived before
+  # the fault may not pass again, but for what was on its way.
+  defp only_rest(scene, extra \\ 2_500_000) do
+    up = Proxy.total(scene.from, :up)
+    down = Proxy.total(scene.to, :down)
+    IO.puts("   the pack is #{mb(@packed)}; passed: #{mb(up)} up, #{mb(down)} down")
+    true = up < @packed + extra and down < @packed + extra
+    scene
+  end
+
+  defp resent(side) do
+    scene = sending(:plain, @halfway)
+    Proxy.set(side, :down)
+    waiting(scene)
+    # Said on its page, calmly, with Cancel.
+    %{outcome: :going, cancel: true} = view(scene.id).move
+    Process.sleep(5_000)
+    Proxy.set(side, :pass)
+    :done = settled(scene, 300_000)
+    only_rest(scene)
+  end
+
+  defp cut_often do
+    scene = sending(:plain, files: 400, rate: {:slow, 4_000_000}, upto: 1_500_000)
+
+    for {side, n} <- Enum.with_index(["one", "two", "one", "two", "one", "two"]) do
+      if n > 0 do
+        Proxy.set("one", {:slow, 4_000_000})
+        wait(fn -> Proxy.passed("one") > 2_000_000 end, "some more on its way", 60_000)
+      end
+
+      Proxy.set(side, :down)
+      Process.sleep(1_500)
+      Proxy.set(side, :pass)
+    end
+
+    :done = settled(scene, 300_000)
+    only_rest(scene, 6 * 1_500_000)
+  end
+
+  defp too_long(side, opts \\ []) do
+    scene =
+      waits(10_000, fn ->
+        scene = sending(:plain, @halfway ++ opts)
+        Proxy.set(side, :down)
+        {:failed, line} = settled(scene, 120_000)
+        true = line =~ "The link to #{side} ended"
+        true = line =~ "It was waited for 10 seconds."
+        true = line =~ "it is still on one, as it was"
+        true = line =~ "What had arrived is kept on two for a day"
+        scene
+      end)
+
+    Proxy.set(side, :pass)
+    wait(fn -> attached?(side) end, "#{side} back", 60_000)
+    # It was at work: it is started where it was, once its machine is there.
+    if opts[:state] == :working,
+      do: wait(fn -> view(scene.id).status.phase in [:ready, :working] end, "it up", 60_000)
+
+    {scene, %{rest: 12_000_000}}
+  end
+
+  # One file, larger than what is sent again whole.
+  defp large_file do
+    scene = scene("c#{n()}", :plain, bytes: 200_000)
+    File.write!(Path.join(scene.folder, "big.bin"), :crypto.strong_rand_bytes(100_000_000))
+    scene = Map.put(scene, :before, snapshot(scene))
+    Proxy.zero()
+    Proxy.set("one", {:slow, 20_000_000})
+    :ok = move(scene)
+    wait(fn -> Proxy.passed("one") > 80_000_000 end, "most of it on its way", 60_000)
+    Proxy.set("two", :down)
+    waiting(scene)
+    Proxy.set("two", :pass)
+    at_cut = Proxy.total("one", :up)
+    started = System.monotonic_time(:millisecond)
+    :done = settled(scene, 300_000)
+    up = Proxy.total("one", :up)
+    ms = System.monotonic_time(:millisecond) - started
+    IO.puts("   100 MB; #{mb(at_cut)} up at the cut, #{mb(up)} in all, #{div(ms, 1000)} s after")
+    true = up < 106_000_000
+    scene
+  end
+
+  defp cancel_waiting(side) do
+    scene = sending(:plain, @halfway)
+    Proxy.set(side, :down)
+    waiting(scene)
+    :ok = m(@agents, :move_cancel, [scene.id])
+    {:failed, line} = settled(scene)
+    true = line =~ "was cancelled"
+    Proxy.set(side, :pass)
+    wait(fn -> attached?(side) end, "#{side} back", 60_000)
+    scene
+  end
+
+  defp pulled(side, ms) do
+    Proxy.set(side, :down)
+    Process.sleep(ms)
+    Proxy.set(side, :pass)
+  end
+
+  defp killed(side) do
+    kill(side)
+    start_runner(side)
+    wait(fn -> attached?(side) end, "#{side} back", 120_000)
+  end
+
+  # So many files that looking at them once more before they are put in
+  # place takes a while: `fault` comes in the middle of that.
+  defp placing(fault) do
+    scene = scene("c#{n()}", :plain, bytes: 30_000_000, files: 30_000, state: :never)
+    :ok = move(scene)
+    wait(fn -> step(scene.id, "place") == :live end, "it being put in place", 200_000)
+    fault.()
+    settled(scene, 300_000)
+    scene
+  end
+
+  # Cut half-way, `fun` while it waits, and back.
+  defp between(fun, opts \\ []) do
+    scene = sending(:plain, @halfway ++ opts)
+    Proxy.set("two", :down)
+    waiting(scene)
+    wait(fn -> busy_there("two") == 0 end, "the new machine done writing", 30_000)
+    fun.(scene)
+    Proxy.set("two", :pass)
+    settled(scene, 300_000)
+    # The person's own changes are what the source is now.
+    Map.merge(scene, %{before: snapshot(scene), before_trees: trees(scene)})
+  end
+
+  defp busy_there(name), do: r(name, LoopyardRunner.Pack, :under_way)
+
+  defp source_changes_between do
+    between(fn scene ->
+      # The first of them had arrived, the last had not.
+      [first | _] = files = Path.wildcard(Path.join(scene.folder, "lib/deep/er/d*/*.bin"))
+      File.write!(first, "changed since it was sent\n")
+      File.write!(List.last(files), "changed before it was sent\n")
+      File.rm!(Enum.at(files, 1))
+      File.rm!(Enum.at(files, -2))
+      File.write!(Path.join(scene.folder, "added.txt"), "new\n")
+    end)
+  end
+
+  defp arriving_changes_between do
+    scene =
+      between(fn _scene ->
+        [temp] = arriving()
+        files = Path.wildcard(Path.join(temp, "lib/deep/er/d*/*.bin"))
+        true = length(files) > 100
+        [one, two, three, four | _] = files
+        %{size: size, mtime: at} = File.stat!(one)
+        # The same size and time, other bytes: only its hash tells.
+        File.write!(one, :binary.copy("z", size))
+        File.touch!(one, at)
+        File.write!(two, "short")
+        File.rm!(three)
+        File.rm!(four)
+        File.ln_s!("/etc/hosts", four)
+        File.write!(Path.join(temp, "not-ours.txt"), "someone's\n")
+      end)
+
+    only_rest(scene)
+  end
+
+  defp disk_full_between do
+    mount = small_disk()
+    scene = scene("d#{n()}", :plain, bytes: @mid, files: 400)
+    scene = %{scene | target: Path.join(mount, scene.name)}
+    Proxy.set("one", {:slow, 4_000_000})
+    :ok = move(scene)
+    wait(fn -> Proxy.passed("one") > 8_000_000 end, "bytes on their way", 60_000)
+    Proxy.set("two", :down)
+    waiting(scene)
+    fill(mount, 2)
+    Proxy.set("two", :pass)
+    {:failed, line} = settled(scene, 120_000)
+    true = line =~ "disk"
+    true = arriving() == [] or wait(fn -> arriving() == [] end, "all of it cleared", 20_000)
+    File.rm(Path.join(mount, "filler"))
+    {scene, %{}}
+  end
+
+  # All but `left` MB of what is free there now.
+  defp fill(mount, left) do
+    {out, 0} = System.cmd("df", ["-m", mount])
+    free = out |> String.split("\n") |> Enum.at(1) |> String.split() |> Enum.at(3)
+
+    System.cmd(
+      "dd",
+      [
+        "if=/dev/zero",
+        "of=#{Path.join(mount, "filler")}",
+        "bs=1m",
+        "count=#{max(String.to_integer(free) - left, 1)}"
+      ],
+      stderr_to_stdout: true
+    )
+  end
+
+  defp runner_gone do
+    scene =
+      waits(10_000, fn ->
+        scene = sending(:plain, @halfway)
+        kill("two")
+        {:failed, _} = settled(scene, 120_000)
+        scene
+      end)
+
+    start_runner("two")
+    wait(fn -> attached?("two") end, "two back", 120_000)
+    {scene, %{rest: 12_000_000}}
+  end
+
+  # The machine went off: its runner and its agents' keepers, and what the
+  # disk had not written yet of the last file (its size is there, its
+  # bytes are not), and of one before it.
+  defp rebooted do
+    scene = sending(:plain, @halfway)
+    kill("two")
+
+    for {pid, command} <- ours(),
+        String.contains?(command, dir("two")),
+        do: System.cmd("kill", ["-KILL", "#{pid}"], stderr_to_stdout: true)
+
+    [temp] = arriving()
+
+    newest =
+      Path.wildcard(Path.join(temp, "lib/deep/er/d*/*.bin"))
+      |> Enum.sort_by(&File.stat!(&1, time: :posix).ctime, :desc)
+
+    [last, before | _] = newest
+    File.write!(last, binary_part(File.read!(last) <> <<0>>, 0, div(File.stat!(last).size, 2)))
+    %{size: size, mtime: at} = File.stat!(before)
+    File.write!(before, :binary.copy(<<0>>, size))
+    File.touch!(before, at)
+
+    start_runner("two")
+    wait(fn -> attached?("two") end, "two back", 120_000)
+    Proxy.set("one", :pass)
+    :done = settled(scene, 300_000)
+    only_rest(scene)
   end
 
   def all do
@@ -1090,35 +1421,57 @@ defmodule Chaos.Cases do
       {"a machine whose runner is from before moves (built from the commit before): not offered, and says why",
        %{moves: false, refused: true}, &older_machine/0},
 
-      # ---- 1. the link, on each side: its end ends the move
-      {"old machine's link cut while sending, back after 5 s", %{moves: false},
-       fn -> cut("one", :down, 5_000) end},
-      {"new machine's link cut while sending, back after 5 s", %{moves: false},
-       fn -> cut("two", :down, 5_000) end},
-      {"old machine's link stalls (nothing passes), back after 2 min", %{moves: false},
+      # ---- 1. the link, on each side: the move waits and goes on
+      {"old machine's link cut half-way, back after 5 s: only the rest is sent", %{moves: true},
+       fn -> resent("one") end},
+      {"new machine's link cut half-way, back after 5 s: only the rest is sent", %{moves: true},
+       fn -> resent("two") end},
+      {"both links cut six times, one after the other", %{moves: true}, &cut_often/0},
+      {"old machine's link stalls (nothing passes), back after 2 min", %{moves: true},
        fn -> cut("one", :stall, 120_000) end},
-      {"new machine's link stalls (nothing passes), back after 2 min", %{moves: false},
+      {"new machine's link stalls (nothing passes), back after 2 min", %{moves: true},
        fn -> cut("two", :stall, 120_000) end},
-      {"new machine's link cut and not back until the checks are made", %{moves: false},
-       fn -> cut("two", :down, :never) end},
-      {"old machine's link cut and not back until the checks are made", %{moves: false},
-       fn -> cut("one", :down, :never) end},
+      {"new machine's link cut for longer than a move waits; made again, only the rest is sent",
+       %{moves: false, kept: true}, fn -> too_long("two") end},
+      {"old machine's link cut for longer than a move waits, its agent at work; made again, only the rest is sent",
+       %{moves: false, kept: true}, fn -> too_long("one", state: :working) end},
+      {"a large file cut at 80 %: it goes on inside it", %{moves: true}, &large_file/0},
+      {"Cancel while the new machine is waited for", %{moves: false},
+       fn -> cancel_waiting("two") end},
+      {"Cancel while the old machine is waited for", %{moves: false},
+       fn -> cancel_waiting("one") end},
+      {"new machine's link cut as it is put in place, back after 3 s", %{moves: true},
+       fn -> placing(fn -> pulled("two", 3_000) end) end},
+
+      # ---- 1b. what lies there, and what is sent, changes while it waits
+      {"files changed, added and removed on the old machine between the cut and going on",
+       %{moves: true}, &source_changes_between/0},
+      {"files changed, added and removed in the arriving folder between the cut and going on",
+       %{moves: true}, &arriving_changes_between/0},
+      {"new machine's disk fills between the cut and going on", %{moves: false},
+       &disk_full_between/0},
 
       # ---- 2. the mothership
-      {"mothership stopped while sending, started again", %{moves: false},
+      {"mothership stopped while sending, started again: it goes on", %{moves: true},
        fn -> mothership(fn -> m(:init, :stop, []) end) end},
-      {"mothership killed (-9) while sending, started again", %{moves: false},
-       fn -> mothership(fn -> kill("m") end) end},
+      {"mothership killed (-9) while sending, its agent at work, started again: it goes on",
+       %{moves: true}, fn -> mothership(fn -> kill("m") end, state: :working) end},
 
       # ---- 3. a runner killed
-      {"old machine's runner killed (-9) while packing and sending", %{moves: false},
+      {"old machine's runner killed (-9) while packing and sending, back at once", %{moves: true},
        fn -> runner_killed("one") end},
-      {"new machine's runner killed (-9) while unpacking", %{moves: false},
+      {"new machine's runner killed (-9) while unpacking, back at once", %{moves: true},
        fn -> runner_killed("two") end},
+      {"new machine's runner killed (-9) as it puts it in place, back at once", %{moves: true},
+       fn -> placing(fn -> killed("two") end) end},
+      {"new machine's runner killed and not back while a move waits", %{moves: false, kept: true},
+       &runner_gone/0},
+      {"new machine restarts (runner and keepers gone), the last file half written",
+       %{moves: true}, &rebooted/0},
 
       # ---- 4. what arrives is not what was sent
-      {"a byte changed on the way", %{moves: false}, fn -> damaged({:corrupt, 600_000}) end},
-      {"the stream cut short", %{moves: false}, fn -> damaged({:cut, 600_000}) end},
+      {"a byte changed on the way", %{moves: true}, fn -> damaged({:corrupt, 600_000}) end},
+      {"the stream cut short", %{moves: true}, fn -> damaged({:cut, 600_000}) end},
 
       # ---- 5. the new machine's disk
       {"new machine's disk fills during the move", %{moves: false}, &disk_full/0},
@@ -1126,13 +1479,15 @@ defmodule Chaos.Cases do
        &too_big/0},
 
       # ---- 6. the place it is going changes
-      {"the path there is taken while it is sending", %{moves: false, target_kept: true},
-       &path_appears/0},
+      {"the path there is taken while it is sending",
+       %{moves: false, target_kept: true, kept: true}, &path_appears/0},
       {"the folder it is going into is removed while it is sending", %{moves: false},
        &parent_removed/0},
 
       # ---- 7. the source changes
       {"a file changes while it is being packed", %{moves: false}, &source_changes/0},
+      {"a file changes after it was listed, before it is sent",
+       %{moves: false, kept: true, rest: 6_000_000}, &source_changes_after/0},
 
       # ---- 8. the person
       {"Cancel while it finishes up", %{moves: false}, fn -> cancel_at("finish") end},
@@ -1160,20 +1515,21 @@ defmodule Chaos.Cases do
 
       # ---- 12. the session record: part of the move like the rest
       {"the session record cannot be put in place there, the folder having arrived",
-       %{moves: false}, &record_blocked/0},
+       %{moves: false, kept: true}, &record_blocked/0},
       {"the session record is gone from the old machine when it is packed",
-       %{moves: false, no_rerun: true}, &record_gone/0},
-      {"link cut while the session record is sent, the folder already there", %{moves: false},
-       &record_cut/0},
+       %{moves: false, no_rerun: true, kept: true}, &record_gone/0},
+      {"link cut while the session record is sent: the folder, already there, is not sent again",
+       %{moves: true}, &record_cut/0},
 
       # ---- 13. a worktree whose repository is on the new machine too
       {"idle, worktree whose repository is there: it joins it, the index byte for byte",
        %{moves: true}, &joins/0},
-      {"joining worktree: its branch is checked out there while it is sent", %{moves: false},
-       &join_branch_taken/0},
-      {"joining worktree: link cut while it is sent", %{moves: false}, &join_cut/0},
-      {"joining worktree: the repository there is taken away while it is sent", %{moves: false},
-       &join_repo_gone/0},
+      {"joining worktree: its branch is checked out there while it is sent",
+       %{moves: false, kept: true}, &join_branch_taken/0},
+      {"joining worktree: link cut while it is sent, back after 3 s", %{moves: true},
+       &join_cut/0},
+      {"joining worktree: the repository there is taken away while it is sent",
+       %{moves: false, kept: true}, &join_repo_gone/0},
       {"two worktrees of a repository that is not there: the second joins the first",
        %{moves: true}, &join_second/0},
 
@@ -1188,24 +1544,15 @@ defmodule Chaos.Cases do
       # ---- 11. slow
       {"100 KB/s the whole way, another agent answering meanwhile", %{moves: true}, &slow/0},
 
-      # ---- 14. a machine, or the server, that has not had this update
-      {"from a runner on the last revision, nothing wrong", %{moves: true},
-       fn -> with_main(on: "main", to: "two") end},
-      {"to a runner on the last revision, nothing wrong", %{moves: true},
-       fn -> with_main(on: "one", to: "main") end},
-      {"from a runner on the last revision, its link cut for 5 s: ends, nothing moved",
-       %{moves: false}, fn -> with_main([on: "main", to: "two"], "main") end},
-      {"to a runner on the last revision, its link cut for 5 s: ends, nothing moved",
-       %{moves: false}, fn -> with_main([on: "one", to: "main"], "main") end},
-      # (Its steps are read there: they go with the server that made it.)
-      {"a server on the last revision, nothing wrong",
-       %{moves: true, no_steps: true, said: "moved, with every step true, on that server"},
-       &main_server_moves/0},
-      {"a server on the last revision, a link cut for 5 s: ends, nothing moved", %{moves: false},
-       fn -> main_server(fn -> cut("two", :down, 5_000) end) end},
-      {"a server on the last revision stopped mid-move, this one started in its place",
-       %{moves: false}, &server_updated/0},
-      {"this server stopped mid-move, one on the last revision started in its place",
+      # ---- 14. a machine, or the server, that has not had this update:
+      # the two do not pack alike, and say so before anything is stopped.
+      {"from a runner on main's code: not offered, and says why", %{moves: false, refused: true},
+       fn -> main_refused(on: "main", to: "two") end},
+      {"to a runner on main's code: not offered, and says why", %{moves: false, refused: true},
+       fn -> main_refused(on: "one", to: "main") end},
+      {"a server on main's code, runners on this: not offered; after its update it goes",
+       %{moves: false, refused: true}, &main_server_refuses/0},
+      {"this server stopped mid-move, one on main's code started in its place: put back",
        %{moves: false}, &server_put_back/0},
 
       # ---- last, since the old machine does not come back
@@ -1340,16 +1687,26 @@ defmodule Chaos.Cases do
     scene
   end
 
-  # ---- a runner on the last revision; or a mothership on it
+  # ---- a runner on main's code, or a mothership on it
 
-  defp with_main(where, cut \\ nil) do
+  # Said in the summary, by the batch, and to whoever asks all the same;
+  # nothing was asked of either machine and the agent is as it was.
+  defp refused(scene, line) do
+    plan = plan(scene)
+    true = plan["ok"] == false
+    true = plan["problem"] =~ line
+    {:error, _} = m(@agents, :move_machine, [scene.id, plan])
+    batch = m(Loopyard.Moves.Queue, :plan, [[scene.id], machine(scene.to).id, nil], 120_000)
+    true = batch["ok"] == false
+    true = view(scene.id)[:move] == nil
+    plan["problem"]
+  end
+
+  defp main_refused(where) do
     main()
-
-    if cut do
-      cut(cut, :down, 5_000, where)
-    else
-      go(scene("v#{n()}", :worktree, [bytes: 2_000_000] ++ where))
-    end
+    scene = scene("v#{n()}", :worktree, [bytes: 2_000_000] ++ where)
+    said = refused(scene, "It needs its update first.")
+    {scene, %{said: said, no_rerun: true}}
   end
 
   defp swap(from, stop \\ fn -> m(:init, :stop, []) end) do
@@ -1373,13 +1730,11 @@ defmodule Chaos.Cases do
     end
   end
 
-  defp main_server_moves do
+  # Judged there; made again on this one, which is its update.
+  defp main_server_refuses do
     main_server(fn ->
-      scene = go(scene("v#{n()}", :worktree, bytes: 2_000_000))
-      %{outcome: :done, steps: steps} = view(scene.id).move
-      true = Enum.all?(steps, &(&1.state in [:done, :skipped]))
-      true = Enum.any?(notes(scene.id), &(&1 =~ "Continued on two."))
-      scene
+      scene = scene("v#{n()}", :worktree, bytes: 2_000_000)
+      {scene, %{said: refused(scene, "It needs its update first.")}}
     end)
   end
 
@@ -1387,13 +1742,6 @@ defmodule Chaos.Cases do
     wait(fn -> is_map(view(scene.id)) end, "the agent back", 30_000)
     wait(fn -> m(Loopyard.Moves, :kept, [scene.id]) == nil end, "the move put back", 60_000)
     scene
-  end
-
-  defp server_updated do
-    swap(main_mothership())
-    scene = sending()
-    swap(nil)
-    put_back(scene)
   end
 
   defp server_put_back do
@@ -1405,27 +1753,31 @@ defmodule Chaos.Cases do
     scene
   end
 
-  defp mothership(stop) do
-    scene = sending()
+  defp mothership(stop, opts \\ []) do
+    scene = sending(:plain, @halfway ++ opts)
     stop.()
     wait(fn -> not alive?("m") end, "the mothership gone", 30_000)
     Process.sleep(1_000)
     Proxy.set("one", :pass)
     start_mothership()
-    wait(fn -> Enum.all?(names(), &attached?/1) end, "the machines back", 90_000)
     wait(fn -> is_map(view(scene.id)) end, "the agent back", 30_000)
-    wait(fn -> m(Loopyard.Moves, :kept, [scene.id]) == nil end, "the move put back", 60_000)
-    scene
+    :done = settled(scene, 300_000)
+    # It was at work, and is again, on the new machine.
+    if opts[:state] == :working,
+      do: wait(fn -> view(scene.id).status.phase in [:ready, :working] end, "it up", 60_000)
+
+    only_rest(scene)
   end
 
   defp runner_killed(side) do
-    scene = sending()
+    scene = sending(:plain, @halfway)
     kill(side)
-    settled(scene, 200_000)
-    Process.sleep(1_000)
+    waiting(scene)
     start_runner(side)
     wait(fn -> attached?(side) end, "#{side} back", 120_000)
-    scene
+    Proxy.set("one", :pass)
+    :done = settled(scene, 300_000)
+    only_rest(scene)
   end
 
   defp damaged(how) do
@@ -1555,9 +1907,16 @@ defmodule Chaos.Cases do
     )
 
     # The folder is there, written and checked, and waits for the record.
-    true = Enum.any?(arriving(), &(Path.dirname(&1) == Path.dirname(scene.target)))
+    [folder] = Enum.filter(arriving(), &(Path.dirname(&1) == Path.dirname(scene.target)))
+    written = fn -> File.stat!(Path.join(folder, "run.sh"), time: :posix) |> Map.get(:inode) end
+    was = written.()
     Proxy.set("one", :down)
-    settled(scene, 300_000)
+    waiting(scene)
+    # The very file that lay there is still the one.
+    true = written.() == was
+    Proxy.set("one", :pass)
+    :done = settled(scene, 300_000)
+    true = File.stat!(Path.join(scene.target, "run.sh")).inode == was
     scene
   end
 
@@ -1624,8 +1983,12 @@ defmodule Chaos.Cases do
   defp join_cut do
     {scene, refs} = join_sending()
     Proxy.set("one", :down)
-    settled(scene, 300_000)
-    {scene, %{also: fn -> unjoined(scene, refs) end}}
+    waiting(scene)
+    true = unjoined(scene, refs)
+    Process.sleep(3_000)
+    Proxy.set("one", :pass)
+    :done = settled(scene, 300_000)
+    {scene, %{also: fn -> registered(scene.there) == ["app-feature"] end}}
   end
 
   defp join_repo_gone do
@@ -1722,20 +2085,33 @@ defmodule Chaos.Cases do
     writer =
       spawn(fn ->
         Stream.repeatedly(fn ->
+          # Often enough that not even the list is made in between.
           File.write!(big, :crypto.strong_rand_bytes(64), [:append])
-          Process.sleep(20)
+          Process.sleep(1)
         end)
         |> Stream.run()
       end)
 
     scene = Map.put(scene, :before, %{})
     :ok = move(scene)
-    settled(scene, 120_000)
+    {:failed, line} = settled(scene, 120_000)
+    true = line =~ "big.bin changed while it was being packed"
     Process.exit(writer, :kill)
     Process.sleep(100)
     # The source is the person's to change; what is checked is that the
     # move did not change it: it is as the writer left it.
     {Map.merge(scene, %{before: snapshot(scene)}), %{}}
+  end
+
+  # Listed as it was, and another file by the time its turn comes.
+  defp source_changes_after do
+    scene = sending(:plain, files: 400, upto: 2_000_000)
+    last = scene.folder |> Path.join("lib/deep/er/d*/*.bin") |> Path.wildcard() |> List.last()
+    File.write!(last, "changed since it was listed\n")
+    Proxy.set("one", :pass)
+    {:failed, line} = settled(scene)
+    true = line =~ "#{Path.basename(last)} changed while it was being packed"
+    {%{scene | before: snapshot(scene)}, %{}}
   end
 
   defp cancel_at("finish") do
@@ -2061,13 +2437,36 @@ defmodule Chaos.Pages do
     wait(fn -> Proxy.passed("one") > 300_000 end, "bytes on their way", 30_000)
     shot("3-steps-mid-move", agent_page(moving), "#move-steps")
 
+    # 3b. The new machine went away: waited for, with Cancel.
+    Proxy.set("two", :down)
+
+    wait(
+      fn -> Enum.any?(view(moving.id).move.steps, &(to_string(&1.detail) =~ "Waiting for")) end,
+      "it waiting",
+      60_000
+    )
+
+    shot("3b-steps-waiting", agent_page(moving), "#move-steps")
+    Proxy.set("two", :pass)
+    wait(fn -> attached?("two") end, "two back", 60_000)
+
+    wait(
+      fn ->
+        not Enum.any?(view(moving.id).move.steps, &(to_string(&1.detail) =~ "Waiting for"))
+      end,
+      "it going on",
+      60_000
+    )
+
     # 4. Cancelled.
     :ok = m(@agents, :move_cancel, [moving.id])
     settled(moving)
     Proxy.set("one", :pass)
     shot("4-steps-cancelled", agent_page(moving), "#move-steps")
 
-    # 5. Failed: the new machine's link went while it was being sent.
+    # 5. Failed: the new machine's link went while it was being sent, for
+    # longer than a move waits.
+    m(Application, :put_env, [:loopyard, :move_wait_ms, 5_000])
     failing = scene("marketing-site-and-blog", :plain, bytes: 40_000_000)
     Proxy.set("one", {:slow, 400_000})
     :ok = move(failing)
@@ -2075,6 +2474,7 @@ defmodule Chaos.Pages do
     wait(fn -> Proxy.passed("one") > 300_000 end, "bytes on their way", 30_000)
     Proxy.set("two", :down)
     settled(failing, 300_000)
+    m(Application, :delete_env, [:loopyard, :move_wait_ms])
     for name <- ["one", "two"], do: Proxy.set(name, :pass)
     wait(fn -> attached?("one") and attached?("two") end, "both machines back", 60_000)
     shot("5-steps-failed", agent_page(failing), "#move-steps")

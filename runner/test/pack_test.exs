@@ -34,11 +34,15 @@ defmodule LoopyardRunner.PackTest do
     path
   end
 
-  # The pack of a unit, as the chunks a stream would carry.
-  defp packed(unit, driver \\ Posix) do
+  @nothing ~s({"have":[],"parts":[]}\n)
+
+  # The pack of a unit, as the chunks a stream would carry to a machine
+  # that has nothing of it yet (or has what `answer` says).
+  defp packed(unit, answer \\ @nothing) do
     {:ok, sources} = Pack.sources(unit)
     {:ok, agent} = Agent.start_link(fn -> [] end)
-    result = Pack.pack(driver, sources, fn bytes -> Agent.update(agent, &[bytes | &1]) end)
+    out = fn bytes -> Agent.update(agent, &[bytes | &1]) end
+    result = Pack.pack(Posix, sources, out, input([answer]))
     # As the stream that carries a pack does once it is sent.
     Pack.Git.clean(sources)
     {result, agent |> Agent.get(& &1) |> Enum.reverse()}
@@ -55,17 +59,92 @@ defmodule LoopyardRunner.PackTest do
     end
   end
 
-  defp unpacked(chunks, unit, opts \\ [], driver \\ Posix, ending \\ :eof) do
+  # One part received, where it waits.
+  defp received(chunks, unit, opts \\ [], driver \\ Posix, ending \\ :eof) do
+    opts = Keyword.merge([move: "t", part: "t-1"], opts)
+
     case Pack.place(unit) do
       {:ok, place} ->
         {:ok, said} = Agent.start_link(fn -> [] end)
         say = fn line -> Agent.update(said, &[line | &1]) end
-        result = Pack.unpack(driver, place, input(chunks, ending), say, opts)
+        next = if is_function(chunks), do: chunks, else: input(chunks, ending)
+        result = Pack.unpack(driver, place, next, say, opts)
         {result, said |> Agent.get(& &1) |> Enum.reverse()}
 
       {:error, why} ->
         {:refused, why}
     end
+  end
+
+  # And put in place, as a move of that one part.
+  defp unpacked(chunks, unit, opts \\ [], driver \\ Posix, ending \\ :eof) do
+    opts = Keyword.merge([move: "t", part: "t-1"], opts)
+
+    with {%{"ok" => true} = got, said} <- received(chunks, unit, opts, driver, ending) do
+      part = got |> Map.take(~w(files bytes sha)) |> Map.put("id", opts[:part])
+      placed = Pack.ask("place", %{"move" => opts[:move], "units" => [part]})
+      if placed["ok"] and opts[:move] == "t", do: Pack.ask("settle", %{"move" => "t"})
+      {Map.merge(got, placed), said}
+    end
+  end
+
+  # Both ends at once, each hearing the other, as a stream is.
+  defp between(from, to, opts \\ []) do
+    unit = &if is_map(&1), do: &1, else: %{"kind" => "folder", "path" => &1}
+    {:ok, sources} = Pack.sources(unit.(from))
+    {:ok, place} = Pack.place(unit.(to))
+    receiver = self()
+    {:ok, sent} = Agent.start_link(fn -> 0 end)
+    limit = opts[:cut_after]
+
+    hear = fn ->
+      receive do
+        {:some, bytes} -> {:ok, bytes}
+        :ended -> :eof
+      after
+        20_000 -> {:error, :silence}
+      end
+    end
+
+    sender =
+      spawn_link(fn ->
+        out = fn bytes ->
+          n = Agent.get_and_update(sent, &{&1 + byte_size(bytes), &1 + byte_size(bytes)})
+
+          if limit && n > limit do
+            {:error, :disconnected}
+          else
+            send(receiver, {:some, bytes})
+            :ok
+          end
+        end
+
+        Pack.pack(Posix, sources, out, hear)
+        send(receiver, :ended)
+      end)
+
+    say = fn line ->
+      if line["have"], do: send(receiver, {:had, line})
+      if line["have"], do: send(sender, {:some, JSON.encode!(line) <> "\n"})
+      :ok
+    end
+
+    got =
+      Pack.unpack(opts[:driver] || Posix, place, hear, say, move: opts[:move] || "t", part: "t-1")
+
+    had =
+      receive do
+        {:had, line} -> line
+      after
+        0 -> nil
+      end
+
+    {got, had, Agent.get(sent, & &1)}
+  end
+
+  defp put_there(got) do
+    part = got |> Map.take(~w(files bytes sha)) |> Map.put("id", "t-1")
+    Pack.ask("place", %{"move" => "t", "units" => [part]})
   end
 
   defp carry(src, dst, opts \\ []) do
@@ -204,15 +283,18 @@ defmodule LoopyardRunner.PackTest do
   test "a folder that appears while the pack arrives is not written over", ctx do
     write(ctx.src, "f", "x")
     {{:ok, _}, chunks} = packed(%{"kind" => "folder", "path" => ctx.src})
-    {:ok, place} = Pack.place(%{"kind" => "folder", "path" => ctx.dst})
+    {got, _} = received(chunks, %{"kind" => "folder", "path" => ctx.dst})
     # Someone makes it between the check and the rename.
     write(ctx.dst, "theirs", "t")
 
-    result = Pack.unpack(Posix, place, input(chunks), fn _ -> :ok end)
-    assert %{"ok" => false, "why" => why} = result
+    assert %{"ok" => false, "why" => why} = put_there(got)
     assert why =~ "there already"
     assert File.ls!(ctx.dst) == ["theirs"]
+    # What came waits for another try, and goes when there is none.
+    assert [_] = leftovers(ctx.tmp)
+    Pack.ask("discard", %{"move" => "t"})
     assert leftovers(ctx.tmp) == []
+    assert File.ls!(ctx.dst) == ["theirs"]
   end
 
   test "what was written is looked at where it lies: a file gone while the pack arrived fails it",
@@ -220,7 +302,6 @@ defmodule LoopyardRunner.PackTest do
     for n <- 1..40, do: write(ctx.src, "d/f#{n}", :crypto.strong_rand_bytes(20_000))
     {{:ok, _}, chunks} = packed(%{"kind" => "folder", "path" => ctx.src})
     assert length(chunks) > 3
-    {:ok, place} = Pack.place(%{"kind" => "folder", "path" => ctx.dst})
     next = input(chunks)
     {:ok, seen} = Agent.start_link(fn -> 0 end)
 
@@ -235,16 +316,16 @@ defmodule LoopyardRunner.PackTest do
       next.()
     end
 
-    result = Pack.unpack(Posix, place, meddling, fn _ -> :ok end)
-    assert %{"ok" => false, "why" => "What was written is not all there" <> _} = result
+    {result, _} = received(meddling, %{"kind" => "folder", "path" => ctx.dst})
+    assert %{"ok" => false} = result
     refute File.exists?(ctx.dst)
-    assert leftovers(ctx.tmp) == []
+    # Sent again, it is whole.
+    assert {%{"ok" => true}, _, _} = between(ctx.src, ctx.dst)
   end
 
-  test "a link that goes away under it (reading exits) leaves nothing", ctx do
+  test "a link that goes away under it (reading exits) puts nothing in place", ctx do
     for n <- 1..20, do: write(ctx.src, "f#{n}", :crypto.strong_rand_bytes(20_000))
     {{:ok, _}, [first | _]} = packed(%{"kind" => "folder", "path" => ctx.src})
-    {:ok, place} = Pack.place(%{"kind" => "folder", "path" => ctx.dst})
     {:ok, turn} = Agent.start_link(fn -> 0 end)
 
     gone = fn ->
@@ -253,10 +334,9 @@ defmodule LoopyardRunner.PackTest do
         else: exit({:noproc, {GenServer, :call, [:link]}})
     end
 
-    result = Pack.unpack(Posix, place, gone, fn _ -> :ok end)
+    {result, _} = received(gone, %{"kind" => "folder", "path" => ctx.dst})
     assert %{"ok" => false, "why" => "The pack stopped arriving" <> _} = result
     refute File.exists?(ctx.dst)
-    assert leftovers(ctx.tmp) == []
   end
 
   test "neither end opens a folder outside the folders agents may start in", ctx do
@@ -286,12 +366,13 @@ defmodule LoopyardRunner.PackTest do
 
     defp nothing_there(ctx) do
       refute File.exists?(ctx.dst)
+      Pack.ask("discard", %{"move" => "t"})
       # The folder made above it on the way is gone again too.
       refute File.exists?(Path.dirname(ctx.dst))
       assert leftovers(ctx.tmp) == []
     end
 
-    test "one wrong byte anywhere is caught, and nothing is left", ctx do
+    test "one wrong byte anywhere is caught, and nothing is put in place", ctx do
       size = byte_size(ctx.bytes)
 
       for at <- [0, 9, div(size, 3), div(size, 2), size - 40, size - 1] do
@@ -303,7 +384,7 @@ defmodule LoopyardRunner.PackTest do
       end
     end
 
-    test "a stream that ends early, cleanly or not, leaves nothing", ctx do
+    test "a stream that ends early, cleanly or not, puts nothing in place", ctx do
       size = byte_size(ctx.bytes)
 
       for at <- [0, 5, div(size, 2), size - 1], ending <- [:eof, {:error, {:reset, :gone}}] do
@@ -327,8 +408,7 @@ defmodule LoopyardRunner.PackTest do
       rest = binary_part(ctx.bytes, length(chunks) * 977, rem(byte_size(ctx.bytes), 977))
       assert {%{"ok" => true, "files" => 200}, said} = unpacked(chunks ++ [rest], ctx.unit)
 
-      assert Enum.map(said, & &1["at"]) |> Enum.reject(&is_nil/1) |> Enum.dedup() |> Enum.take(-2) ==
-               ["checking", "placing"]
+      assert Enum.map(said, & &1["at"]) |> Enum.reject(&is_nil/1) |> List.last() == "checking"
 
       assert listing(ctx.dst) == listing(ctx.src)
     end
@@ -356,7 +436,7 @@ defmodule LoopyardRunner.PackTest do
     {{:ok, _}, chunks} = packed(%{"kind" => "folder", "path" => ctx.src})
 
     {result, _} = unpacked(chunks, %{"kind" => "folder", "path" => ctx.dst}, [], Full)
-    assert %{"ok" => false, "why" => "The disk filled up" <> _} = result
+    assert %{"ok" => false, "cleared" => true, "why" => "The disk filled up" <> _} = result
     refute File.exists?(ctx.dst)
     assert leftovers(ctx.tmp) == []
   end
@@ -365,15 +445,28 @@ defmodule LoopyardRunner.PackTest do
     # Packs written by hand, as a sender that is not this code might.
     alias LoopyardRunner.Pack.Format
 
-    def pack(entries, files, bytes) do
-      body = IO.iodata_to_binary([Format.magic() | entries])
-      sha = :crypto.hash(:sha256, body)
+    # `list` as it is listed, `bodies` the bytes of its files in order.
+    def pack(list, bodies, files, bytes) do
+      list = IO.iodata_to_binary([Format.magic() | list])
+
+      sent =
+        for {body, n} <- Enum.with_index(bodies), do: [Format.start(n, 0), Format.some(body)]
+
       z = :zlib.open()
       :zlib.deflateInit(z)
-      out = :zlib.deflate(z, [body, Format.finish(files, bytes, sha)], :finish)
+
+      out =
+        :zlib.deflate(
+          z,
+          [list, Format.listed(files, bytes, :crypto.hash(:sha256, list)), sent, Format.finish()],
+          :finish
+        )
+
       :zlib.close(z)
       [IO.iodata_to_binary(out)]
     end
+
+    def x(name), do: Format.file(name, 0o644, 0, 1, :crypto.hash(:sha256, "x"))
   end
 
   test "an entry that is absolute, climbs out, or sits under a link is refused whole", ctx do
@@ -383,22 +476,24 @@ defmodule LoopyardRunner.PackTest do
     File.mkdir_p!(outside)
 
     bad = [
-      [Format.file("/etc/owned", 0o644, 0, 1), "x"],
-      [Format.file("../escaped", 0o644, 0, 1), "x"],
-      [Format.file("a/../../escaped", 0o644, 0, 1), "x"],
+      [Entries.x("/etc/owned")],
+      [Entries.x("../escaped")],
+      [Entries.x("a/../../escaped")],
       [Format.dir("..", 0o755, 0)],
-      [Format.file("a//b", 0o644, 0, 1), "x"],
-      # A link inside, then a file written through it.
-      [
-        Format.dir("d", 0o755, 0),
-        Format.link("l", "d", 0),
-        Format.file("l/through", 0o644, 0, 1),
-        "x"
-      ]
+      [Entries.x("a//b")],
+      # A link inside, then a file written through it, listed before or after.
+      [Format.dir("d", 0o755, 0), Format.link("l", "d", 0), Entries.x("l/through")],
+      [Format.dir("d", 0o755, 0), Entries.x("l/through"), Format.link("l", "d", 0)],
+      # One name twice, and a file that is also a folder.
+      [Entries.x("a"), Entries.x("a")],
+      [Entries.x("a"), Entries.x("a/b")]
     ]
 
-    for entries <- bad do
-      {result, _} = unpacked(Entries.pack(entries, 1, 1), unit)
+    for list <- bad do
+      files = Enum.count(list, &(not match?([<<2, _::binary>> | _], &1)))
+      bytes = Enum.count(list, &match?([<<3, _::binary>> | _], &1))
+      pack = Entries.pack(list, List.duplicate("x", bytes), files, bytes)
+      {result, _} = unpacked(pack, unit)
       assert %{"ok" => false, "why" => why} = result
       assert why =~ "may not be written"
       refute File.exists?(ctx.dst)
@@ -407,15 +502,18 @@ defmodule LoopyardRunner.PackTest do
     end
 
     # The same writer, with a pack that is fine, is taken.
-    good = [Format.dir("d", 0o755, 0), [Format.file("d/f", 0o644, 0, 1), "x"]]
-    assert {%{"ok" => true}, _} = unpacked(Entries.pack(good, 1, 1), unit)
-    # And one whose counts are not its own is not.
+    good = [Format.dir("d", 0o755, 0), Entries.x("d/f")]
+    assert {%{"ok" => true}, _} = unpacked(Entries.pack(good, ["x"], 1, 1), unit)
     File.rm_rf!(ctx.dst)
-    assert {%{"ok" => false, "why" => why}, _} = unpacked(Entries.pack(good, 2, 1), unit)
+    # One whose counts are not its own, or whose file is another, is not.
+    assert {%{"ok" => false, "why" => why}, _} = unpacked(Entries.pack(good, ["x"], 2, 1), unit)
     assert why =~ "counts differ"
+    assert {%{"ok" => false, "why" => why}, _} = unpacked(Entries.pack(good, ["y"], 1, 1), unit)
+    assert why =~ "hash differs"
+    refute File.exists?(ctx.dst)
   end
 
-  test "a file that changes while it is being packed stops the pack, and the other end keeps nothing",
+  test "a file that changes while it is being packed stops the pack, and nothing is put in place",
        ctx do
     write(ctx.src, "a-first", "x")
 
@@ -437,13 +535,42 @@ defmodule LoopyardRunner.PackTest do
     end
 
     assert {:error, "growing.log changed while it was being packed."} =
-             Pack.pack(Posix, sources, out)
+             Pack.pack(Posix, sources, out, input([@nothing]))
 
     chunks = agent |> Agent.get(& &1) |> Enum.reverse()
 
     {result, _} = unpacked(chunks, %{"kind" => "folder", "path" => ctx.dst})
     assert %{"ok" => false, "why" => "growing.log changed while it was being packed."} = result
     refute File.exists?(ctx.dst)
+  end
+
+  test "a file that changes while the list is made is named too, with nothing sent before", ctx do
+    path = write(ctx.src, "big.bin", :crypto.strong_rand_bytes(1_000_000))
+    {:ok, [{:tree, _, _, _}] = sources} = Pack.sources(%{"kind" => "folder", "path" => ctx.src})
+
+    defmodule Moving do
+      defdelegate read_link(path), to: Posix
+
+      # Each look at a file finds it larger than the last.
+      def lstat(path) do
+        n = Process.get(:looks, 0)
+        Process.put(:looks, n + 1)
+        with {:ok, %{type: :file} = stat} <- Posix.lstat(path), do: {:ok, %{stat | mtime: n}}
+      end
+    end
+
+    assert File.exists?(path)
+    {:ok, agent} = Agent.start_link(fn -> [] end)
+    out = fn bytes -> Agent.update(agent, &[bytes | &1]) end
+    assert {:error, "big.bin changed" <> _} = Pack.pack(Moving, sources, out, input([]))
+
+    {result, _} =
+      unpacked(agent |> Agent.get(& &1) |> Enum.reverse(), %{
+        "kind" => "folder",
+        "path" => ctx.dst
+      })
+
+    assert %{"ok" => false, "why" => "big.bin changed while it was being packed."} = result
   end
 
   describe "a git worktree" do
@@ -577,8 +704,20 @@ defmodule LoopyardRunner.PackTest do
       }
 
       {{:ok, sent}, chunks} = packed(from)
-      {result, _} = unpacked(chunks, to, move: opts[:move] || "join")
+
+      {result, _} =
+        if opts[:again],
+          do: {again(from, to), nil},
+          else: unpacked(chunks, to, move: opts[:move] || "join")
+
       {facts, found, sent, result}
+    end
+
+    # Its machine has some of it, and says so.
+    defp again(from, to) do
+      {%{"ok" => true} = got, %{"have" => [_ | _]}, _} = between(from, to, move: "again")
+      part = got |> Map.take(~w(files bytes sha)) |> Map.put("id", "t-1")
+      Pack.ask("place", %{"move" => "again", "units" => [part]})
     end
 
     test "joins the repository that is on the new machine, and nothing in it is rewritten", ctx do
@@ -663,10 +802,9 @@ defmodule LoopyardRunner.PackTest do
       {{:ok, _}, chunks} = packed(from)
 
       {%{"ok" => true, "held" => true} = got, _} =
-        unpacked(chunks, %{"kind" => "folder", "path" => dst, "attach" => attach},
+        received(chunks, %{"kind" => "folder", "path" => dst, "attach" => attach},
           move: "h1",
-          id: "h1-1",
-          hold: true
+          part: "h1-1"
         )
 
       refs = git(there, ~w(for-each-ref))
@@ -674,14 +812,43 @@ defmodule LoopyardRunner.PackTest do
       part = got |> Map.take(~w(files bytes sha)) |> Map.put("id", "h1-1")
       gone = %{"id" => "h1-2", "files" => 1, "bytes" => 1, "sha" => "00"}
 
-      # Another part is missing: nothing is registered, nothing is left.
+      # Another part is missing: nothing is registered, and this one waits.
       assert %{"ok" => false} = Pack.ask("place", %{"move" => "h1", "units" => [part, gone]})
       refute File.exists?(dst)
       refute File.exists?(Path.join(there, ".git/worktrees"))
       assert git(there, ~w(for-each-ref)) == refs
+      assert %{"ok" => true} = Pack.ask("place", %{"move" => "h1", "units" => [part]})
+      assert git(there, ~w(worktree list)) =~ dst
+    end
 
-      assert Path.wildcard(Path.join(ctx.tmp, "may/**/.loopyard-arriving-*"), match_dot: true) ==
-               []
+    test "a runner stopped as it registered it: that is undone, and it goes on from what is there",
+         ctx do
+      there = elsewhere(ctx)
+      before = seen(ctx.tree)
+      refs = git(there, ~w(for-each-ref))
+      dst = Path.join(ctx.tmp, "may/a-two/shop-feature")
+      {_, _, _, result} = join(ctx, there, dst, move: "again")
+      assert result["ok"]
+      # As it was before the runner had written down that it was done.
+      ledger = Path.join(ctx.tmp, "state/moves/again.json")
+      listed = JSON.decode!(File.read!(ledger))
+      [temp] = listed["temps"]
+
+      File.write!(
+        ledger,
+        JSON.encode!(Map.merge(listed, %{"answer" => nil, "putting" => [[temp, dst]]}))
+      )
+
+      assert :ok = Pack.sweep()
+      refute File.exists?(dst)
+      assert File.dir?(temp)
+      assert git(there, ~w(for-each-ref)) == refs
+      assert git(there, ~w(worktree list)) |> String.split("\n", trim: true) |> length() == 1
+
+      {_, _, _, result} = join(ctx, there, dst, move: "again", again: true)
+      assert result["ok"]
+      assert seen(dst) == before
+      assert git(there, ~w(worktree list)) |> String.split("\n", trim: true) |> length() == 2
     end
 
     test "its branch checked out there already: said before anything is sent, and refused if it happens meanwhile",
@@ -704,9 +871,6 @@ defmodule LoopyardRunner.PackTest do
       assert %{"ok" => false, "why" => "Branch feature is checked out at" <> _} = result
       refute File.exists?(dst)
       refute File.exists?(Path.join(there, ".git/worktrees"))
-
-      assert Path.wildcard(Path.join(ctx.tmp, "may/**/.loopyard-arriving-*"), match_dot: true) ==
-               []
     end
 
     test "its branch there has other commits: it does not continue it, and is not put over it",
@@ -922,10 +1086,14 @@ defmodule LoopyardRunner.PackTest do
       deep = Path.join(ctx.tmp, "may/there/a/b/dst")
 
       assert {%{"ok" => true}, _} =
-               unpacked(chunks, %{"kind" => "folder", "path" => ctx.dst}, move: "m1")
+               received(chunks, %{"kind" => "folder", "path" => ctx.dst}, move: "m1", part: "a")
 
-      assert {%{"ok" => true}, _} =
-               unpacked(chunks, %{"kind" => "folder", "path" => deep}, move: "m1")
+      assert {%{"ok" => true} = got, _} =
+               received(chunks, %{"kind" => "folder", "path" => deep}, move: "m1", part: "b")
+
+      got = Map.take(got, ~w(files bytes sha))
+      parts = for id <- ["a", "b"], do: Map.put(got, "id", id)
+      assert %{"ok" => true} = Pack.ask("place", %{"move" => "m1", "units" => parts})
 
       assert File.exists?(Path.join(deep, "f"))
 
@@ -949,13 +1117,197 @@ defmodule LoopyardRunner.PackTest do
       assert File.exists?(Path.join(ctx.dst, "f"))
     end
 
-    test "a runner that stopped part-way through a pack clears what it had written as it starts",
+    test "asked for twice (the first answer was lost), it says the same and does nothing more",
          ctx do
-      temp = Path.join(ctx.tmp, "may/.loopyard-arriving-s1")
-      write(temp, "half", "h")
-      Pack.note("m3", "temps", [temp])
+      write(ctx.src, "f", "x")
+      {{:ok, _}, chunks} = packed(%{"kind" => "folder", "path" => ctx.src})
+      {got, _} = received(chunks, %{"kind" => "folder", "path" => ctx.dst})
+      assert %{"ok" => true} = answer = put_there(got)
+      write(ctx.dst, "since", "its agent works there")
+      assert put_there(got) == answer
+      # So does a runner that started since.
       assert :ok = Pack.sweep()
-      refute File.exists?(temp)
+      assert put_there(got) == answer
+      assert Enum.sort(File.ls!(ctx.dst)) == ["f", "since"]
+    end
+  end
+
+  describe "a pack that goes on" do
+    setup ctx do
+      for n <- 1..400,
+          do: write(ctx.src, "d#{rem(n, 7)}/f#{n}", :crypto.strong_rand_bytes(4_000))
+
+      File.ln_s!("d1", Path.join(ctx.src, "link"))
+      File.mkdir_p!(Path.join(ctx.src, "nothing/in/it"))
+      write(ctx.src, "empty", "")
+      File.chmod!(Path.join(ctx.src, "d3"), 0o500)
+      on_exit(fn -> System.cmd("chmod", ["-R", "u+rwX", ctx.tmp]) end)
+      :ok
+    end
+
+    defp arriving(ctx) do
+      [temp] = leftovers(ctx.tmp)
+      temp
+    end
+
+    test "gets only what had not arrived, however often it is cut", ctx do
+      {cut, had, first} = between(ctx.src, ctx.dst, cut_after: 700_000)
+      assert %{"ok" => false, "cut" => _} = cut
+      # Only the link and the empty file, which are made from the list.
+      assert %{"have" => [[400, 400]], "parts" => []} = had
+      assert first > 700_000
+      refute File.exists?(ctx.dst)
+
+      {%{"ok" => false}, %{"have" => [[0, last] | _]}, _} =
+        between(ctx.src, ctx.dst, cut_after: 500_000)
+
+      assert last in 100..250
+
+      {got, %{"have" => [[0, more] | _]}, rest} = between(ctx.src, ctx.dst)
+      assert %{"ok" => true, "files" => 402} = got
+      assert more > last
+      assert rest < 1_000_000
+      assert %{"ok" => true} = put_there(got)
+      assert listing(ctx.dst) == listing(ctx.src)
+      assert leftovers(ctx.tmp) == []
+    end
+
+    test "trusts nothing of what lies there: changed, half-written, odd or replaced by a link",
+         ctx do
+      {%{"ok" => true}, _, _} = between(ctx.src, ctx.dst)
+      temp = arriving(ctx)
+      outside = write(ctx.tmp, "outside", "mine")
+      path = &Path.join(temp, &1)
+      # The same size and time, other bytes.
+      %{mtime: at} = File.stat!(path.("d1/f1"))
+      File.write!(path.("d1/f1"), :binary.copy("z", 4_000))
+      File.touch!(path.("d1/f1"), at)
+      File.write!(path.("d2/f2"), "half")
+      File.rm!(path.("d4/f4"))
+      File.ln_s!(outside, path.("d4/f4"))
+      File.rm_rf!(path.("d5"))
+      File.ln_s!(ctx.tmp, path.("d5"))
+      File.mkdir_p!(path.("not/listed"))
+      File.write!(path.("not/listed/f"), "x")
+      File.rm!(path.("link"))
+      File.ln_s!("/etc", path.("link"))
+      File.chmod!(path.("d6/f6"), 0o777)
+      # Changed there since, and gone from there.
+      write(ctx.src, "d0/f7", "changed since")
+      File.rm!(Path.join(ctx.src, "d0/f14"))
+
+      {got, had, _} = between(ctx.src, ctx.dst)
+      assert %{"ok" => true, "files" => 401} = got
+      kept = had["have"] |> Enum.map(fn [from, to] -> to - from + 1 end) |> Enum.sum()
+      # 401 with the link, 400 files: all but f1, f2, f4, f7 and d5's.
+      assert kept == 399 - 3 - 1 - length(File.ls!(Path.join(ctx.src, "d5"))) + 1
+      assert %{"ok" => true} = put_there(got)
+      assert listing(ctx.dst) == listing(ctx.src)
+      assert File.read!(outside) == "mine"
+    end
+
+    test "goes on inside a large file where that begins as it does, and from its start where not",
+         ctx do
+      big = :crypto.strong_rand_bytes(30_000_000)
+      write(ctx.src, "a-big", big)
+      {%{"ok" => false}, _, _} = between(ctx.src, ctx.dst, cut_after: 20_000_000)
+      half = File.stat!(Path.join(arriving(ctx), "a-big")).size
+      assert half in 15_000_000..20_000_000
+      kept = File.read!(Path.join(arriving(ctx), "a-big"))
+
+      {%{"ok" => false}, %{"parts" => [[0, ^half, _]]}, sent} =
+        between(ctx.src, ctx.dst, cut_after: 1_000_000)
+
+      assert sent < 1_200_000
+
+      # The last of it never reached the disk.
+      File.write!(Path.join(arriving(ctx), "a-big"), [
+        binary_part(kept, 0, 15_000_000),
+        <<0::size(8_000)>>
+      ])
+
+      {%{"ok" => true} = got, %{"parts" => [[0, 15_001_000, _]]}, sent} =
+        between(ctx.src, ctx.dst)
+
+      assert sent > 30_000_000
+      assert %{"ok" => true} = put_there(got)
+      assert listing(ctx.dst) == listing(ctx.src)
+    end
+
+    test "to another place on this machine, what was in the first is not left", ctx do
+      {%{"ok" => false}, _, _} = between(ctx.src, ctx.dst, cut_after: 700_000)
+      # Beside the first one it is the same folder that waits.
+      beside = Path.join(Path.dirname(ctx.dst), "other")
+
+      {%{"ok" => false}, %{"have" => [[0, _] | _]}, _} =
+        between(ctx.src, beside, cut_after: 700_000)
+
+      assert Pack.arrived("t") > 700_000
+
+      elsewhere = Path.join(ctx.tmp, "may/elsewhere/dst")
+      {%{"ok" => true} = got, %{"have" => [[400, 400]]}, _} = between(ctx.src, elsewhere)
+      assert %{"ok" => true} = put_there(got)
+      assert leftovers(ctx.tmp) == []
+      assert %{"ok" => true} = Pack.ask("settle", %{"move" => "t"})
+      assert listing(elsewhere) == listing(ctx.src)
+    end
+
+    test "what arrived stays through a runner's restart, for a day", ctx do
+      {%{"ok" => false}, _, _} = between(ctx.src, ctx.dst, cut_after: 700_000)
+      ledger = Path.join(ctx.tmp, "state/moves/t.json")
+      assert :ok = Pack.sweep()
+      assert [_] = leftovers(ctx.tmp)
+
+      File.touch!(ledger, System.os_time(:second) - 80_000)
+      assert :ok = Pack.sweep()
+      assert [_] = leftovers(ctx.tmp)
+
+      File.touch!(ledger, System.os_time(:second) - 90_000)
+      assert :ok = Pack.sweep()
+      assert leftovers(ctx.tmp) == []
+      refute File.exists?(ledger)
+      refute File.exists?(Path.dirname(ctx.dst))
+    end
+
+    test "a machine that is taken away keeps none of it, however new", ctx do
+      {%{"ok" => false}, _, _} = between(ctx.src, ctx.dst, cut_after: 700_000)
+      assert :ok = Pack.sweep(wait: 5_000)
+      assert leftovers(ctx.tmp) == []
+      assert Pack.Away.left() == []
+    end
+
+    test "a disk that fills up as it goes on leaves nothing at all of the move", ctx do
+      {%{"ok" => false}, _, _} = between(ctx.src, ctx.dst, cut_after: 700_000)
+      {got, _, _} = between(ctx.src, ctx.dst, driver: Full)
+      assert %{"ok" => false, "cleared" => true} = got
+      refute File.exists?(ctx.dst)
+      assert leftovers(ctx.tmp) == []
+      assert Path.wildcard(Path.join(ctx.tmp, "state/moves/*.json")) == []
+    end
+
+    test "a runner stopped as it put things in place takes them out again, and it goes on from there",
+         ctx do
+      {%{"ok" => true} = got, _, _} = between(ctx.src, ctx.dst)
+      temp = arriving(ctx)
+      # As `commit/2` leaves it, stopped right after the rename.
+      Pack.note("t", "putting", [[temp, ctx.dst]])
+      File.rename!(temp, ctx.dst)
+      assert :ok = Pack.sweep()
+      refute File.exists?(ctx.dst)
+      assert arriving(ctx) == temp
+      assert %{"ok" => true} = put_there(got)
+      assert listing(ctx.dst) == listing(ctx.src)
+    end
+
+    test "a folder a runner from before had finished is never touched", ctx do
+      write(ctx.dst, "work", "its agent's")
+      Pack.note("old", "placed", [ctx.dst])
+      ledger = Path.join(ctx.tmp, "state/moves/old.json")
+      # As that runner wrote it.
+      File.write!(ledger, JSON.encode!(%{"temps" => [], "held" => [], "placed" => [ctx.dst]}))
+      File.touch!(ledger, System.os_time(:second) - 900_000)
+      assert :ok = Pack.sweep()
+      assert File.read!(Path.join(ctx.dst, "work")) == "its agent's"
     end
   end
 
@@ -984,15 +1336,16 @@ defmodule LoopyardRunner.PackTest do
     end
 
     defp held(chunks, unit, id, move) do
-      {%{"ok" => true, "held" => true} = got, _} =
-        unpacked(chunks, unit, move: move, id: id, hold: true)
+      {%{"ok" => true, "held" => true} = got, _} = received(chunks, unit, move: move, part: id)
 
       got |> Map.take(~w(files bytes sha)) |> Map.put("id", id)
     end
 
-    defp none_there(ctx) do
+    # Nothing is in place; and nothing is left once the move is given up.
+    defp none_there(ctx, move) do
       refute File.exists?(ctx.dst)
       refute File.exists?(ctx.record_at)
+      Pack.ask("discard", %{"move" => move})
       assert Path.wildcard(Path.join(ctx.tmp, "**/.loopyard-arriving-*"), match_dot: true) == []
     end
 
@@ -1011,7 +1364,7 @@ defmodule LoopyardRunner.PackTest do
       assert Path.wildcard(Path.join(ctx.tmp, "**/.loopyard-arriving-*"), match_dot: true) == []
       # And all of it goes again if the move is put back after all.
       assert %{"ok" => true} = Pack.ask("discard", %{"move" => "p1"})
-      none_there(ctx)
+      none_there(ctx, "p1")
     end
 
     test "a part that never arrived fails all of it: nothing is put in place", ctx do
@@ -1029,7 +1382,7 @@ defmodule LoopyardRunner.PackTest do
                Pack.ask("place", %{"move" => "p2", "units" => [a, missing]})
 
       assert why =~ "is not here (the session record)"
-      none_there(ctx)
+      none_there(ctx, "p2")
     end
 
     test "a part that is not the one that was sent fails all of it", ctx do
@@ -1039,7 +1392,7 @@ defmodule LoopyardRunner.PackTest do
       assert %{"ok" => false, "why" => "A part of it is not what was sent" <> _} =
                Pack.ask("place", %{"move" => "p3", "units" => [a, %{b | "sha" => "00"}]})
 
-      none_there(ctx)
+      none_there(ctx, "p3")
     end
 
     test "a part changed on the disk while it waited fails all of it", ctx do
@@ -1053,10 +1406,10 @@ defmodule LoopyardRunner.PackTest do
 
       File.rm!(Path.join(temp, "sess-1.jsonl"))
 
-      assert %{"ok" => false, "why" => "What was written is not all there" <> _} =
+      assert %{"ok" => false, "again" => true, "why" => "What was written is not all there" <> _} =
                Pack.ask("place", %{"move" => "p4", "units" => [a, b]})
 
-      none_there(ctx)
+      none_there(ctx, "p4")
     end
 
     test "the last part failing to go where it belongs takes the first away again", ctx do
@@ -1069,15 +1422,27 @@ defmodule LoopyardRunner.PackTest do
                Pack.ask("place", %{"move" => "p5", "units" => [a, b]})
 
       refute File.exists?(ctx.dst)
-      assert File.read!(Path.dirname(ctx.record_at)) == "in the way"
+      # Both wait again, and go once the way is clear. (The record was made
+      # to say its new path, so it is asked for again.)
+      File.rm!(Path.dirname(ctx.record_at))
+
+      assert %{"ok" => false, "again" => true} =
+               Pack.ask("place", %{"move" => "p5", "units" => [a, b]})
+
+      b = held(ctx.record, ctx.there, "p5-2", "p5")
+      assert %{"ok" => true} = Pack.ask("place", %{"move" => "p5", "units" => [a, b]})
+      assert File.read!(ctx.record_at) =~ JSON.encode!(ctx.dst)
       assert Path.wildcard(Path.join(ctx.tmp, "**/.loopyard-arriving-*"), match_dot: true) == []
     end
 
-    test "a runner that restarted while parts waited has none of them: the move fails", ctx do
+    test "a runner that restarted while parts waited still has them", ctx do
       a = held(ctx.folder, %{"kind" => "folder", "path" => ctx.dst}, "p6-1", "p6")
       assert :ok = Pack.sweep()
-      assert %{"ok" => false} = Pack.ask("place", %{"move" => "p6", "units" => [a]})
-      none_there(ctx)
+      assert %{"ok" => true} = Pack.ask("place", %{"move" => "p6", "units" => [a]})
+      assert File.read!(Path.join(ctx.dst, "f")) == "x"
+      none_there_after = Pack.ask("discard", %{"move" => "p6"})
+      assert %{"ok" => true, "removed" => 1} = none_there_after
+      none_there(ctx, "p6")
     end
   end
 end

@@ -260,6 +260,8 @@ defmodule LoopyardRunner.Link do
 
   def handle_info(:look_for_updates, state) do
     Process.send_after(self(), :look_for_updates, @look_ms)
+    # On the same hourly look: what arrived for a move that is not going on.
+    Task.start(fn -> LoopyardRunner.Pack.sweep() end)
     link = self()
 
     cond do

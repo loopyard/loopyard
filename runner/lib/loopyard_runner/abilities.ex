@@ -21,6 +21,10 @@ defmodule LoopyardRunner.Abilities do
   started without:
 
     * `"available"`: it opens one when the server asks;
+    * `"listed"`: the same, for `"pack"`, which says how it packs
+      (`LoopyardRunner.Pack.Format`). A server and a runner that do not pack
+      alike each take the other as needing its update, so no move is begun
+      between them;
     * `"off"`: a named port nothing listens on now (Screen Sharing turned
       off in System Settings). A stream is still taken to it, which looks
       again and refuses `:off` if it still is;
@@ -65,7 +69,10 @@ defmodule LoopyardRunner.Abilities do
       match?({:port, _}, way) ->
         MachinePort.state(name, elem(way, 1))
 
-      match?({:viewer, _}, way) or match?({:hold, _}, way) or match?({:pack, _}, way) ->
+      match?({:pack, _}, way) ->
+        if elem(way, 1).available?(), do: "listed", else: "unsupported"
+
+      match?({:viewer, _}, way) or match?({:hold, _}, way) ->
         if elem(way, 1).available?(), do: "available", else: "unsupported"
 
       way != nil and way.available?() ->
@@ -82,7 +89,7 @@ defmodule LoopyardRunner.Abilities do
   """
   def accept(name, id, params, link \\ LoopyardRunner.Link) do
     case offered()[name] do
-      said when said in ["available", "off"] ->
+      said when said in ["available", "listed", "off"] ->
         case ways()[name] do
           # Held while the runner runs, not opened.
           {:hold, _} -> {:refuse, :unsupported}

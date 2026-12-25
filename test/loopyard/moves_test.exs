@@ -331,7 +331,6 @@ defmodule Loopyard.MovesTest do
     assert Agents.get(agent.id).machine_id == ctx.machine.id
     assert Agents.get(agent.id).session_id == session
     eventually(fn -> not File.exists?(ctx.to) end, "the folder being taken away again")
-    assert arriving(ctx.tmp) == []
     assert File.read!(new) == "in the way"
   end
 
@@ -433,7 +432,6 @@ defmodule Loopyard.MovesTest do
     assert text =~ "it is still on #{ctx.machine.name}, as it was"
     assert Agents.get(agent.id).machine_id == ctx.machine.id
     assert File.ls!(ctx.to) == ["theirs.txt"]
-    assert arriving(ctx.tmp) == []
     assert listing(ctx.from) == before
     assert Moves.kept(agent.id) == nil
     assert Agents.view(agent.id).move.outcome |> elem(0) == :failed
@@ -620,8 +618,8 @@ defmodule Loopyard.MovesTest do
     assert Agents.get(agent.id).machine_id == ctx.machine.id
     refute File.exists?(ctx.to)
 
-    # A server that stops while a move is being carried: the agent's server
-    # finds the move on disk as it comes back, and puts it back.
+    # A server that stops before the agent had ended for its move: nothing
+    # had changed, and the agent's server says so as it comes back.
     Moves.keep(agent.id, plan, "carrying")
     [{pid, _}] = Registry.lookup(Loopyard.Agents.Registry, agent.id)
     ref = Process.monitor(pid)
@@ -635,11 +633,73 @@ defmodule Loopyard.MovesTest do
 
     assert Moves.kept(agent.id) == nil
     assert Agents.get(agent.id).machine_id == ctx.machine.id
+  end
 
-    eventually(
-      fn -> [ctx.second.id, plan["id"]] not in Moves.owed() end,
-      "the new machine having taken away what was owed"
-    )
+  test "a server that stops while the folder is carried goes on with it as it comes back", ctx do
+    File.write!(Path.join(ctx.from, "big"), :crypto.strong_rand_bytes(60_000_000))
+    before = listing(ctx.from)
+    agent = moving_agent(ctx)
+    :ok = Agents.send_message(agent.id, "slow build")
+    eventually(fn -> match?([%{status: :running}], items(agent.id, :tool)) end, "a running tool")
+    session = Agents.get(agent.id).session_id
+    assert :ok = Agents.move_machine(agent.id, plan(agent, ctx), :now)
+
+    # The agent has ended for it, and some of it has arrived.
+    eventually(fn -> arriving(ctx.tmp) != [] end, "the folder on its way")
+
+    assert {%{"stopped" => %{"continue" => true, "was_running" => true}}, "carrying"} =
+             Moves.kept(agent.id)
+
+    [{pid, _}] = Registry.lookup(Loopyard.Agents.Registry, agent.id)
+    ref = Process.monitor(pid)
+    Process.exit(pid, :kill)
+    assert_receive {:DOWN, ^ref, _, _, _}
+
+    arrived(agent, ctx)
+    assert listing(ctx.to) == before
+    assert Agents.get(agent.id).session_id == session
+    # Its steps are there, and it is started to continue, as it would have been.
+    assert %{"stop" => :done, "place" => :done} = steps(agent.id)
+    assert Agents.get(agent.id).incarnation == 2
+    assert Agents.get(agent.id).arrival_note == nil
+    eventually(fn -> Moves.kept(agent.id) == nil end, "the kept move forgotten")
+  end
+
+  test "a server that stops when all of it is in place but has not kept that: it goes on, and it is moved once",
+       ctx do
+    agent = moving_agent(ctx)
+    :ok = Agents.send_message(agent.id, "hello")
+    eventually(fn -> phase(agent.id) == :ready end, "the agent being ready")
+    session = Agents.get(agent.id).session_id
+    plan = plan(agent, ctx)
+
+    # The whole move, but for the agent hearing of it.
+    Moves.start(plan, self())
+    id = plan["id"]
+    assert_receive {:move_event, ^id, {:done, _}}, 20_000
+    assert listing(ctx.to) == listing(ctx.from)
+    Agents.stop(agent.id)
+    eventually(fn -> phase(agent.id) == :idle end, "the agent stopped")
+
+    stopped = %{
+      "was_running" => true,
+      "continue" => false,
+      "mid_turn" => false,
+      "drained" => false,
+      "refused" => false,
+      "interrupted" => [],
+      "background" => [],
+      "times" => %{}
+    }
+
+    Moves.keep(agent.id, Map.put(plan, "stopped", stopped), "carrying")
+    [{pid, _}] = Registry.lookup(Loopyard.Agents.Registry, agent.id)
+    Process.exit(pid, :kill)
+
+    arrived(agent, ctx)
+    assert listing(ctx.to) == listing(ctx.from)
+    assert Agents.get(agent.id).session_id == session
+    eventually(fn -> arriving(ctx.tmp) == [] end, "nothing waiting there")
   end
 
   test "new runner code waits for a move, on either machine: it would cut the folder off", ctx do

@@ -140,7 +140,9 @@ defmodule LoopyardRunner.StreamEndTest do
 
     {:ok, sources} = Pack.sources(%{"kind" => "folder", "path" => src})
     {:ok, agent} = Agent.start_link(fn -> [] end)
-    {:ok, _} = Pack.pack(Posix, sources, fn bytes -> Agent.update(agent, &[&1, bytes]) end)
+    out = fn bytes -> Agent.update(agent, &[&1, bytes]) end
+    # To a machine that has nothing of it.
+    {:ok, _} = Pack.pack(Posix, sources, out, fn -> {:ok, ~s({"have":[],"parts":[]}\n)} end)
     IO.iodata_to_binary(Agent.get(agent, & &1))
   end
 
@@ -151,7 +153,7 @@ defmodule LoopyardRunner.StreamEndTest do
          "do" => "unpack",
          "unit" => %{"kind" => "folder", "path" => ctx.dst},
          "move" => "m1",
-         "hold" => true
+         "part" => "m1-1"
        }}
 
     Stream.open(ctx.peer, open, timeout: 5_000)
@@ -160,9 +162,11 @@ defmodule LoopyardRunner.StreamEndTest do
   defp under(ctx, what),
     do: Path.wildcard(Path.join(ctx.tmp, "may/**/.loopyard-#{what}-*"), match_dot: true)
 
-  # Nothing of it anywhere: not where it was written, not on its way out,
+  # The move is given up, and nothing of it is anywhere: not where it was written, not on its way out,
   # nor the folders made for it, nor anything still running.
   defp gone(ctx) do
+    Pack.ask("discard", %{"move" => "m1"})
+
     eventually(fn ->
       Pack.under_way() == 0 and under(ctx, "arriving") == [] and under(ctx, "leaving") == [] and
         not File.exists?(Path.join(ctx.tmp, "may/new"))
@@ -171,7 +175,7 @@ defmodule LoopyardRunner.StreamEndTest do
     assert Pack.Away.left() == []
   end
 
-  test "reset while it writes: the handler is stopped before the write is over, and still nothing is left",
+  test "reset while it writes: the handler is stopped before the write is over, and still it says how it ended",
        ctx do
     pack = pack_of(ctx, %{"a" => "one", "b" => "slow" <> String.duplicate("x", 100), "c" => "z"})
     {:ok, stream} = unpack(ctx, "m1-1")
@@ -216,6 +220,41 @@ defmodule LoopyardRunner.StreamEndTest do
     gone(ctx)
   end
 
+  test "asked for again after all of it was in place: it waits again, and only what differs is sent",
+       ctx do
+    files = %{"a" => "one", "d/b" => "two"}
+    {:ok, stream} = unpack(ctx, "m1-1")
+    :ok = Stream.send(stream, pack_of(ctx, files))
+    :ok = Stream.close(stream)
+    verdict = verdict(stream, "")
+    unit = verdict |> Map.take(~w(files bytes sha)) |> Map.put("id", "m1-1")
+    assert %{"ok" => true} = Pack.ask("place", %{"move" => "m1", "units" => [unit]})
+    assert File.read!(Path.join(ctx.dst, "d/b")) == "two"
+
+    # The mothership stopped before it had kept the answer, and begins again.
+    {:ok, stream} = unpack(ctx, "m1-1")
+    refute File.exists?(ctx.dst)
+    :ok = Stream.send(stream, pack_of(ctx, files))
+    assert had(stream, "") == [[0, 1]]
+    :ok = Stream.reset(stream, :stopped)
+    gone(ctx)
+  end
+
+  defp had(stream, text) do
+    case Regex.run(~r/"have":(\[.*?\]),"parts"/, text) do
+      [_, have] ->
+        JSON.decode!(have)
+
+      nil ->
+        {:ok, more} = Stream.recv(stream, 5_000)
+        had(stream, text <> more)
+    end
+  end
+
+  defp ended(stream) do
+    with {:ok, _} <- Stream.recv(stream, 5_000), do: ended(stream)
+  end
+
   defp verdict(stream, had) do
     case Stream.recv(stream, 10_000) do
       {:ok, bytes} -> verdict(stream, had <> bytes)
@@ -232,7 +271,7 @@ defmodule LoopyardRunner.StreamEndTest do
     assert %{"ok" => true} = Pack.ask("discard", %{"move" => "m1"})
     assert Pack.under_way() == 0
     gone(ctx)
-    assert {:error, {:reset, _}} = Stream.recv(stream, 5_000)
+    assert {:error, {:reset, _}} = ended(stream)
     assert Path.wildcard(Path.join(ctx.tmp, "state/moves/*.json")) == []
   end
 

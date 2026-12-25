@@ -110,13 +110,29 @@ defmodule Loopyard.MoveRealCliTest do
     ctx.log |> File.read!() |> String.split("\n", trim: true) |> List.last() |> Jason.decode!()
   end
 
+  # What a machine that has nothing of a folder answers to its list.
+  defp nothing, do: {:ok, ~s({"have":[],"parts":[]}\n)}
+
+  # Received and put in place, as a move of that one part.
+  defp put(place, input) do
+    got = Pack.unpack(Posix, place, input, fn _ -> :ok end, move: "cli", part: "cli-1")
+    assert %{"ok" => true} = got
+    part = got |> Map.take(~w(files bytes sha)) |> Map.put("id", "cli-1")
+    assert %{"ok" => true} = Pack.ask("place", %{"move" => "cli", "units" => [part]})
+    assert %{"ok" => true} = Pack.ask("settle", %{"move" => "cli"})
+    got
+  end
+
   # A unit packed as machine `from_home` and unpacked as machine `to_home`.
   defp carry(from_home, from, to_home, to) do
     Application.put_env(:loopyard_runner, :claude_dir, Path.join(from_home, ".claude"))
     Application.put_env(:loopyard_runner, :state_dir, Path.join(from_home, "runner"))
     {:ok, sources} = Pack.sources(from)
     {:ok, chunks} = Agent.start_link(fn -> [] end)
-    {:ok, sent} = Pack.pack(Posix, sources, fn bytes -> Agent.update(chunks, &[bytes | &1]) end)
+
+    {:ok, sent} =
+      Pack.pack(Posix, sources, &Agent.update(chunks, fn had -> [&1 | had] end), &nothing/0)
+
     {:ok, rest} = Agent.start_link(fn -> chunks |> Agent.get(& &1) |> Enum.reverse() end)
 
     input = fn ->
@@ -129,7 +145,7 @@ defmodule Loopyard.MoveRealCliTest do
     Application.put_env(:loopyard_runner, :claude_dir, Path.join(to_home, ".claude"))
     Application.put_env(:loopyard_runner, :state_dir, Path.join(to_home, "runner"))
     {:ok, place} = Pack.place(to)
-    assert %{"ok" => true} = got = Pack.unpack(Posix, place, input, fn _ -> :ok end)
+    got = put(place, input)
     assert got["files"] == sent.files and got["bytes"] == sent.bytes
     got
   end
@@ -200,7 +216,10 @@ defmodule Loopyard.MoveRealCliTest do
     Application.put_env(:loopyard_runner, :claude_dir, Path.join(one, ".claude"))
     {:ok, sources} = Pack.sources(%{"kind" => "folder", "path" => path})
     {:ok, chunks} = Agent.start_link(fn -> [] end)
-    {:ok, _} = Pack.pack(Posix, sources, fn bytes -> Agent.update(chunks, &[bytes | &1]) end)
+
+    {:ok, _} =
+      Pack.pack(Posix, sources, &Agent.update(chunks, fn had -> [&1 | had] end), &nothing/0)
+
     File.rename!(path, path <> "-on-the-old-machine")
     {:ok, rest} = Agent.start_link(fn -> chunks |> Agent.get(& &1) |> Enum.reverse() end)
 
@@ -212,7 +231,7 @@ defmodule Loopyard.MoveRealCliTest do
     end
 
     {:ok, place} = Pack.place(%{"kind" => "folder", "path" => path})
-    assert %{"ok" => true} = Pack.unpack(Posix, place, input, fn _ -> :ok end)
+    put(place, input)
     carry(one, session(id, path), two, session(id, path, path))
 
     second = turn(ctx, two, path, "what was the word", id)

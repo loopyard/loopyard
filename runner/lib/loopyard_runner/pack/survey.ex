@@ -219,8 +219,11 @@ defmodule LoopyardRunner.Pack.Survey do
   the folder itself). Says whether the start folder is inside the folders
   agents may start in, how much room the disk has, and for each unit
   whether something is in its place already, with a free name beside it.
+  `"move"`, a move that did not get to its end, is how `"arrived"` counts what
+  is here of it.
   """
-  def room(%{"start" => start, "units" => units}) when is_binary(start) and is_list(units) do
+  def room(%{"start" => start, "units" => units} = params)
+      when is_binary(start) and is_list(units) do
     driver = Pack.driver()
 
     if driver == nil or Path.type(start) != :absolute do
@@ -234,6 +237,7 @@ defmodule LoopyardRunner.Pack.Survey do
         "inside" => inside?,
         "there" => File.dir?(start),
         "free" => driver.free(start),
+        "arrived" => if(is_binary(params["move"]), do: Pack.arrived(params["move"]), else: 0),
         "roots" => LoopyardRunner.roots() || [],
         "home" => System.user_home(),
         "units" =>

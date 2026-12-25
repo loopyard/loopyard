@@ -411,9 +411,10 @@ defmodule LoopyardRunner.Pack.Git do
   folder as it was sent, with the bundle and the staged objects in it.
   Answers `%{placed: [the folder made in the repository], refs: [the
   branch as it was changed]}`; throws `{:stop, text}` with nothing
-  registered when it cannot be done.
+  registered when it cannot be done. `note` hears the same of what is about
+  to be registered, before it is.
   """
-  def attach(temp, dst, %{"repo" => repo, "head" => head} = attach) do
+  def attach(temp, dst, %{"repo" => repo, "head" => head} = attach, note) do
     own = Path.join(temp, ".git")
     branch = attach["branch"]
     stop = fn text -> throw({:stop, text}) end
@@ -461,8 +462,10 @@ defmodule LoopyardRunner.Pack.Git do
       do: stop.("The commit it stands on did not arrive in #{repo}.")
 
     # Registered from here: undone if anything after it fails.
-    refs = if is_binary(branch), do: branch(repo, branch, head, stop), else: []
     admin = free(Path.join([repo, ".git", "worktrees"]), Path.basename(dst))
+    refs = if is_binary(branch), do: branch(repo, branch, head), else: []
+    note.(%{placed: [admin], refs: refs})
+    for ref <- refs, do: move_ref(ref, branch, stop)
 
     try do
       File.write!(Path.join(own, "commondir"), "../..\n")
@@ -480,29 +483,29 @@ defmodule LoopyardRunner.Pack.Git do
 
   # The branch there: made if it is not, moved up if it is behind, left
   # if it is where the worktree stands. Anything else is not continued.
-  defp branch(repo, branch, head, stop) do
+  defp branch(repo, branch, head) do
     ref = "refs/heads/" <> branch
 
     case at(repo, ref) do
-      nil ->
-        case out(repo, ["update-ref", ref, head, ""]) do
-          {:ok, _} -> [%{"repo" => repo, "ref" => ref, "old" => "", "new" => head}]
-          {:error, why} -> stop.("Branch #{branch} could not be made there (#{brief(why)}).")
-        end
+      ^head -> []
+      old -> [%{"repo" => repo, "ref" => ref, "old" => old || "", "new" => head}]
+    end
+  end
 
-      ^head ->
-        []
+  defp move_ref(%{"repo" => repo, "ref" => ref, "old" => "", "new" => head}, branch, stop) do
+    with {:error, why} <- out(repo, ["update-ref", ref, head, ""]),
+         do: stop.("Branch #{branch} could not be made there (#{brief(why)}).")
+  end
 
-      old ->
-        with {:ok, _} <- out(repo, ["merge-base", "--is-ancestor", old, head]),
-             {:ok, _} <- out(repo, ["update-ref", ref, head, old]) do
-          [%{"repo" => repo, "ref" => ref, "old" => old, "new" => head}]
-        else
-          _ ->
-            stop.(
-              "Branch #{branch} there has commits this worktree does not have, so it cannot take its place."
-            )
-        end
+  defp move_ref(%{"repo" => repo, "ref" => ref, "old" => old, "new" => head}, branch, stop) do
+    with {:ok, _} <- out(repo, ["merge-base", "--is-ancestor", old, head]),
+         {:ok, _} <- out(repo, ["update-ref", ref, head, old]) do
+      :ok
+    else
+      _ ->
+        stop.(
+          "Branch #{branch} there has commits this worktree does not have, so it cannot take its place."
+        )
     end
   end
 

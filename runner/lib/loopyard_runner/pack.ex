@@ -23,18 +23,21 @@ defmodule LoopyardRunner.Pack do
     * `"files"`: the files a person attached for one owner
       (`LoopyardRunner.Files`).
 
-  Unpacking is all or nothing. A pack is written into a new folder beside
-  where it is to go, on the same disk; only when the whole of it came,
-  with the count, size and hash its sender put at its end
-  (`LoopyardRunner.Pack.Format`), is that folder renamed into place, in
-  one step. Anything else (a cut stream, a wrong byte, a full disk) takes
-  what was written out of the way at once, says so, and then removes it
-  (`LoopyardRunner.Pack.Away`), leaving the machine as it was. It never unpacks over
-  a folder that holds something. What a move put in place is written down
-  (`note/3`), so a move that fails later takes it away again
-  (`discard/1`).
+  A move is all or nothing. A pack is written into a new folder beside
+  where it is to go, on the same disk (`.loopyard-arriving-<part>`), and
+  waits there, checked against the list its sender made
+  (`LoopyardRunner.Pack.Receiver`), until every part of the move is here;
+  only then are the folders renamed into place, together (`commit/2`). It
+  never unpacks over a folder that holds something.
 
-  A pack is refused an entry that is absolute or has `..` in it. A link
+  A link that drops, or a runner that stops, ends the stream and not the
+  move: what arrived stays where it was written, and the same part asked
+  for again gets only the rest (`LoopyardRunner.Pack.Sender`). A move that is
+  not going on is taken away, by the mothership (`discard/1`), when the disk
+  is full, or a day after anything of it last came (`sweep/1`). What a
+  move has here is written down for that (`note/3`).
+
+  A pack is refused a name that is absolute or has `..` in it. A link
   that points outside the folder is not made; it is named in the answer.
 
   A file that changes while it is being packed stops the pack, saying
@@ -43,21 +46,21 @@ defmodule LoopyardRunner.Pack do
   ## Whose process it is
 
   Tether stops a stream's handler: at once when its connection ends, and
-  five seconds after a reset. It is killed, so it can clear up nothing. So neither packing nor unpacking is done in it. Each runs in a
+  five seconds after a reset. It is killed, so it can clear up nothing. So
+  neither packing nor unpacking is done in it. Each runs in a
   process of this runner's (`apart/2`), which hears of the stream's end from
   its next read or write and clears up in its own time; the handler only
   waits to be told how it ended.
   """
 
   alias LoopyardRunner.{Files, Roots}
-  alias LoopyardRunner.Pack.{Away, Format}
+  alias LoopyardRunner.Pack.{Away, Format, Receiver, Sender}
 
   require Logger
 
   @chunk 262_144
-  @send 65_536
-  @tick_ms 300
-  @held {__MODULE__, :held}
+  # How long what arrived is kept for a move that is not going on.
+  @keep_s 86_400
 
   @doc "The driver this system packs with, or nil (`LoopyardRunner.Systems`)."
   def driver do
@@ -80,12 +83,13 @@ defmodule LoopyardRunner.Pack do
        fn stream ->
          note = fn progress -> GenServer.cast(link, {:push, {:packed, id, progress}}) end
          out = fn bytes -> Tether.Stream.send(stream, bytes, :infinity) end
+         input = fn -> Tether.Stream.recv(stream, :infinity) end
 
          apart(stream, fn _handler ->
            carrying(%{what: :pack, id: id})
 
            try do
-             pack(driver, sources, out, note)
+             pack(driver, sources, out, input, note)
            after
              __MODULE__.Git.clean(sources)
            end
@@ -96,18 +100,25 @@ defmodule LoopyardRunner.Pack do
     end
   end
 
-  def accept(id, %{"do" => "unpack", "unit" => unit} = params, link) when is_map(unit) do
+  def accept(
+        id,
+        %{"do" => "unpack", "unit" => unit, "move" => move, "part" => part} = params,
+        link
+      )
+      when is_map(unit) and is_binary(move) and is_binary(part) do
+    # All of it was in place, and the mothership never came to hear or to keep
+    # that: it is not where it goes until it is told to be.
+    locked(move, fn -> if listed(move)["answer"], do: put_back(move) end)
+
     with {:ok, driver} <- driver?(), {:ok, place} <- place(unit) do
       {:accept,
        fn stream ->
-         # Asked for again (a move made again at once): nobody writes to
-         # the one before any more.
-         stop(&(&1.id == id))
+         # Asked for again: nobody writes to the one before any more.
+         stop(&(&1.part == part))
          input = fn -> Tether.Stream.recv(stream, :infinity) end
 
          apart(stream, fn handler ->
-           hold = params["hold"] == true
-           carrying(%{what: :unpack, id: id, move: params["move"], hold: hold, temp: nil})
+           carrying(%{what: :unpack, id: id, move: move, part: part})
 
            # How it ended is said twice: down the stream, and as a note
            # beside it, since a stream both ends have finished with can be
@@ -121,8 +132,7 @@ defmodule LoopyardRunner.Pack do
              said
            end
 
-           opts = [id: id, move: params["move"], max: params["max"], hold: hold]
-           unpack(driver, place, input, say, opts)
+           unpack(driver, place, input, say, move: move, part: part, max: params["max"])
          end)
        end}
     else
@@ -174,35 +184,23 @@ defmodule LoopyardRunner.Pack do
     :ok
   end
 
-  # Where this process writes, for `stop/1` to take away; nothing for one
-  # that no stream carries.
-  defp writing(temp, made) do
-    Registry.update_value(LoopyardRunner.Registry, {:pack, self()}, &%{&1 | temp: {temp, made}})
-    :ok
-  end
-
-  # Ends every unpacking `which?` says yes to, and takes away what it had
-  # written. Neither is there any more when this returns.
+  # Ends every unpacking `which?` says yes to. None writes any more when
+  # this returns; what they had written stays.
   defp stop(which?) do
     LoopyardRunner.Registry
     |> Registry.select([{{{:pack, :"$1"}, :_, :"$2"}, [], [{{:"$1", :"$2"}}]}])
     |> Enum.filter(fn {_pid, what} -> what.what == :unpack and which?.(what) end)
-    |> Enum.map(fn {pid, what} ->
+    |> Enum.map(fn {pid, _what} ->
       ref = Process.monitor(pid)
-      # One that puts what came in place itself is let finish: stopped
-      # part-way, that would be neither here nor there. (A mothership from
-      # before `hold` asks for that.) Its stream has ended, so it soon has.
-      if what.hold, do: Process.exit(pid, :kill)
-      {pid, ref, what}
+      Process.exit(pid, :kill)
+      ref
     end)
-    |> Enum.each(fn {_pid, ref, what} ->
+    |> Enum.each(fn ref ->
       receive do
         {:DOWN, ^ref, _, _, _} -> :ok
       after
         60_000 -> :ok
       end
-
-      with {temp, made} when what.hold <- what.temp, do: clear(temp, made)
     end)
   end
 
@@ -521,142 +519,8 @@ defmodule LoopyardRunner.Pack do
 
   # --- packing ---
 
-  @doc """
-  Pack `sources` and hand the bytes to `out` (`:ok`, or `{:error, _}` to
-  stop). `note` hears how far it has got. `{:ok, %{files:, bytes:,
-  left:}}`, or `{:error, text}` after saying so in the pack itself, so the
-  other end knows it is no whole pack.
-  """
-  def pack(driver, sources, out, note \\ fn _ -> :ok end) do
-    z = :zlib.open()
-    :ok = :zlib.deflateInit(z, 1)
-    Process.put(@held, {[], 0})
-
-    s = %{
-      z: z,
-      out: out,
-      sha: :crypto.hash_init(:sha256),
-      note: note,
-      at: now()
-    }
-
-    s = emit(s, Format.magic())
-
-    try do
-      {s, files, bytes, left} =
-        walk(driver, sources, {s, 0, 0, []}, fn
-          {:dir, name, stat}, {s, files, bytes, left} ->
-            {emit(s, Format.dir(name, stat.mode, stat.mtime)), files, bytes, left}
-
-          {:file, name, stat, from}, {s, files, bytes, left} ->
-            s = emit(s, Format.file(name, stat.mode, stat.mtime, stat.size))
-            s = body(driver, s, name, stat, from)
-            {tell(s, files + 1, bytes + stat.size), files + 1, bytes + stat.size, left}
-
-          {:link, name, target, stat}, {s, files, bytes, left} ->
-            {emit(s, Format.link(name, target, stat.mtime)), files + 1, bytes, left}
-
-          {:left, name}, {s, files, bytes, left} ->
-            {s, files, bytes, [name | left]}
-        end)
-
-      sha = :crypto.hash_final(s.sha)
-
-      hold(s, :zlib.deflate(z, Format.finish(files, bytes, sha), :finish))
-      flush(s)
-      left = Enum.reverse(left)
-      note.(%{"progress" => %{"files" => files, "bytes" => bytes, "done" => true}})
-      {:ok, %{files: files, bytes: bytes, left: left, sha: sha}}
-    catch
-      {:stop, text} ->
-        # Said in the pack, so its reader knows why it is not whole.
-        try do
-          hold(s, :zlib.deflate(z, Format.stop(text), :finish))
-          flush(s)
-        catch
-          _ -> :ok
-        end
-
-        {:error, text}
-
-      {:out, _why} ->
-        {:error, "The link ended while it was being sent."}
-    after
-      :zlib.close(z)
-    end
-  end
-
-  defp body(_driver, s, _name, _stat, {:bytes, bytes}), do: emit(s, bytes)
-
-  defp body(driver, s, name, stat, path) do
-    case File.open(path, [:read, :raw, :binary]) do
-      {:ok, io} ->
-        try do
-          s = copy(s, io, stat.size, name)
-
-          # The same file as when its size was written ahead of it.
-          case driver.lstat(path) do
-            {:ok, %{size: size, mtime: mtime}} when size == stat.size and mtime == stat.mtime -> s
-            _ -> throw({:stop, "#{name} changed while it was being packed."})
-          end
-        after
-          File.close(io)
-        end
-
-      {:error, why} ->
-        throw({:stop, "#{name} could not be read (#{why})."})
-    end
-  end
-
-  defp copy(s, _io, 0, _name), do: s
-
-  defp copy(s, io, left, name) do
-    case :file.read(io, min(left, @chunk)) do
-      {:ok, bytes} -> copy(emit(s, bytes), io, left - byte_size(bytes), name)
-      _ -> throw({:stop, "#{name} changed while it was being packed."})
-    end
-  end
-
-  # What is compressed and not yet sent is held by the process, not in
-  # `s`: a pack that stops part-way still sends what came before, in order.
-  defp emit(s, data) do
-    sha = :crypto.hash_update(s.sha, data)
-    hold(s, :zlib.deflate(s.z, data))
-    %{s | sha: sha}
-  end
-
-  defp hold(s, packed) do
-    {held, size} = Process.get(@held, {[], 0})
-    size = size + IO.iodata_length(packed)
-    Process.put(@held, {[held, packed], size})
-    if size >= @send, do: flush(s)
-    s
-  end
-
-  defp flush(s) do
-    {held, _size} = Process.get(@held, {[], 0})
-    Process.put(@held, {[], 0})
-
-    case IO.iodata_to_binary(held) do
-      "" ->
-        s
-
-      bytes ->
-        case s.out.(bytes) do
-          :ok -> s
-          {:error, why} -> throw({:out, why})
-        end
-    end
-  end
-
-  defp tell(s, files, bytes) do
-    if now() - s.at >= @tick_ms do
-      s.note.(%{"progress" => %{"files" => files, "bytes" => bytes}})
-      %{s | at: now()}
-    else
-      s
-    end
-  end
+  @doc "Pack `sources` (`LoopyardRunner.Pack.Sender.pack/5`)."
+  defdelegate pack(driver, sources, out, input, note \\ fn _ -> :ok end), to: Sender
 
   # --- where a pack goes ---
 
@@ -717,97 +581,74 @@ defmodule LoopyardRunner.Pack do
   # --- unpacking ---
 
   @doc """
-  Unpack what `input` gives (`{:ok, bytes}`, `:eof` or `{:error, _}`) at
-  `place`, telling `say` where it has got to (`%{"at" => ...}`) and at the
-  end `%{"ok" => true, ...}` or `%{"ok" => false, "why" => text}`. Answers
-  the same last map. Nothing is in place unless it answers ok; what was
-  written is out of the way before it says so, and removed after.
+  Unpack what `input` gives (`{:ok, bytes}`, `:eof` or `{:error, _}`) as
+  part `:part` of move `:move`, to go to `place` once every part is here
+  (`commit/2`). `say` hears where it has got to (`%{"at" => ...}`), once
+  what this machine has of it already (`%{"have" => ...}`), and at the end
+  `%{"ok" => true, ...}` or `%{"ok" => false, "why" => text}`, which is
+  also what this answers. What was written stays for the next try, unless
+  the disk is full or someone took the folder away: then nothing of the
+  move does (`"cleared"`).
   """
-  def unpack(driver, place, input, say, opts \\ []) do
-    id = opts[:id] || Integer.to_string(System.unique_integer([:positive]))
+  def unpack(driver, place, input, say, opts) do
+    {move, part} = {opts[:move], opts[:part]}
     parent = Path.dirname(place.dir)
-    made = missing(parent)
-    # A name no other try has, of this part or any.
-    temp = Path.join(parent, ".loopyard-arriving-" <> safe(id) <> "-" <> unique())
+    temp = Path.join(parent, ".loopyard-arriving-" <> safe(part))
 
     result =
       try do
-        # Said before it is made: whoever stops this takes it away.
-        writing(temp, made)
-        if opts[:move], do: noted(opts[:move], %{"temps" => [temp], "parents" => made})
+        arriving(move, temp, missing(parent))
 
-        with :ok <- File.mkdir_p(parent), :ok <- File.mkdir(temp) do
+        with :ok <- File.mkdir_p(parent),
+             made when made in [:ok, {:error, :eexist}] <- File.mkdir(temp) do
           File.chmod(temp, 0o700)
-          got = take(driver, temp, input, say, opts[:max])
-          sha = Base.encode16(got.sha, case: :lower)
+          got = Receiver.take(driver, temp, input, say, opts[:max])
 
-          if opts[:hold] && opts[:move] do
-            # One part of several: it waits where it was written, checked,
-            # until all of them are here (`commit/2`).
-            waiting(opts[:move], %{
-              "id" => id,
+          said = %{
+            "files" => got.files,
+            "bytes" => got.bytes,
+            "sha" => Base.encode16(got.sha, case: :lower),
+            "left" => got.left
+          }
+
+          waiting(
+            move,
+            Map.merge(said, %{
+              "id" => part,
               "temp" => temp,
               "dir" => place.dir,
               "how" => Atom.to_string(place.how),
               "cwd" => place[:cwd] && Tuple.to_list(place[:cwd]),
               "attach" => place[:attach],
-              "files" => got.files,
-              "bytes" => got.bytes,
-              "sha" => sha,
-              "left" => Enum.reverse(got.left)
+              "seal" => got.seal
             })
+          )
 
-            %{
-              "ok" => true,
-              "held" => true,
-              "files" => got.files,
-              "bytes" => got.bytes,
-              "sha" => sha,
-              "left" => Enum.reverse(got.left)
-            }
-          else
-            say.(%{"at" => "placing"})
-            placed = put(driver, place, temp, got)
-
-            if opts[:move] do
-              noted(opts[:move], %{
-                "placed" => placed.placed,
-                "refs" => placed[:refs] || [],
-                "parents" => placed.parents
-              })
-            end
-
-            %{
-              "ok" => true,
-              "files" => got.files,
-              "bytes" => got.bytes,
-              "sha" => sha,
-              "left" => Enum.reverse(got.left),
-              "beside" => placed.beside
-            }
-          end
+          Map.merge(said, %{"ok" => true, "held" => true})
         else
-          {:error, why} -> throw({:stop, "A folder could not be made in #{parent} (#{why})."})
+          {:error, :enospc} ->
+            throw({:full, "The disk is full."})
+
+          {:error, why} ->
+            throw({:stop, "A folder could not be made in #{parent} (#{why})."})
         end
       catch
         {:stop, text} ->
-          clear(temp, made)
-          %{"ok" => false, "why" => text}
+          if File.dir?(temp), do: %{"ok" => false, "why" => text}, else: cleared(move, text)
+
+        {:full, text} ->
+          cleared(move, text)
 
         {:cut, why} ->
-          clear(temp, made)
           cut(why)
 
         # The link's own process went (its machine was removed, the runner
-        # is stopping): reading from it exits. Nothing is left here either.
+        # is stopping): reading from it exits.
         :exit, why ->
-          clear(temp, made)
           cut(why)
 
-        # Anything unforeseen ends the same way: nothing left, and said.
+        # Anything unforeseen is said, and logged.
         :error, error ->
-          clear(temp, made)
-
           Logger.error(
             "pack: unpacking failed: " <> Exception.format(:error, error, __STACKTRACE__)
           )
@@ -820,31 +661,15 @@ defmodule LoopyardRunner.Pack do
     result
   end
 
+  defp cleared(move, text) do
+    locked(move, fn -> discarded(move) end)
+    %{"ok" => false, "why" => text, "cleared" => true}
+  end
+
   defp cut(why),
     do: %{"ok" => false, "why" => "The pack stopped arriving part-way.", "cut" => inspect(why)}
 
-  defp unique, do: Base.encode32(:crypto.strong_rand_bytes(5), case: :lower, padding: false)
   defp safe(id), do: String.replace(id, ~r/[^A-Za-z0-9_-]/, "")
-
-  # The files and links under `dir` and the files' bytes, as the disk has them.
-  defp on_disk(driver, dir, acc \\ {0, 0}) do
-    case File.ls(dir) do
-      {:ok, names} ->
-        Enum.reduce(names, acc, fn name, {files, bytes} = acc ->
-          path = Path.join(dir, name)
-
-          case driver.lstat(path) do
-            {:ok, %{type: :dir}} -> on_disk(driver, path, acc)
-            {:ok, %{type: :file, size: size}} -> {files + 1, bytes + size}
-            {:ok, %{type: :link}} -> {files + 1, bytes}
-            _ -> acc
-          end
-        end)
-
-      _ ->
-        acc
-    end
-  end
 
   defp drain(input) do
     case input.() do
@@ -860,275 +685,18 @@ defmodule LoopyardRunner.Pack do
       else: [path | missing(Path.dirname(path))]
   end
 
-  # What was written, out of the way at once and removed after.
-  defp clear(temp, made) do
-    Away.take(temp, made)
-    Enum.each(made, &File.rmdir/1)
-  end
-
-  # Reads the pack to its end into `temp`; throws unless all of it came
-  # and it is what its sender said it was.
-  defp take(driver, temp, input, say, max) do
-    z = :zlib.open()
-    # Bytes after the compressed stream's end are an error, not a second stream.
-    :ok = :zlib.inflateInit(z, 15, :error)
-
-    s = %{
-      driver: driver,
-      temp: temp,
-      z: z,
-      buf: {:magic, byte_size(Format.magic()), ""},
-      sha: :crypto.hash_init(:sha256),
-      files: 0,
-      bytes: 0,
-      left: [],
-      links: MapSet.new(),
-      dirs: [],
-      body: nil,
-      done: nil,
-      max: max,
-      say: say,
-      at: now()
-    }
-
-    try do
-      s = read(s, input)
-
-      case s.done do
-        {files, bytes, sha} ->
-          say.(%{"at" => "checking", "files" => s.files, "bytes" => s.bytes})
-          mine = :crypto.hash_final(s.sha)
-
-          cond do
-            files != s.files or bytes != s.bytes ->
-              throw({:stop, "What arrived is not what was sent: the counts differ."})
-
-            sha != mine ->
-              throw({:stop, "What arrived is not what was sent: the hash differs."})
-
-            # What was written is looked at where it lies: every file and
-            # link there, of the sizes sent. Something else may have
-            # changed the folder while it arrived.
-            on_disk(driver, temp) != {files - length(s.left), bytes} ->
-              throw(
-                {:stop,
-                 "What was written is not all there: something changed the folder while it arrived."}
-              )
-
-            true ->
-              # Folders get their modes and times last, deepest first, so
-              # one that may not be written to could still be filled.
-              for {path, mode, mtime} <- s.dirs, do: driver.set(path, mode, mtime)
-              %{files: files, bytes: bytes, sha: sha, left: s.left}
-          end
-
-        nil ->
-          throw({:cut, :eof})
-      end
-    after
-      :zlib.close(z)
-    end
-  end
-
-  defp read(s, input) do
-    case input.() do
-      {:ok, bytes} ->
-        read(inflated(s, bytes), input)
-
-      :eof ->
-        s = close_body(s)
-        # Its end is the compressed stream's own end, and nothing short of it.
-        try do
-          :zlib.inflateEnd(s.z)
-          s
-        rescue
-          ErlangError -> throw({:cut, :eof})
-        end
-
-      {:error, why} ->
-        close_body(s)
-        throw({:cut, why})
-    end
-  end
-
-  defp inflated(s, bytes), do: inflate(s, inflate_more(s, bytes))
-
-  # zlib says what is no deflate stream by raising. Only zlib's own call
-  # is guarded: a failure while writing is not a pack that cannot be read.
-  defp inflate_more(s, bytes) do
-    :zlib.safeInflate(s.z, bytes)
-  rescue
-    ErlangError ->
-      close_body(s)
-      throw({:stop, "What arrived is not what was sent: it could not be read."})
-  end
-
-  defp close_body(%{body: {io, _, _, _, _}} = s) do
-    File.close(io)
-    %{s | body: nil}
-  end
-
-  defp close_body(s), do: s
-
-  defp inflate(s, {:continue, out}) do
-    s = feed(s, IO.iodata_to_binary(out))
-    inflate(s, inflate_more(s, []))
-  end
-
-  defp inflate(s, {:finished, out}), do: feed(s, IO.iodata_to_binary(out))
-
-  defp feed(%{done: done} = s, bytes) when done != nil,
-    do: if(bytes == "", do: s, else: throw({:stop, "What arrived is not what was sent."}))
-
-  defp feed(s, ""), do: s
-
-  # The first bytes say it is a pack.
-  defp feed(%{buf: {:magic, n, had}} = s, bytes) do
-    all = had <> bytes
-    magic = Format.magic()
-
-    case all do
-      <<^magic::binary-size(^n), rest::binary>> ->
-        feed(%{s | buf: "", sha: :crypto.hash_update(s.sha, magic)}, rest)
-
-      _ when byte_size(all) < n ->
-        %{s | buf: {:magic, n, all}}
-
-      _ ->
-        throw({:stop, "What arrived is not a pack."})
-    end
-  end
-
-  # In a file: its bytes go straight to it.
-  defp feed(%{body: {io, left, path, mode, mtime}} = s, bytes) do
-    take = min(left, byte_size(bytes))
-    <<mine::binary-size(^take), rest::binary>> = bytes
-
-    case s.driver.write(io, mine) do
-      :ok -> :ok
-      {:error, why} -> throw({:stop, full(why)})
-    end
-
-    s = %{s | sha: :crypto.hash_update(s.sha, mine), bytes: s.bytes + take}
-    if s.max && s.bytes > s.max, do: throw({:stop, "More arrived than was said would."})
-
-    if left == take do
-      File.close(io)
-      s.driver.set(path, mode, mtime)
-      feed(tick(%{s | body: nil, files: s.files + 1}), rest)
-    else
-      %{s | body: {io, left - take, path, mode, mtime}}
-    end
-  end
-
-  defp feed(s, bytes) do
-    buf = s.buf <> bytes
-
-    case Format.next(buf) do
-      :more ->
-        %{s | buf: buf}
-
-      :bad ->
-        throw({:stop, "What arrived is not what was sent: it could not be read."})
-
-      {{:finish, files, bytes, sha}, rest} ->
-        feed(%{s | buf: "", done: {files, bytes, sha}}, rest)
-
-      {entry, rest} ->
-        used = binary_part(buf, 0, byte_size(buf) - byte_size(rest))
-        s = %{s | buf: "", sha: :crypto.hash_update(s.sha, used)}
-        feed(entry(s, entry), rest)
-    end
-  end
-
-  defp full(:enospc), do: "The disk filled up while the pack was being written."
-  defp full(why), do: "A file could not be written (#{why})."
-
-  defp tick(s) do
-    if now() - s.at >= @tick_ms do
-      s.say.(%{"at" => "unpacking", "files" => s.files, "bytes" => s.bytes})
-      %{s | at: now()}
-    else
-      s
-    end
-  end
-
-  defp entry(_s, {:stop, text}), do: throw({:stop, text})
-
-  defp entry(s, {:dir, name, mode, mtime}) do
-    path = path!(s, name)
-
-    case File.mkdir(path) do
-      :ok -> :ok
-      {:error, why} -> throw({:stop, full(why)})
-    end
-
-    File.chmod(path, 0o700)
-    %{s | dirs: [{path, mode, mtime} | s.dirs]}
-  end
-
-  defp entry(s, {:file, name, mode, mtime, size}) do
-    path = path!(s, name)
-
-    case File.open(path, [:write, :raw, :binary, :exclusive]) do
-      {:ok, io} when size == 0 ->
-        File.close(io)
-        s.driver.set(path, mode, mtime)
-        %{s | files: s.files + 1}
-
-      {:ok, io} ->
-        %{s | body: {io, size, path, mode, mtime}}
-
-      {:error, why} ->
-        throw({:stop, full(why)})
-    end
-  end
-
-  defp entry(s, {:link, name, target, _mtime}) do
-    path = path!(s, name)
-
-    if Format.inside?(name, target) do
-      case s.driver.make_link(target, path) do
-        :ok -> %{s | files: s.files + 1, links: MapSet.put(s.links, name)}
-        {:error, why} -> throw({:stop, full(why)})
-      end
-    else
-      # Counted, as its sender counted it; not made.
-      %{s | files: s.files + 1, left: [name <> " (a link to outside the folder)" | s.left]}
-    end
-  end
-
-  # Where an entry is written: a name that stays inside, under no link.
-  defp path!(s, name) do
-    parts = String.split(name, "/")
-
-    under_link? =
-      parts
-      |> Enum.scan(&(&2 <> "/" <> &1))
-      |> Enum.drop(-1)
-      |> Enum.any?(&MapSet.member?(s.links, &1))
-
-    if Format.name?(name) and not under_link? do
-      path = Path.join(s.temp, name)
-      # A folder its sender did not name first (a file packed by itself).
-      File.mkdir_p(Path.dirname(path))
-      path
-    else
-      throw({:stop, "The pack holds a name that may not be written: #{inspect(name)}."})
-    end
-  end
-
   # --- putting what arrived in place ---
 
-  # The whole folder, in one rename.
-  defp put(_driver, %{how: :new, dir: dir} = place, temp, _got) do
+  # The whole folder, in one rename. `note` writes down what is about to
+  # be registered for a worktree, before it is.
+  defp put(%{how: :new, dir: dir} = place, temp, note) do
     if taken?(dir), do: throw({:stop, "#{dir} is there already and holds something."})
 
     # A worktree joining its repository here is registered there first:
     # git is never run in the folder itself.
     joined =
       if place[:attach],
-        do: __MODULE__.Git.attach(temp, dir, place[:attach]),
+        do: __MODULE__.Git.attach(temp, dir, place[:attach], note),
         else: %{placed: [], refs: []}
 
     case File.rename(temp, dir) do
@@ -1141,7 +709,7 @@ defmodule LoopyardRunner.Pack do
     end
   end
 
-  defp put(_driver, %{how: :replace, dir: dir} = place, temp, _got) do
+  defp put(%{how: :replace, dir: dir} = place, temp, _note) do
     rewrite(place[:cwd], temp)
     made = missing(dir)
     File.mkdir_p(dir)
@@ -1169,7 +737,7 @@ defmodule LoopyardRunner.Pack do
   end
 
   # Loose files never take the place of one that differs.
-  defp put(_driver, %{how: :beside, dir: dir}, temp, _got) do
+  defp put(%{how: :beside, dir: dir}, temp, _note) do
     made = missing(dir)
     File.mkdir_p(dir)
 
@@ -1252,9 +820,11 @@ defmodule LoopyardRunner.Pack do
 
   @doc """
   Write down for move `move` what it has here: `"temps"` (folders a pack
-  is being written into), `"held"` (parts written and checked that wait for the rest,
-  a map each), `"placed"` (what it put in place) and
-  `"parents"` (folders it made above those on the way).
+  is written into), `"held"` (parts that are whole and wait for the rest, a
+  map each), `"putting"` (the folders about to be renamed, `[from, to]`),
+  `"placed"` (what it put in place), `"refs"` (branches it changed),
+  `"parents"` (folders it made above those on the way) and `"answer"` (what
+  `commit/2` said once everything was in place).
   """
   def note(move, key, paths), do: noted(move, %{key => paths})
 
@@ -1264,6 +834,31 @@ defmodule LoopyardRunner.Pack do
 
   defp put_down(move, more),
     do: write(move, Map.merge(listed(move), more, fn _key, had, new -> Enum.uniq(had ++ new) end))
+
+  # A part begins to arrive in `temp`, or goes on doing so.
+  defp arriving(move, temp, made) do
+    locked(move, fn ->
+      listed = listed(move)
+
+      # Asked for again somewhere else on this machine: not from there.
+      {elsewhere, temps} =
+        Enum.split_with(
+          listed["temps"],
+          &(&1 != temp and Path.basename(&1) == Path.basename(temp))
+        )
+
+      Enum.each(elsewhere, &Away.take(&1, listed["parents"]))
+
+      write(
+        move,
+        Map.merge(listed, %{
+          "temps" => Enum.uniq(temps ++ [temp]),
+          "parents" => Enum.uniq(listed["parents"] ++ made),
+          "answer" => nil
+        })
+      )
+    end)
+  end
 
   # A part that waits. Sent again, it takes the place of the one before.
   defp waiting(move, part) do
@@ -1277,9 +872,12 @@ defmodule LoopyardRunner.Pack do
     end)
   end
 
+  # In one step: a runner that stops meanwhile has the one before.
   defp write(move, listed) do
-    File.mkdir_p!(Path.dirname(ledger(move)))
-    File.write!(ledger(move), JSON.encode!(listed))
+    file = ledger(move)
+    File.mkdir_p!(Path.dirname(file))
+    File.write!(file <> ".part", JSON.encode!(listed))
+    File.rename!(file <> ".part", file)
   end
 
   # One at a time for each move: a part that has just come, the parts put in
@@ -1287,44 +885,66 @@ defmodule LoopyardRunner.Pack do
   # another is at it.
   defp locked(move, fun), do: :global.trans({{__MODULE__, move}, self()}, fun, [node()])
 
-  defp listed(move) do
-    empty = %{"temps" => [], "held" => [], "placed" => [], "refs" => [], "parents" => []}
+  @lists ~w(temps held putting placed refs parents)
 
-    with {:ok, text} <- File.read(ledger(move)), {:ok, %{} = map} <- JSON.decode(text) do
-      Map.new(empty, fn {key, _} ->
-        right? = if key in ["held", "refs"], do: &is_map/1, else: &is_binary/1
-        {key, map |> Map.get(key, []) |> List.wrap() |> Enum.filter(right?)}
-      end)
-    else
-      _ -> empty
-    end
+  defp listed(move) do
+    map =
+      with {:ok, text} <- File.read(ledger(move)), {:ok, %{} = map} <- JSON.decode(text) do
+        map
+      else
+        _ -> %{}
+      end
+
+    @lists |> Map.new(&{&1, List.wrap(map[&1])}) |> Map.put("answer", map["answer"])
   end
 
   @doc """
-  As the runner starts: a pack that was being written when it last
-  stopped can never be finished, so what it had written goes. It is out of
-  the way when this returns, and removed after; with `wait: ms`, waited for
-  that long at most (the machine was taken away, and the runner is about to
-  stop for good).
+  What moves have here that are not going on. As the runner starts, and now
+  and then after: what arrived for a move stays for a day after any of it
+  last came, for the move to go on, and then goes. One that was being put in
+  place when the runner stopped is taken out of its place again, and waits
+  as it did.
+
+  With `wait: ms` (the machine was taken away, and the runner is about to
+  stop for good) all of it goes, however new, waited for that long at most.
   """
   def sweep(opts \\ []) do
-    stop(fn _any -> true end)
+    all? = opts[:wait] != nil
+    if all?, do: stop(fn _any -> true end)
     Away.sweep()
 
-    for file <- Path.wildcard(Path.join([LoopyardRunner.state_dir(), "moves", "*.json"])) do
-      move = Path.basename(file, ".json")
-      listed = listed(move)
-      Enum.each(listed["temps"], &Away.take(&1, listed["parents"]))
-      # Nothing of it is in place: the folders made for it go if they are
-      # empty, and there is nothing more to remember.
-      if listed["placed"] == [] do
-        rmdirs(listed["parents"])
-        File.rm(file)
-      end
-    end
+    busy =
+      Registry.select(LoopyardRunner.Registry, [{{{:pack, :_}, :_, :"$1"}, [], [:"$1"]}])
+      |> Enum.map(& &1[:move])
+
+    for file <- Path.wildcard(Path.join([LoopyardRunner.state_dir(), "moves", "*.json"])),
+        move = Path.basename(file, ".json"),
+        move not in busy,
+        do: locked(move, fn -> swept(move, all? or old?(file)) end)
 
     __MODULE__.Git.sweep()
-    if wait = opts[:wait], do: Away.wait(wait), else: :ok
+    if all?, do: Away.wait(opts[:wait]), else: :ok
+  end
+
+  defp swept(move, over?) do
+    listed = listed(move)
+
+    cond do
+      # In place, all of it: only the mothership may say otherwise.
+      listed["answer"] != nil -> :ok
+      # So is this one, from a runner before `"answer"`.
+      listed["placed"] != [] and listed["putting"] == [] -> :ok
+      over? -> discarded(move)
+      listed["putting"] != [] -> put_back(move)
+      true -> :ok
+    end
+  end
+
+  defp old?(file) do
+    case File.stat(file, time: :posix) do
+      {:ok, %{mtime: at}} -> System.os_time(:second) - at > @keep_s
+      _ -> false
+    end
   end
 
   # Deepest first, and only those with nothing in them.
@@ -1332,10 +952,10 @@ defmodule LoopyardRunner.Pack do
     do: for(path <- Enum.sort_by(parents, &(-byte_size(&1))), do: File.rmdir(path))
 
   @doc """
-  Take away again what move `move` put in place here, and nothing else:
-  the move did not finish. A folder it made above what it placed goes
-  only if nothing else is in it by then. A part still being written is
-  stopped first. All of it is gone from where it was when this answers;
+  Take away again everything move `move` has here, in place or not, and
+  nothing else: it is not going on. A folder it made above goes only if
+  nothing else is in it by then. A part still being written is stopped
+  first. All of it is gone from where it was when this answers;
   a large folder is then still being removed (`LoopyardRunner.Pack.Away`).
   """
   def discard(move) when is_binary(move) do
@@ -1344,7 +964,10 @@ defmodule LoopyardRunner.Pack do
   end
 
   defp discarded(move) do
-    %{"placed" => placed, "parents" => parents, "temps" => temps, "refs" => refs} = listed(move)
+    %{"placed" => placed, "parents" => parents, "temps" => temps, "refs" => refs} =
+      listed = listed(move)
+
+    placed = Enum.uniq(placed ++ for([_temp, dir] <- renamed(listed), do: dir))
     Enum.each(temps ++ placed, &Away.take(&1, parents))
     # A worktree it joined to a repository here: the branch as it was.
     __MODULE__.Git.undo(%{placed: [], refs: refs})
@@ -1353,91 +976,140 @@ defmodule LoopyardRunner.Pack do
     %{"ok" => true, "removed" => length(placed)}
   end
 
+  # The folders of `"putting"` that did get their place: one is only ever
+  # renamed, so it is there when it is no longer where it waited.
+  defp renamed(listed) do
+    for [temp, dir] <- listed["putting"],
+        not match?({:ok, _}, File.lstat(temp)),
+        match?({:ok, _}, File.lstat(dir)),
+        do: [temp, dir]
+  end
+
+  # Not all of it could be put in place, so none of it is: each folder is
+  # where it waited again. (The next try sends what joining a repository or
+  # a new path changed in it.)
+  defp put_back(move) do
+    listed = listed(move)
+    renamed = renamed(listed)
+    for [temp, dir] <- renamed, do: File.rename(dir, temp)
+    placed = listed["placed"] -- for([_temp, dir] <- renamed, do: dir)
+    Enum.each(placed, &Away.take(&1, listed["parents"]))
+    __MODULE__.Git.undo(%{placed: [], refs: listed["refs"]})
+    gone = %{"putting" => [], "placed" => [], "refs" => [], "answer" => nil}
+    write(move, Map.merge(listed, gone))
+  end
+
   @doc """
   Put in place, together, every part of move `move` that waits here
-  (`unpack/5` with `hold`). `units` is what the mothership saw arrive: for
-  each part its id and the files, bytes and hash it was told. Every part
-  must be here, be the one that was sent, and still lie on the disk as it
-  was written; only then is any of them moved to where it goes. If one
-  cannot be, all of it is taken away again: a move is here whole or not
-  at all.
+  (`unpack/5`). `units` is what the mothership saw arrive: for each part its
+  id and the files, bytes and hash it was told. Every part must be here, be
+  the one that was sent, and still lie on the disk as it was written; only
+  then is any of them moved to where it goes. If one cannot be, none is: a
+  move is here whole or not at all. Asked again once it is done, it says
+  the same again.
+
+  `"again"` in the answer says that sending what is missing would help.
   """
   def commit(move, units) when is_binary(move) and is_list(units) do
-    locked(move, fn -> committed(move, units, listed(move)["held"]) end)
+    locked(move, fn ->
+      listed = listed(move)
+      listed["answer"] || committed(move, units, listed["held"])
+    end)
   end
 
   defp committed(move, units, held) do
-    driver = driver()
+    parts = for unit <- units, do: ready!(unit, Enum.find(held, &(&1["id"] == unit["id"])))
 
-    try do
-      parts =
-        for unit <- units do
-          part =
-            Enum.find(held, &(&1["id"] == unit["id"])) ||
-              throw({:stop, "A part of it is not here (#{what(unit)})."})
+    for %{"how" => "new", "dir" => dir} <- parts,
+        taken?(dir),
+        do: throw({:stop, "#{dir} is there already and holds something."})
 
-          if Map.take(part, ~w(files bytes sha)) != Map.take(unit, ~w(files bytes sha)),
-            do: throw({:stop, "A part of it is not what was sent (#{what(unit)})."})
+    put_down(move, %{
+      "putting" => for(%{"how" => "new"} = part <- parts, do: [part["temp"], part["dir"]])
+    })
 
-          if on_disk(driver, part["temp"]) !=
-               {part["files"] - length(part["left"]), part["bytes"]},
-             do:
-               throw(
-                 {:stop,
-                  "What was written is not all there: something changed it before it was put in place (#{what(unit)})."}
-               )
+    beside = Enum.flat_map(parts, &put_one(move, &1))
+    answer = %{"ok" => true, "parts" => length(parts), "beside" => beside}
+    write(move, Map.merge(listed(move), %{"held" => [], "answer" => answer}))
+    answer
+  catch
+    {:again, text} ->
+      %{"ok" => false, "why" => text, "again" => true}
 
-          part
-        end
+    {:stop, text} ->
+      put_back(move)
+      %{"ok" => false, "why" => text}
 
-      if length(held) != length(units),
-        do: throw({:stop, "More arrived here than was sent."})
+    :error, error ->
+      Logger.error("pack: placing failed: " <> Exception.format(:error, error, __STACKTRACE__))
+      put_back(move)
+      %{"ok" => false, "why" => "It could not be put in place."}
+  end
 
-      for %{"how" => "new", "dir" => dir} <- parts,
-          taken?(dir),
-          do: throw({:stop, "#{dir} is there already and holds something."})
+  defp ready!(unit, part) do
+    cond do
+      part == nil ->
+        throw({:again, "A part of it is not here (#{what(unit)})."})
 
-      beside =
-        Enum.flat_map(parts, fn part ->
-          place = %{
-            dir: part["dir"],
-            how: String.to_existing_atom(part["how"]),
-            cwd: part["cwd"] && List.to_tuple(part["cwd"]),
-            attach: part["attach"]
-          }
+      Map.take(part, ~w(files bytes sha)) != Map.take(unit, ~w(files bytes sha)) ->
+        throw({:again, "A part of it is not what was sent (#{what(unit)})."})
 
-          placed = put(driver, place, part["temp"], nil)
+      elem(Receiver.seal(driver(), part["temp"]), 1) != part["seal"] ->
+        throw(
+          {:again,
+           "What was written is not all there: something changed it before it was put in place (#{what(unit)})."}
+        )
 
-          put_down(move, %{
-            "placed" => placed.placed,
-            "refs" => placed[:refs] || [],
-            "parents" => placed.parents
-          })
-
-          placed.beside
-        end)
-
-      write(move, Map.put(listed(move), "held", []))
-      %{"ok" => true, "parts" => length(parts), "beside" => beside}
-    catch
-      {:stop, text} ->
-        discarded(move)
-        %{"ok" => false, "why" => text}
-
-      :error, error ->
-        Logger.error("pack: placing failed: " <> Exception.format(:error, error, __STACKTRACE__))
-        discarded(move)
-        %{"ok" => false, "why" => "It could not be put in place."}
+      true ->
+        part
     end
+  end
+
+  defp put_one(move, part) do
+    place = %{
+      dir: part["dir"],
+      how: String.to_existing_atom(part["how"]),
+      cwd: part["cwd"] && List.to_tuple(part["cwd"]),
+      attach: part["attach"]
+    }
+
+    note = fn placed ->
+      put_down(move, %{
+        "placed" => placed.placed,
+        "refs" => placed[:refs] || [],
+        "parents" => placed[:parents] || []
+      })
+    end
+
+    placed = put(place, part["temp"], note)
+    note.(placed)
+    placed.beside
   end
 
   defp what(%{"what" => what}) when is_binary(what), do: what
   defp what(unit), do: to_string(unit["id"])
 
-  @doc "The move finished: forget what it placed."
+  @doc "The move finished: forget what it placed, and nothing it wrote on the way stays."
   def settle(move) when is_binary(move) do
-    File.rm(ledger(move))
+    locked(move, fn ->
+      listed = listed(move)
+      Enum.each(listed["temps"], &Away.take(&1, listed["parents"]))
+      File.rm(ledger(move))
+    end)
+
     %{"ok" => true}
+  end
+
+  @doc "How many bytes of move `move` are here already, whole or not."
+  def arrived(move) when is_binary(move) do
+    Enum.sum(
+      for temp <- listed(move)["temps"], File.dir?(temp) do
+        case size(driver(), [{:tree, "", [{temp, []}], %{}}]) do
+          {:ok, %{"bytes" => bytes}} -> bytes
+          _ -> 0
+        end
+      end
+    )
   end
 
   # --- what the mothership asks before a move ---

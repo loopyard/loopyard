@@ -209,6 +209,44 @@ defmodule LoopyardWeb.MovePagesTest do
     assert File.ls!(ctx.to) == ["mine"]
   end
 
+  test "a machine that goes away meanwhile is waited for: said in the step that waits, with Cancel",
+       %{conn: conn} = ctx do
+    File.write!(Path.join(ctx.from, "big"), :crypto.strong_rand_bytes(80_000_000))
+    agent = agent(ctx, %{"folder" => ctx.from, "name" => "shop", "machine_id" => ctx.second.id})
+    plan = Agents.move_plan(agent.id, ctx.machine.id, %{"path" => ctx.to})
+    assert plan["ok"]
+    {:ok, page, _html} = live(conn, ~p"/agents/#{agent.id}")
+    assert :ok = Agents.move_machine(agent.id, plan)
+
+    eventually(fn ->
+      has_element?(page, ~s|#move-steps [data-step="send"][data-state="live"]|)
+    end)
+
+    stop_supervised!(:second)
+
+    said = "Waiting for #{ctx.second.name}. It goes on from here by itself."
+
+    eventually(
+      fn -> has_element?(page, ~s|#move-steps [data-state="live"]|, said) end,
+      "the wait on the agent's page"
+    )
+
+    # Once, in the step that waits; and nothing of it is a warning.
+    assert length(String.split(render(page), said)) == 2
+    refute has_element?(page, ~s|#move-steps [data-state="failed"]|)
+    assert has_element?(page, "#move-steps button", "Cancel")
+
+    page |> element("#move-steps button", "Cancel") |> render_click()
+
+    eventually(
+      fn -> has_element?(page, ~s|#move-steps[data-move="failed"]|) end,
+      "the move put back"
+    )
+
+    assert Agents.get(agent.id).machine_id == ctx.second.id
+    refute File.exists?(ctx.to)
+  end
+
   test "what the agent is told on arrival" do
     same = Handoff.arrival_prompt(:idle, "mini", "studio", "~/shop", "~/shop")
     assert same =~ "you now run on studio (you were on mini)"

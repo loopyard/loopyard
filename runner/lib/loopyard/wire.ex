@@ -102,10 +102,12 @@ defmodule Loopyard.Wire do
       or from this machine (`LoopyardRunner.Pack.ask/2`), `params` a plain
       map: `"measure"` (what an agent's start folder holds, project by
       project, and how big each is), `"room"` (whether there is a free
-      place and room for what would arrive), `"discard"` (take away
-      again what a move that did not finish put in place) and `"settle"`
-      (a move finished: forget what it placed). Answered with `packed`.
-      Said only to a runner whose "services" fact has `"pack"`
+      place and room for what would arrive, and how much is here of a move
+      already), `"place"` (put every part of a move in place, together),
+      `"discard"` (take away everything a move has here: it is not going
+      on) and `"settle"` (a move finished: forget what it placed). Answered
+      with `packed`. Said only to a runner whose "services" fact has
+      `"pack"` as `"listed"`
 
   Runner to mothership:
 
@@ -198,13 +200,16 @@ defmodule Loopyard.Wire do
       `"loose"` with a `"path"` inside the folders agents may start in,
       `"session"` (a coding agent's record of a session, which the
       runner finds itself) or `"files"` (an owner's attached files).
-      Packing, the runner writes the pack and closes; unpacking, it
-      reads to the end, writes one line of JSON for each step
-      (`"at"`: `"unpacking"`, `"checking"`, `"placing"`) and a last one
-      with `"ok"`, and closes. Refused `:outside`, `:missing`, `:exists`
-      (unpacking over a folder that holds something), `:unsupported` or
-      `:not_understood`. The mothership carries one into the other;
-      a runner never opens a stream to another runner.
+      Unpacking also names the `"move"` and the `"part"` of it, the same for
+      each try, which is how what arrived before is found again; `id` is of
+      this try alone. Packing, the runner writes the list of what there is,
+      reads one line of JSON (what the other machine has of it), writes the
+      rest and closes; unpacking, it writes that line after the list, then
+      one for each step (`"at"`: `"looking"`, `"unpacking"`, `"checking"`)
+      and a last one with `"ok"`, and closes. Refused `:outside`, `:missing`,
+      `:exists` (unpacking over a folder that holds something),
+      `:unsupported` or `:not_understood`. The mothership carries one into
+      the other; a runner never opens a stream to another runner.
 
   A cast, mothership to runner, for an open service:
 
@@ -242,7 +247,10 @@ defmodule Loopyard.Wire do
 
   `pack`, `packed` and the `"pack"` service were added without moving the
   version too: a runner from before them names no `"pack"` among its
-  services, and the server offers no move to or from its machine.
+  services, and the server offers no move to or from its machine. So it was
+  when the pack came to begin with a list: the service is `"listed"` since,
+  where it was `"available"`, and each side takes the other word as a
+  machine that needs its update.
 
   The file messages were added the same way, and so were `propose`,
   `proposed`, `relay_at`, `link_at`, `refused` and `removed` (a runner from before

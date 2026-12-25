@@ -2002,31 +2002,61 @@ streams are Tether streams on the machine links that are already there,
 opened by the mothership; the pack is never whole in memory or on the
 mothership's disk, and a slow reader slows the sender.
 
-The pack is Loopyard's own framed format, deflated, with the count, size
-and SHA-256 of what was sent at its end. It keeps modes, times, links (as
-links, never followed; one that points outside the folder is not made and
-is named) and empty folders. It does not keep owners, extended attributes
-or hard links (each arrives as a file of its own); sockets and pipes are
-left out and named. The file system is reached through a small driver
-(`LoopyardRunner.Pack.Driver`): one for macOS and Linux, and one for
-Windows that says it cannot yet, with what differs there.
+The pack is Loopyard's own framed format, deflated
+(`LoopyardRunner.Pack.Format`). A list comes first: every folder, link and
+file with its mode, time, size and SHA-256. The new machine answers with
+what it has of that already, and the bytes of the other files follow. It
+keeps modes, times, links (as links, never followed; one that points
+outside the folder is not made and is named) and empty folders. It does not
+keep owners, extended attributes or hard links (each arrives as a file of
+its own); sockets and pipes are left out and named. The file system is
+reached through a small driver (`LoopyardRunner.Pack.Driver`): one for macOS
+and Linux, and one for Windows that says it cannot yet, with what differs
+there.
 
 It is all or nothing. The new machine writes into a folder beside where it
-will go (`.loopyard-arriving-<id>`), checks the stream's hash and count,
-then looks at what lies on its disk (every file there, of the sizes sent),
-and only then renames it into place in one step. It never writes over a
-folder that holds something: the summary says so first and offers another
-path. A runner keeps a small ledger of what a move wrote
-(`moves/<move>.json` in its folder) and clears it as it starts, so a runner
-killed in the middle leaves nothing. What it takes away is first renamed to
-a name of its own (`.loopyard-leaving-<random>`, noted in `moves/leaving/`)
-and then removed, however long that takes (`LoopyardRunner.Pack.Away`), so
-the same move can be made again at once. Writing and taking away are done by
-processes of the runner's own: Tether kills a stream's handler five seconds
-after a reset, and nothing may be left half done by that. For the rest, the
-mothership keeps what it still has to ask a machine to take away
-(`moves/owed.json`) until that machine has done it. The folder on the old
-machine is never changed.
+will go (`.loopyard-arriving-<part>`). Each file is hashed as it is written
+and must be the listed one; then everything on the list is looked at where
+it lies (kind, size, mode) and there may be nothing else; and once more,
+right before it is renamed into place in one step, nothing may have changed
+since. It never writes over a folder that holds something: the summary says
+so first and offers another path. The folder on the old machine is never
+changed. A file that is not what was listed when its turn comes stops the
+move, naming it: the copy would be of something that never was.
+
+A move goes on by itself when a link drops, or a runner, a machine or this
+server stops. There is one way of doing that: the same thing again from the
+top. The old machine lists the folder afresh, the new one makes the
+arriving folder agree with the list (what is not on it goes, and every file
+there is read and hashed before it counts as had, whatever wrote it), and
+only the rest is sent. So nothing is kept of how far a move had got, a file
+half written as the power went is simply sent again, and what changed on
+the old machine meanwhile arrives as it is now. What is sent again is what
+was on its way, and the file it was in. Only a file of 8 MB or more is gone
+on with inside, from the bytes that lie there, if it still begins with
+them. Measured: a 100 MB file cut at 80 % took 183 MB to arrive with whole
+files only, and 101 MB this way; and with whole files only, one that takes
+longer than the link ever holds would never arrive.
+
+The rules of that:
+
+| | |
+|---|---|
+| How long it waits | Ten minutes from the drop, and again from the next one if more had arrived by then, so a runner that ends at the same file each time does not go on for ever. The step that waits says "Waiting for studio. It goes on from here by itself.", with Cancel. |
+| After that | It is put back: the agent goes on where it was (as soon as that machine is there, if that was the one away), nothing is in place, and what arrived stays for a day. The same move made again to that machine has the same id (`moves/left.json`), so it too sends only the rest; the summary says how much is there already, and counts it as room. |
+| Cancel | Takes everything away, what an earlier try left included. A machine that is away is told when it is back (`moves/owed.json`). |
+| Another machine chosen | What the first try left is taken away there. |
+| The disk fills | Everything of the move is taken away at once: a full disk is worse than sending again. So is all of it when nothing had arrived yet, or when someone took the arriving folder away. |
+| The new machine is removed | Its runner takes everything away before it stops. |
+| What is kept, and how long | A day after anything of the move last came. A runner looks as it starts and once an hour (`Pack.sweep/1`). |
+| This server restarts | A move whose agent had been stopped for it goes on. The plan is on disk already (`moves/<agent>.json`); with it goes what is needed to start the agent again (whether it was at work, what was cut short, its steps so far). One still finishing up had changed nothing, and is said not to have happened. |
+
+A runner keeps a small ledger of what a move has there (`moves/<move>.json`
+in its folder). What it takes away is first renamed to a name of its own
+(`.loopyard-leaving-<random>`, noted in `moves/leaving/`) and then removed,
+however long that takes (`LoopyardRunner.Pack.Away`). Writing and taking away
+are done by processes of the runner's own: Tether kills a stream's handler
+as its connection ends.
 
 A worktree joins its repository when the new machine has it
 (`LoopyardRunner.Pack.Git`). The new machine looks where the repository is
@@ -2055,13 +2085,16 @@ either machine without git also travel that way.
 
 A move is several parts (each folder, the files beside them, the attached
 files, the session record), and they are one thing. Each part is written
-and checked on the new machine and then waits beside where it goes
-(`hold`). When every part is there the mothership sends one list of what it
-saw arrive (each part's count, size and hash) and the runner puts them all
-in place, or none (`Pack.commit/2`, asked as `place`): a part that is not
-there, is not what was sent or has changed on the disk fails the move, and
-what had been placed is taken away again. The agent is marked moved only
-after that answer. So a move never ends "moved, but without its session".
+and checked on the new machine and then waits beside where it goes. When
+every part is there the mothership sends one list of what it saw arrive
+(each part's count, size and hash) and the runner puts them all in place, or
+none (`Pack.commit/2`, asked as `place`). It writes down what it is about to
+rename before it does, so a runner stopped in the middle takes it out of its
+place again as it starts. Asked twice, because the answer was lost with the
+link, it says the same again. A part that is missing or has changed on the
+disk is sent again; anything else that is wrong fails the move with every
+part back where it waited. The agent is marked moved only after that
+answer. So a move never ends "moved, but without its session".
 
 Claude Code keeps a session under `~/.claude/projects/<the folder's path,
 every character that is not a letter or digit made a dash>/`, so the record
@@ -2069,23 +2102,23 @@ is put where the new path says, and a changed path is written into it. An
 agent whose record is not on the old machine at all is said so in the
 summary, before Move: it starts fresh from its notes there.
 
-Before Move, one summary: from, to (the path can be changed), what goes
-and its size against the room there, and what was looked at, a line each.
-A start folder that holds several projects lists them, the ones the agent
+Before Move, one summary: from, to (the path can be changed), what goes and
+its size against the room there, and what was looked at, a line each. A
+start folder that holds several projects lists them, the ones the agent
 worked in chosen (read from its steps). After Move the agent's page shows
 eight steps from what the machines say: finishing up, stopped, packing,
 sending, unpacking, checking, putting in place, starting. An agent at work
 comes to its stopping place the way it does for an update of its machine,
 through the same code (`Loopyard.Agents.Pause`, the pause marked as the
-move's): its turn is given a while to finish by itself, and one that does
-is never interrupted; what it left going is given a while; only then is
-it interrupted and asked for a note, each wait bounded, and "Stop now"
-ends the waiting. One at rest skips that. Cancel works until it is being put in
-place. A move asked for while the agent's machine is being updated
-waits, saying so on the agent's page, and is worked out again and begun
-when the update is over. On
-arrival the agent is told where it now runs and that tools, runtimes,
-services and paths may differ (`Loopyard.Inference.Handoff.arrival_prompt/7`).
+move's): its turn is given a while to finish by itself, and one that does is
+never interrupted; what it left going is given a while; only then is it
+interrupted and asked for a note, each wait bounded, and "Stop now" ends the
+waiting. One at rest skips that. Cancel works until it is being put in
+place, and whenever a machine is waited for. A move asked for while the
+agent's machine is being updated waits, saying so on the agent's page, and
+is worked out again and begun when the update is over. On arrival the agent
+is told where it now runs and that tools, runtimes, services and paths may
+differ (`Loopyard.Inference.Handoff.arrival_prompt/7`).
 
 Agents that are stopped or never ran move without being started, and
 start on the new machine with the next message. Archived agents move too,
@@ -2100,27 +2133,36 @@ Several agents go as a queue of single moves kept on disk
 together, the folder once; one that fails does not stop the rest.
 
 A machine is offered as somewhere to move to only when its runner says it
-has the `pack` service, so an older runner is simply not offered.
+packs the way this server does (its `pack` service is `"listed"`). One that
+packed before there were lists says `"available"`, and a server from then
+looks for that word: whichever of the two is behind, the move is not
+offered, the page says "It needs its update first.", and no agent is
+stopped.
 
 `test/chaos/run` proves this with a real mothership and two real runners
 on one computer, the runners reaching it through a proxy that cuts,
-stalls, slows and corrupts. After each case it checks that the source is
-byte for byte as it was, that the target is whole or has nothing, that the
-agent answers on exactly one machine in its same session, that nothing is
-left running or half-written, that the steps said what happened, and that
-the move then succeeds. What it found and what was fixed: progress was not
+stalls, slows, corrupts and counts. After each case it checks that the
+source is byte for byte as it was, that the target is whole or has nothing,
+that the agent answers on exactly one machine in its same session, that
+nothing is left running or half-written (or, where a move is put back, only
+what is kept for the next try), that the steps said what happened, and that
+the move then succeeds and leaves nothing. For a link cut half-way it counts
+the bytes on each leg. What it found and what was fixed: progress was not
 shown until the end on a slow link (a monotonic time compared with zero);
 a full disk was reported as a pack that could not be read; a folder
 emptied under the arriving pack still passed the hash check, which is why
-the disk is now looked at as well.
+the disk is looked at as well.
 
-Limits known: a link that drops fails the move (a Tether stream ends with
-its connection), and it is made again by hand; messages from the sending
-machine no longer wait behind the pack on a slow link (another agent there
-answered in 0.26 s at 100 kB/s), except once when a fast link turns slow in
-the middle of a connection, until Tether has measured it again (12 s, right
-after 85 MB/s); the same path on both machines could not be run on one
-computer with two runners. The real Claude Code and Codex were seen to carry
+Limits known: a file is read twice on the old machine, once to list it and
+once to send it, and the list is held in memory on both machines while
+it is packed (under 60 MB for 100,000 files, which take 16 s to list; 1.2 GB
+in three files takes 1 s); the new disk has to keep modes, so a folder does
+not move to one formatted ExFAT; messages from the sending machine no longer
+wait behind the pack on a slow link (another agent there answered in 0.26 s
+at 100 kB/s), except once when a fast link turns slow in the middle of a
+connection, until Tether has measured it again (12 s, right after 85 MB/s);
+the same path on both machines could not be run on one computer with two
+runners. The real Claude Code and Codex were seen to carry
 on their session in a moved folder against a stand-in for their services,
 not a real account (`move_real_cli_test.exs`).
 

@@ -281,7 +281,7 @@ defmodule Loopyard.MovesQueueTest do
     assert Enum.any?(told, &(&1 =~ "on another machine now"))
   end
 
-  test "an archived agent's move that was under way when the server stopped is put back", ctx do
+  test "an archived agent's move that was under way when the server stopped goes on", ctx do
     shelved = there(ctx, "shelved")
     :ok = Agents.archive(shelved.id)
     plan = Agents.move_plan(shelved.id, ctx.machine.id, %{"path" => Path.join(ctx.under, "s")})
@@ -290,11 +290,17 @@ defmodule Loopyard.MovesQueueTest do
 
     # As a server that stopped mid-move leaves it.
     Loopyard.Moves.keep(shelved.id, plan, "carrying")
-    assert :ok = Loopyard.Moves.recover_archived()
+    test = self()
+    assert :ok = Loopyard.Moves.recover_archived(&send(test, {:over, &1, &2}))
+    id = shelved.id
+    assert_receive {:over, ^id, :ok}, 20_000
     assert Loopyard.Moves.kept(shelved.id) == nil
-    assert Agents.get(shelved.id).machine_id == ctx.second.id
+    assert %{archived: true, machine_id: to} = Agents.get(shelved.id)
+    assert to == ctx.machine.id
+    assert File.exists?(Path.join([ctx.under, "s", "lib/shelved.ex"]))
 
     # And one that had put everything in place is finished.
+    Loopyard.Store.put(%{Agents.get(shelved.id) | machine_id: ctx.second.id})
     result = %{"folder" => "/there", "resumed" => false, "left" => [], "beside" => []}
     Loopyard.Moves.keep(shelved.id, Map.put(plan, "result", result), "placed")
     assert :ok = Loopyard.Moves.recover_archived()

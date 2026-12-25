@@ -13,7 +13,7 @@ defmodule Loopyard.Moves.Queue do
   that did not arrive is left where it is.
 
   One queue at a time. A server that stops in the middle picks the queue
-  up as it starts: the move it was making was put back or finished by the
+  up as it starts: the move it was making is gone on with, or finished, by the
   agent itself (`Loopyard.Agents.Server`), and is read off where the agent
   now is.
   """
@@ -150,8 +150,9 @@ defmodule Loopyard.Moves.Queue do
         _ -> nil
       end
 
-    # An archived agent has no server to finish or put back its own move.
-    Moves.recover_archived()
+    # An archived agent has no server to go on with or finish its own move.
+    me = self()
+    Moves.recover_archived(&send(me, {:archived_moved, &1, &2}))
     if running?(queue), do: send(self(), :next)
     {:ok, %{queue: queue}}
   end

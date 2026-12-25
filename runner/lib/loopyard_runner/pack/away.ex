@@ -117,9 +117,10 @@ defmodule LoopyardRunner.Pack.Away do
         do: aside
   end
 
+  @doc false
   # A folder in it that may not be written to keeps what is in it: opened
   # up, and tried again.
-  defp remove_all(path) do
+  def remove_all(path) do
     with {:error, _, _} <- File.rm_rf(path) do
       open_up(path)
       File.rm_rf(path)
