@@ -103,10 +103,14 @@ Hooks.Scroll = {
   mounted() {
     const el = this.el
     // What is being read stays where it is while things come in or go above
-    // it: the browser's own scroll anchoring does that (Safari 27 and later,
-    // Chrome, Firefox). Only where there is none (or at the very top) does
-    // the keeping below.
-    const anchored = CSS.supports?.("overflow-anchor", "auto")
+    // it: the browser's own scroll anchoring does that under a mouse or a
+    // trackpad. Not under a finger: Safari on a phone says it anchors, but
+    // while a finger or its fling scrolls, neither its anchoring nor a
+    // scroll set here takes. A piece put above left the reader at its top,
+    // which asked for the next: one flick up went through 800 messages
+    // (Brad, 2026-12-24). There it is kept here (`note`, `keep`), with the
+    // browser's off (app.css, the same media query).
+    const anchored = CSS.supports?.("overflow-anchor", "auto") && !matchMedia("(any-pointer: coarse)").matches
     // The box's shape as last dealt with: what a scroll is told apart by.
     const seen = () => {
       this.shape = el.clientHeight + "/" + el.scrollHeight
@@ -118,7 +122,7 @@ Hooks.Scroll = {
     const reached = () => !short() && el.scrollTop >= (this.end ?? Infinity) - 1
     // Where the scroll was last seen, ours or the reader's: a scroll up from
     // it is the reader's, as nothing here ever scrolls up while following.
-    const bottom = () => { el.scrollTop = el.scrollHeight; seen(); this.top = el.scrollTop }
+    const bottom = () => { if (this.held) hold(0); el.scrollTop = el.scrollHeight; seen(); this.top = this.stood = el.scrollTop }
     // Following the end as words come in: the end stays where it is, in
     // the same frame as the words, and what came before moves up. What
     // stands at the end (Claude's working line, the message box) never
@@ -159,8 +163,92 @@ Hooks.Scroll = {
       const [item, was] = this.anchor || []
       if (!item?.isConnected) return
       const moved = offset(item) - was
-      if (moved) el.scrollTop += moved
+      if (!moved) return
+      if (anchored) { el.scrollTop += moved; return }
+      const top = stood()
+      if (!this.moving) return scrollFor(moved, top)
+      hold(this.held + moved)
+      if (el.scrollTop !== top) el.scrollTop = top
     }
+    // Where it stood before the change. A page made shorter near its end is
+    // moved up by the browser as soon as anything is measured, and that is
+    // not where the reader was.
+    this.stood = null
+    const stood = () => {
+      const end = el.scrollHeight - el.clientHeight, now = el.scrollTop
+      return this.stood > now && Math.abs(now - end) <= 1 ? this.stood : now
+    }
+    // While it moves under a finger the scroll cannot be set: what came in
+    // above is taken up by the content standing that much higher (`--held`,
+    // app.css), and nothing seen moves. Once it is still, that becomes the
+    // scroll it stands for. Till then a fling stops where the page began.
+    this.held = 0
+    this.moving = false
+    const hold = (px) => {
+      this.held = px
+      if (px) el.style.setProperty("--held", -px + "px")
+      else el.style.removeProperty("--held")
+    }
+    // A scroll set just as a finger comes down is dropped, before the page
+    // has heard of the finger: seen by the scroll standing nearer where it
+    // was than where it was put, and held again, before it is drawn.
+    let put = null
+    const scrollFor = (px, was = el.scrollTop) => {
+      el.scrollTop = was + px
+      const at = this.stood = el.scrollTop
+      put = Math.abs(at - was) > 1 ? {px: at - was, was, at, until: performance.now() + 500} : null
+      requestAnimationFrame(took)
+    }
+    const took = () => {
+      if (!put) return
+      if (performance.now() > put.until || this.pinned) { put = null; return }
+      const now = el.scrollTop
+      if (Math.abs(now - put.was) < Math.abs(now - put.at)) {
+        const {px} = put
+        put = null
+        moves()
+        hold(this.held + px)
+        seen()
+        note()
+      } else requestAnimationFrame(took)
+    }
+    // Following the end, unless a finger has the page: then the end waits
+    // for it as well, and is gone to once it is still.
+    let hand = false
+    const following = () => this.pinned && !hand
+    const still = () => {
+      clearTimeout(this.stills)
+      this.moving = false
+      const by = hand
+      hand = false
+      if (this.pinned) { if (by || this.held) bottom(); return }
+      if (!this.held) return
+      // Read first: with nothing held the page can be shorter than where it
+      // stands, and the browser has moved it up by the time it is asked.
+      const px = this.held, was = el.scrollTop
+      hold(0)
+      scrollFor(px, was)
+      this.top = el.scrollTop
+      this.below = below()
+      seen()
+      note()
+    }
+    // Still is what the browser says (`scrollend`). A finger that stops a
+    // fling and lifts says none: then a scroll the same for a while, looked
+    // at over frames, as a busy page hears of its scrolls late.
+    let touching = false
+    const settle = (at, frames) => {
+      if (touching || !this.moving) return
+      if (el.scrollTop !== at) return moves()
+      if (frames) requestAnimationFrame(() => settle(at, frames - 1))
+      else still()
+    }
+    const moves = () => {
+      this.moving = true
+      clearTimeout(this.stills)
+      if (!touching) this.stills = setTimeout(() => settle(el.scrollTop, 4), 250)
+    }
+    el.addEventListener("scrollend", () => { if (!touching && this.moving) still() })
     // A piece is asked for once at a time; its answer is the page changed.
     const ask = (event) => {
       if (this.asking) return
@@ -238,13 +326,26 @@ Hooks.Scroll = {
     // grows every frame, the scroll alone reads as the page changing shape.
     el.addEventListener("wheel", e => { if (e.deltaY < 0) release() }, {passive: true})
     let finger = null
-    el.addEventListener("touchstart", e => { finger = e.touches[0]?.clientY ?? null }, {passive: true})
+    const lifted = e => {
+      finger = null
+      touching = e.touches?.length > 0
+      moves()
+    }
+    el.addEventListener("touchstart", e => {
+      finger = e.touches[0]?.clientY ?? null
+      touching = true
+      hand = !anchored
+      moves()
+      // A message taken off the page under the finger still hears it lift,
+      // but the page around it does not.
+      for (const end of ["touchend", "touchcancel"]) e.target.addEventListener(end, lifted, {passive: true, once: true})
+    }, {passive: true})
     el.addEventListener("touchmove", e => {
       const y = e.touches[0]?.clientY
       if (finger != null && y != null && y > finger + 2) release()
       finger = y ?? finger
     }, {passive: true})
-    el.addEventListener("touchend", () => { finger = null }, {passive: true})
+    for (const end of ["touchend", "touchcancel"]) el.addEventListener(end, lifted, {passive: true})
     this.keyed = e => {
       if (e.target.closest?.("input, textarea, select, [contenteditable]")) return
       if (["ArrowUp", "PageUp", "Home"].includes(e.key) || (e.key === " " && e.shiftKey)) release()
@@ -260,13 +361,13 @@ Hooks.Scroll = {
       const back = !this.pinned && reached()
       seen()
       this.top = el.scrollTop
-      if (was !== this.shape && this.pinned) return bottom()
+      if (was !== this.shape && following()) return bottom()
       const left = below()
       this.below = left
       if (short()) this.pinned = false
       else if (!this.pinned && (left < 2 || back)) {
         this.pinned = true
-        if (left >= 2) bottom()
+        if (left >= 2 && !hand) bottom()
       }
       this.mark()
       // Measured after a change and before it is kept, the item would be
@@ -297,12 +398,14 @@ Hooks.Scroll = {
     }
     el.addEventListener("click", this.readTurn)
     el.addEventListener("scroll", () => {
+      this.stood = el.scrollTop
+      took()
+      moves()
       // Up from where it was (a scrollbar dragged, anything the hand did
       // that sent no event above), told at once: by the next frame output
       // may have taken it back to the end. A bounce past the end settling
-      // back is not a move up: measured from the end at most. Nor is the
-      // browser keeping what is seen in place while the oldest leaves above
-      // (`overflow-anchor`): only a scroll with the page its known shape.
+      // back is not a move up: measured from the end at most. Only a scroll
+      // with the page its known shape counts.
       const top = el.scrollTop
       if (this.pinned && el.clientHeight + "/" + el.scrollHeight === this.shape &&
           top < Math.min(this.top ?? top, el.scrollHeight - el.clientHeight) - 1) release()
@@ -325,25 +428,33 @@ Hooks.Scroll = {
       // working line, a count) moves nothing: snapped to the end on each
       // tick, a hand scrolling slowly near the end jittered, and lost its
       // rubber band.
-      if (el.clientHeight + "/" + el.scrollHeight === this.shape) return
+      // A reader's place is still kept: a piece put above and as much taken
+      // off below can leave the height as it was.
+      if (el.clientHeight + "/" + el.scrollHeight === this.shape) {
+        if (!following()) { keep(); note() }
+        return
+      }
       if (!this.pinned && this.top != null && el.scrollTop > this.top + 1 && reached()) { this.pinned = true; this.mark() }
-      if (this.pinned) bottom()
+      if (following()) bottom()
       else {
         const was = this.below ?? below()
         keep()
-        if (!this.asking && !this.fresh && below() > was + 8) { this.fresh = true; this.mark() }
+        if (!this.pinned && !this.asking && !this.fresh && below() > was + 8) { this.fresh = true; this.mark() }
       }
       this.below = below()
       seen()
       note()
     }
     this.observer = new MutationObserver(() => {
+      // At once, not next frame: a phone could draw the page between, a
+      // piece's height from its place.
+      if (!anchored && !following()) { keep(); note() }
       if (!queued) { queued = true; requestAnimationFrame(() => { follow(); watch() }) }
     })
     this.observer.observe(el, {childList: true, subtree: true, characterData: true})
     // An image that finishes loading makes the page taller.
     el.addEventListener("load", () => {
-      if (this.pinned) bottom()
+      if (following()) bottom()
       else { keep(); note() }
     }, true)
     // A keyboard coming up, a window resized, or the message box under the
@@ -354,7 +465,11 @@ Hooks.Scroll = {
     // once it has lasted a second): watched by its size, so the shape a
     // scroll is told apart by is always the real one. Unseen, the next
     // swipe up read as the page changing shape and went back to the end.
-    this.sized = new ResizeObserver(() => { if (this.pinned) bottom(); seen() })
+    this.sized = new ResizeObserver(() => {
+      if (following()) bottom()
+      else { keep(); note() }
+      seen()
+    })
     this.sized.observe(el)
     if (el.firstElementChild) this.sized.observe(el.firstElementChild)
     this.handleEvent("sent", () => { if (this.pinned) bottom() })
@@ -411,6 +526,7 @@ Hooks.Scroll = {
     this.edges.disconnect()
     this.el.parentElement?.removeEventListener("click", this.toLatest)
     clearTimeout(this.giveUp)
+    clearTimeout(this.stills)
   }
 }
 

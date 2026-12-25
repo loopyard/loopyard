@@ -144,6 +144,48 @@ try {
         await follows(page, `${what}: follows again after the arrow`)
       }
 
+      // Earlier messages come in while a finger still scrolls: a phone takes
+      // no scroll set then, so what is read is held without one, and only
+      // once it is still does the page scroll for it. Each piece asked for
+      // once: a reader left at the top of it asked for the next, and so on.
+      if (touch) {
+        assert(await page.evaluate(() => matchMedia("(any-pointer: coarse)").matches), "a finger's page")
+        const during = await page.evaluate(async () => {
+          const el = document.getElementById("conversation")
+          const finger = (type, touches) => {
+            const e = new Event(type, {bubbles: true})
+            Object.defineProperty(e, "touches", {value: touches})
+            Object.defineProperty(e, "changedTouches", {value: [{identifier: 1, target: el, clientX: 100, clientY: 340, pageX: 100, pageY: 340}]})
+            el.dispatchEvent(e)
+          }
+          const kinds = () => [...document.querySelectorAll("#items > [data-kind]")]
+          const frames = async n => { while (n--) await new Promise(r => requestAnimationFrame(r)) }
+          finger("touchstart", [{clientY: 300}])
+          finger("touchmove", [{clientY: 340}])
+          const first = kinds()[0].id
+          // Measured at once: here a piece can come within a frame or two.
+          el.scrollTop = 700
+          const item = kinds().find(i => i.getBoundingClientRect().top > 200)
+          const y = item.getBoundingClientRect().top, top = el.scrollTop
+          const until = Date.now() + 5000
+          while (kinds()[0].id === first && Date.now() < until) await frames(1)
+          await frames(20)
+          const now = item.getBoundingClientRect().top
+          const held = el.style.getPropertyValue("--held")
+          const out = {loaded: kinds()[0].id !== first, moved: now - y, scrolled: el.scrollTop - top, held}
+          finger("touchend", [])
+          await new Promise(r => setTimeout(r, 400))
+          return {...out, after: item.getBoundingClientRect().top - y, left: el.style.getPropertyValue("--held"), settled: el.scrollTop - top}
+        })
+        const said = `${what}: earlier under a finger (${JSON.stringify(during)})`
+        assert(during.loaded && during.held, said)
+        assert(Math.abs(during.moved) <= 2 && during.scrolled === 0, said)
+        assert(Math.abs(during.after) <= 2 && !during.left && during.settled > 100, said)
+        await page.locator("[data-bottom]:visible").first().click()
+        await grown(page)
+        await follows(page, `${what}: back at the end`)
+      }
+
       // Scrolled back down by hand to the very end, it follows again.
       await nudge.bar(page)
       await page.waitForTimeout(200)
