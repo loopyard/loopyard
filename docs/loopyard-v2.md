@@ -2115,11 +2115,14 @@ emptied under the arriving pack still passed the hash check, which is why
 the disk is now looked at as well.
 
 Limits known: a link that drops fails the move (a Tether stream ends with
-its connection), and it is made again by hand; the same path on both
-machines could not be run on one computer with two runners. The real Claude
-Code and Codex were seen to carry on their session in a moved folder
-against a stand-in for their services, not a real account
-(`move_real_cli_test.exs`).
+its connection), and it is made again by hand; messages from the sending
+machine no longer wait behind the pack on a slow link (another agent there
+answered in 0.26 s at 100 kB/s), except once when a fast link turns slow in
+the middle of a connection, until Tether has measured it again (12 s, right
+after 85 MB/s); the same path on both machines could not be run on one
+computer with two runners. The real Claude Code and Codex were seen to carry
+on their session in a moved folder against a stand-in for their services,
+not a real account (`move_real_cli_test.exs`).
 
 ### Provider terms
 

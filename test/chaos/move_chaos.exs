@@ -774,9 +774,15 @@ defmodule Chaos do
   # ---- the checks made after every case
 
   # What is written and not in place yet, and what is being taken away.
+  # (`find`, since a case leaves 200,000 files that are walked each time.)
   def arriving do
-    for name <- names(),
-        path <- Path.wildcard(dir("#{name}/**/.loopyard-{arriving,leaving}-*"), match_dot: true),
+    kinds = ["-name", ".loopyard-arriving-*", "-o", "-name", ".loopyard-leaving-*"]
+    {out, _} = System.cmd("find", Enum.map(names(), &dir/1) ++ kinds, stderr_to_stdout: true)
+
+    for path <- String.split(out, "\n", trim: true),
+        String.starts_with?(Path.basename(path), ".loopyard-"),
+        # What is written down of it is the ledger's (`ledgers/0`).
+        not String.contains?(path, "/state/moves/"),
         do: path
   end
 
@@ -1191,8 +1197,10 @@ defmodule Chaos.Cases do
        %{moves: false}, fn -> with_main([on: "main", to: "two"], "main") end},
       {"to a runner on the last revision, its link cut for 5 s: ends, nothing moved",
        %{moves: false}, fn -> with_main([on: "one", to: "main"], "main") end},
-      {"a server on the last revision, nothing wrong", %{moves: true},
-       fn -> main_server(fn -> go(scene("v#{n()}", :worktree, bytes: 2_000_000)) end) end},
+      # (Its steps are read there: they go with the server that made it.)
+      {"a server on the last revision, nothing wrong",
+       %{moves: true, no_steps: true, said: "moved, with every step true, on that server"},
+       &main_server_moves/0},
       {"a server on the last revision, a link cut for 5 s: ends, nothing moved", %{moves: false},
        fn -> main_server(fn -> cut("two", :down, 5_000) end) end},
       {"a server on the last revision stopped mid-move, this one started in its place",
@@ -1363,6 +1371,16 @@ defmodule Chaos.Cases do
     after
       swap(nil)
     end
+  end
+
+  defp main_server_moves do
+    main_server(fn ->
+      scene = go(scene("v#{n()}", :worktree, bytes: 2_000_000))
+      %{outcome: :done, steps: steps} = view(scene.id).move
+      true = Enum.all?(steps, &(&1.state in [:done, :skipped]))
+      true = Enum.any?(notes(scene.id), &(&1 =~ "Continued on two."))
+      scene
+    end)
   end
 
   defp put_back(scene) do
