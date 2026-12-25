@@ -105,6 +105,9 @@ defmodule LoopyardRunner.Link do
   # a few minutes, out of the way of a start.
   @look_ms :timer.hours(1)
   @first_look_ms :timer.minutes(5)
+  # How long a removed machine's runner takes, at most, to remove what a
+  # move had written here before it stops.
+  @tidy_ms :timer.minutes(10)
   # How long a runner whose key the server does not know waits between asks.
   @unknown_ms 5 * 60_000
 
@@ -963,8 +966,14 @@ defmodule LoopyardRunner.Link do
     LoopyardRunner.Shell.end_all()
     # What a move was writing here goes too: nobody is left to ask for it
     # to be taken away, and nothing half-arrived stays on this disk.
-    LoopyardRunner.Pack.sweep()
-    if gone = state.gone, do: Task.start(fn -> gone.(server) end)
+    # Waited for before the program stops: it does not start again to go on.
+    gone = state.gone
+
+    Task.start(fn ->
+      LoopyardRunner.Pack.sweep(wait: @tidy_ms)
+      if gone, do: gone.(server)
+    end)
+
     state |> stop() |> Map.merge(%{removed: true, on: nil, trial: nil})
   end
 

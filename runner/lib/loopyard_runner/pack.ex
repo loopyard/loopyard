@@ -27,8 +27,9 @@ defmodule LoopyardRunner.Pack do
   where it is to go, on the same disk; only when the whole of it came,
   with the count, size and hash its sender put at its end
   (`LoopyardRunner.Pack.Format`), is that folder renamed into place, in
-  one step. Anything else (a cut stream, a wrong byte, a full disk) removes
-  what was written and leaves the machine as it was. It never unpacks over
+  one step. Anything else (a cut stream, a wrong byte, a full disk) takes
+  what was written out of the way at once, says so, and then removes it
+  (`LoopyardRunner.Pack.Away`), leaving the machine as it was. It never unpacks over
   a folder that holds something. What a move put in place is written down
   (`note/3`), so a move that fails later takes it away again
   (`discard/1`).
@@ -38,10 +39,18 @@ defmodule LoopyardRunner.Pack do
 
   A file that changes while it is being packed stops the pack, saying
   which: the copy would be of nothing that ever was.
+
+  ## Whose process it is
+
+  Tether stops a stream's handler: at once when its connection ends, and
+  five seconds after a reset. It is killed, so it can clear up nothing. So neither packing nor unpacking is done in it. Each runs in a
+  process of this runner's (`apart/2`), which hears of the stream's end from
+  its next read or write and clears up in its own time; the handler only
+  waits to be told how it ended.
   """
 
   alias LoopyardRunner.{Files, Roots}
-  alias LoopyardRunner.Pack.Format
+  alias LoopyardRunner.Pack.{Away, Format}
 
   require Logger
 
@@ -69,17 +78,18 @@ defmodule LoopyardRunner.Pack do
     with {:ok, driver} <- driver?(), {:ok, sources} <- sources(unit) do
       {:accept,
        fn stream ->
-         carrying()
          note = fn progress -> GenServer.cast(link, {:push, {:packed, id, progress}}) end
          out = fn bytes -> Tether.Stream.send(stream, bytes, :infinity) end
 
-         try do
-           pack(driver, sources, out, note)
-         after
-           __MODULE__.Git.clean(sources)
-         end
+         apart(stream, fn _handler ->
+           carrying(%{what: :pack, id: id})
 
-         Tether.Stream.close(stream)
+           try do
+             pack(driver, sources, out, note)
+           after
+             __MODULE__.Git.clean(sources)
+           end
+         end)
        end}
     else
       {:error, why} -> {:refuse, why}
@@ -90,25 +100,30 @@ defmodule LoopyardRunner.Pack do
     with {:ok, driver} <- driver?(), {:ok, place} <- place(unit) do
       {:accept,
        fn stream ->
-         carrying()
-         # Told to stop while it writes (the link going down around it),
-         # it still takes away what it wrote: the read then fails, and
-         # that is where it clears up.
-         Process.flag(:trap_exit, true)
+         # Asked for again (a move made again at once): nobody writes to
+         # the one before any more.
+         stop(&(&1.id == id))
          input = fn -> Tether.Stream.recv(stream, :infinity) end
-         # How it ended is said twice: down the stream, and as a note
-         # beside it, since a stream both ends have finished with can be
-         # gone before its last line is read (seen with two real runners).
-         say = fn line ->
-           if is_boolean(line["ok"]),
-             do: GenServer.cast(link, {:push, {:packed, id, %{"verdict" => line}}})
 
-           Tether.Stream.send(stream, [JSON.encode!(line), "\n"], 30_000)
-         end
+         apart(stream, fn handler ->
+           hold = params["hold"] == true
+           carrying(%{what: :unpack, id: id, move: params["move"], hold: hold, temp: nil})
 
-         opts = [id: id, move: params["move"], max: params["max"], hold: params["hold"] == true]
-         unpack(driver, place, input, say, opts)
-         Tether.Stream.close(stream)
+           # How it ended is said twice: down the stream, and as a note
+           # beside it, since a stream both ends have finished with can be
+           # gone before its last line is read (seen with two real runners).
+           say = fn line ->
+             if is_boolean(line["ok"]),
+               do: GenServer.cast(link, {:push, {:packed, id, %{"verdict" => line}}})
+
+             said = Tether.Stream.send(stream, [JSON.encode!(line), "\n"], 30_000)
+             if is_boolean(line["ok"]), do: send(handler, {:verdict, self(), line["ok"]})
+             said
+           end
+
+           opts = [id: id, move: params["move"], max: params["max"], hold: hold]
+           unpack(driver, place, input, say, opts)
+         end)
        end}
     else
       {:error, why} -> {:refuse, why}
@@ -117,10 +132,78 @@ defmodule LoopyardRunner.Pack do
 
   def accept(_id, _params, _link), do: {:refuse, :not_understood}
 
-  # Seen by `under_way/0` for as long as this process carries it.
-  defp carrying do
-    {:ok, _} = Registry.register(LoopyardRunner.Registry, {:pack, self()}, nil)
+  # `fun`, in a process that Tether does not stop, for the handler of
+  # `stream`, which waits here for it: until it is over, or has said how it
+  # ended. What it does after that (removing what it wrote) keeps neither
+  # the stream nor its place.
+  defp apart(stream, fun) do
+    handler = self()
+
+    {:ok, pid} =
+      Task.Supervisor.start_child(LoopyardRunner.Kept, fn ->
+        # The runner stopping waits a little for it, as for any of its own.
+        Process.flag(:trap_exit, true)
+        fun.(handler)
+      end)
+
+    ref = Process.monitor(pid)
+
+    receive do
+      # What is still coming is read to its end, so the sender is not left
+      # waiting on a reader that went; it resets the stream once it has
+      # read the verdict.
+      {:verdict, ^pid, false} ->
+        drain(fn -> Tether.Stream.recv(stream, :infinity) end)
+        Tether.Stream.close(stream)
+
+      {:verdict, ^pid, true} ->
+        Tether.Stream.close(stream)
+
+      {:DOWN, ^ref, _, _, :normal} ->
+        Tether.Stream.close(stream)
+
+      {:DOWN, ^ref, _, _, _} ->
+        Tether.Stream.reset(stream, :stopped)
+    end
+  end
+
+  # Seen by `under_way/0` for as long as this process carries it, and by
+  # `stop/1` as what it carries.
+  defp carrying(what) do
+    {:ok, _} = Registry.register(LoopyardRunner.Registry, {:pack, self()}, what)
     :ok
+  end
+
+  # Where this process writes, for `stop/1` to take away; nothing for one
+  # that no stream carries.
+  defp writing(temp, made) do
+    Registry.update_value(LoopyardRunner.Registry, {:pack, self()}, &%{&1 | temp: {temp, made}})
+    :ok
+  end
+
+  # Ends every unpacking `which?` says yes to, and takes away what it had
+  # written. Neither is there any more when this returns.
+  defp stop(which?) do
+    LoopyardRunner.Registry
+    |> Registry.select([{{{:pack, :"$1"}, :_, :"$2"}, [], [{{:"$1", :"$2"}}]}])
+    |> Enum.filter(fn {_pid, what} -> what.what == :unpack and which?.(what) end)
+    |> Enum.map(fn {pid, what} ->
+      ref = Process.monitor(pid)
+      # One that puts what came in place itself is let finish: stopped
+      # part-way, that would be neither here nor there. (A mothership from
+      # before `hold` asks for that.) Its stream has ended, so it soon has.
+      if what.hold, do: Process.exit(pid, :kill)
+      {pid, ref, what}
+    end)
+    |> Enum.each(fn {_pid, ref, what} ->
+      receive do
+        {:DOWN, ^ref, _, _, _} -> :ok
+      after
+        60_000 -> :ok
+      end
+
+      with {temp, made} when what.hold <- what.temp, do: clear(temp, made)
+    end)
   end
 
   @doc "How many packs this runner sends or takes now: each would be cut if it stopped."
@@ -637,17 +720,21 @@ defmodule LoopyardRunner.Pack do
   Unpack what `input` gives (`{:ok, bytes}`, `:eof` or `{:error, _}`) at
   `place`, telling `say` where it has got to (`%{"at" => ...}`) and at the
   end `%{"ok" => true, ...}` or `%{"ok" => false, "why" => text}`. Answers
-  the same last map. Nothing is in place unless it answers ok.
+  the same last map. Nothing is in place unless it answers ok; what was
+  written is out of the way before it says so, and removed after.
   """
   def unpack(driver, place, input, say, opts \\ []) do
     id = opts[:id] || Integer.to_string(System.unique_integer([:positive]))
     parent = Path.dirname(place.dir)
     made = missing(parent)
-    temp = Path.join(parent, ".loopyard-arriving-" <> safe(id))
+    # A name no other try has, of this part or any.
+    temp = Path.join(parent, ".loopyard-arriving-" <> safe(id) <> "-" <> unique())
 
     result =
       try do
-        if opts[:move], do: note(opts[:move], "temps", [temp])
+        # Said before it is made: whoever stops this takes it away.
+        writing(temp, made)
+        if opts[:move], do: noted(opts[:move], %{"temps" => [temp], "parents" => made})
 
         with :ok <- File.mkdir_p(parent), :ok <- File.mkdir(temp) do
           File.chmod(temp, 0o700)
@@ -657,22 +744,18 @@ defmodule LoopyardRunner.Pack do
           if opts[:hold] && opts[:move] do
             # One part of several: it waits where it was written, checked,
             # until all of them are here (`commit/2`).
-            note(opts[:move], "parents", made)
-
-            note(opts[:move], "held", [
-              %{
-                "id" => id,
-                "temp" => temp,
-                "dir" => place.dir,
-                "how" => Atom.to_string(place.how),
-                "cwd" => place[:cwd] && Tuple.to_list(place[:cwd]),
-                "attach" => place[:attach],
-                "files" => got.files,
-                "bytes" => got.bytes,
-                "sha" => sha,
-                "left" => Enum.reverse(got.left)
-              }
-            ])
+            waiting(opts[:move], %{
+              "id" => id,
+              "temp" => temp,
+              "dir" => place.dir,
+              "how" => Atom.to_string(place.how),
+              "cwd" => place[:cwd] && Tuple.to_list(place[:cwd]),
+              "attach" => place[:attach],
+              "files" => got.files,
+              "bytes" => got.bytes,
+              "sha" => sha,
+              "left" => Enum.reverse(got.left)
+            })
 
             %{
               "ok" => true,
@@ -687,9 +770,11 @@ defmodule LoopyardRunner.Pack do
             placed = put(driver, place, temp, got)
 
             if opts[:move] do
-              note(opts[:move], "placed", placed.placed)
-              note(opts[:move], "refs", placed[:refs] || [])
-              note(opts[:move], "parents", placed.parents ++ made)
+              noted(opts[:move], %{
+                "placed" => placed.placed,
+                "refs" => placed[:refs] || [],
+                "parents" => placed.parents
+              })
             end
 
             %{
@@ -711,13 +796,13 @@ defmodule LoopyardRunner.Pack do
 
         {:cut, why} ->
           clear(temp, made)
-          %{"ok" => false, "why" => "The pack stopped arriving part-way.", "cut" => inspect(why)}
+          cut(why)
 
         # The link's own process went (its machine was removed, the runner
         # is stopping): reading from it exits. Nothing is left here either.
         :exit, why ->
           clear(temp, made)
-          %{"ok" => false, "why" => "The pack stopped arriving part-way.", "cut" => inspect(why)}
+          cut(why)
 
         # Anything unforeseen ends the same way: nothing left, and said.
         :error, error ->
@@ -727,20 +812,18 @@ defmodule LoopyardRunner.Pack do
             "pack: unpacking failed: " <> Exception.format(:error, error, __STACKTRACE__)
           )
 
-          %{
-            "ok" => false,
-            "why" =>
-              "It could not be written (#{Exception.message(Exception.normalize(:error, error))})."
-          }
+          why = Exception.message(Exception.normalize(:error, error))
+          %{"ok" => false, "why" => "It could not be written (#{why})."}
       end
 
-    # A pack that failed here may still be coming: it is read to its end
-    # so the sender is not left waiting on a reader that went.
-    if result["ok"] == false and result["cut"] == nil, do: drain(input)
     say.(result)
     result
   end
 
+  defp cut(why),
+    do: %{"ok" => false, "why" => "The pack stopped arriving part-way.", "cut" => inspect(why)}
+
+  defp unique, do: Base.encode32(:crypto.strong_rand_bytes(5), case: :lower, padding: false)
   defp safe(id), do: String.replace(id, ~r/[^A-Za-z0-9_-]/, "")
 
   # The files and links under `dir` and the files' bytes, as the disk has them.
@@ -777,8 +860,9 @@ defmodule LoopyardRunner.Pack do
       else: [path | missing(Path.dirname(path))]
   end
 
+  # What was written, out of the way at once and removed after.
   defp clear(temp, made) do
-    File.rm_rf(temp)
+    Away.take(temp, made)
     Enum.each(made, &File.rmdir/1)
   end
 
@@ -1172,12 +1256,36 @@ defmodule LoopyardRunner.Pack do
   a map each), `"placed"` (what it put in place) and
   `"parents"` (folders it made above those on the way).
   """
-  def note(move, key, paths) when is_binary(move) do
-    file = ledger(move)
-    was = listed(move)
-    File.mkdir_p!(Path.dirname(file))
-    File.write!(file, JSON.encode!(Map.update!(was, key, &Enum.uniq(&1 ++ paths))))
+  def note(move, key, paths), do: noted(move, %{key => paths})
+
+  defp noted(move, more) when is_binary(move) do
+    locked(move, fn -> put_down(move, more) end)
   end
+
+  defp put_down(move, more),
+    do: write(move, Map.merge(listed(move), more, fn _key, had, new -> Enum.uniq(had ++ new) end))
+
+  # A part that waits. Sent again, it takes the place of the one before.
+  defp waiting(move, part) do
+    locked(move, fn ->
+      write(
+        move,
+        Map.update!(listed(move), "held", fn held ->
+          Enum.reject(held, &(&1["id"] == part["id"])) ++ [part]
+        end)
+      )
+    end)
+  end
+
+  defp write(move, listed) do
+    File.mkdir_p!(Path.dirname(ledger(move)))
+    File.write!(ledger(move), JSON.encode!(listed))
+  end
+
+  # One at a time for each move: a part that has just come, the parts put in
+  # place, and all of it taken away again can each be asked for while
+  # another is at it.
+  defp locked(move, fun), do: :global.trans({{__MODULE__, move}, self()}, fun, [node()])
 
   defp listed(move) do
     empty = %{"temps" => [], "held" => [], "placed" => [], "refs" => [], "parents" => []}
@@ -1194,36 +1302,53 @@ defmodule LoopyardRunner.Pack do
 
   @doc """
   As the runner starts: a pack that was being written when it last
-  stopped can never be finished, so what it had written goes.
+  stopped can never be finished, so what it had written goes. It is out of
+  the way when this returns, and removed after; with `wait: ms`, waited for
+  that long at most (the machine was taken away, and the runner is about to
+  stop for good).
   """
-  def sweep do
+  def sweep(opts \\ []) do
+    stop(fn _any -> true end)
+    Away.sweep()
+
     for file <- Path.wildcard(Path.join([LoopyardRunner.state_dir(), "moves", "*.json"])) do
       move = Path.basename(file, ".json")
       listed = listed(move)
-      Enum.each(listed["temps"], &File.rm_rf/1)
+      Enum.each(listed["temps"], &Away.take(&1, listed["parents"]))
       # Nothing of it is in place: the folders made for it go if they are
       # empty, and there is nothing more to remember.
       if listed["placed"] == [] do
-        for path <- Enum.sort_by(listed["parents"], &(-byte_size(&1))), do: File.rmdir(path)
+        rmdirs(listed["parents"])
         File.rm(file)
       end
     end
 
     __MODULE__.Git.sweep()
-    :ok
+    if wait = opts[:wait], do: Away.wait(wait), else: :ok
   end
+
+  # Deepest first, and only those with nothing in them.
+  defp rmdirs(parents),
+    do: for(path <- Enum.sort_by(parents, &(-byte_size(&1))), do: File.rmdir(path))
 
   @doc """
   Take away again what move `move` put in place here, and nothing else:
   the move did not finish. A folder it made above what it placed goes
-  only if nothing else is in it by then.
+  only if nothing else is in it by then. A part still being written is
+  stopped first. All of it is gone from where it was when this answers;
+  a large folder is then still being removed (`LoopyardRunner.Pack.Away`).
   """
   def discard(move) when is_binary(move) do
+    stop(&(&1.move == move))
+    locked(move, fn -> discarded(move) end)
+  end
+
+  defp discarded(move) do
     %{"placed" => placed, "parents" => parents, "temps" => temps, "refs" => refs} = listed(move)
-    Enum.each(temps ++ placed, &File.rm_rf/1)
+    Enum.each(temps ++ placed, &Away.take(&1, parents))
     # A worktree it joined to a repository here: the branch as it was.
     __MODULE__.Git.undo(%{placed: [], refs: refs})
-    for path <- Enum.sort_by(parents, &(-byte_size(&1))), do: File.rmdir(path)
+    rmdirs(parents)
     File.rm(ledger(move))
     %{"ok" => true, "removed" => length(placed)}
   end
@@ -1238,8 +1363,11 @@ defmodule LoopyardRunner.Pack do
   at all.
   """
   def commit(move, units) when is_binary(move) and is_list(units) do
+    locked(move, fn -> committed(move, units, listed(move)["held"]) end)
+  end
+
+  defp committed(move, units, held) do
     driver = driver()
-    held = listed(move)["held"]
 
     try do
       parts =
@@ -1279,22 +1407,26 @@ defmodule LoopyardRunner.Pack do
           }
 
           placed = put(driver, place, part["temp"], nil)
-          note(move, "placed", placed.placed)
-          note(move, "refs", placed[:refs] || [])
-          note(move, "parents", placed.parents)
+
+          put_down(move, %{
+            "placed" => placed.placed,
+            "refs" => placed[:refs] || [],
+            "parents" => placed.parents
+          })
+
           placed.beside
         end)
 
-      File.write!(ledger(move), JSON.encode!(Map.put(listed(move), "held", [])))
+      write(move, Map.put(listed(move), "held", []))
       %{"ok" => true, "parts" => length(parts), "beside" => beside}
     catch
       {:stop, text} ->
-        discard(move)
+        discarded(move)
         %{"ok" => false, "why" => text}
 
       :error, error ->
         Logger.error("pack: placing failed: " <> Exception.format(:error, error, __STACKTRACE__))
-        discard(move)
+        discarded(move)
         %{"ok" => false, "why" => "It could not be put in place."}
     end
   end

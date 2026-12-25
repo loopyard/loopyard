@@ -225,7 +225,8 @@ defmodule Chaos.World do
     }
   end
 
-  def start_mothership do
+  # The mothership as it is here, or as `main_mothership/0` built it.
+  def start_mothership(from \\ @here) do
     home = dir("m/home")
     File.mkdir_p!(home)
 
@@ -240,7 +241,7 @@ defmodule Chaos.World do
 
     File.write!(dir("m/boot.exs"), boot)
 
-    spawn_os("m", @here, base_env(home), [
+    spawn_os("m", from, base_env(home), [
       "elixir",
       "--sname",
       "lychaosm#{port()}",
@@ -350,50 +351,78 @@ defmodule Chaos.World do
   # not had its update runs.
   @before "1defdee2a00e8ce655ca87117f12dc344cc90d40"
 
+  # The last commit on Tether's wire revision 6: what a machine, or the
+  # server, runs until it is updated.
+  @main "161947694d08ceee64ca2edf4abba5a92a3e8cee"
+
   @doc """
   A third machine, "old", whose runner is the code of the commit before
   moves existed, built in this run's folder (read out of the repository
   with `git archive`; nothing is written there). Joined once.
   """
-  def older do
-    case :persistent_term.get({:chaos_machine, "old"}, nil) do
+  def older, do: other_runner("old", @before, 13)
+
+  @doc """
+  A machine "main", whose runner and Tether are those of the commit before
+  the wire's revision 7. Joined once.
+  """
+  def main, do: other_runner("main", @main, 14)
+
+  defp other_runner(name, commit, offset) do
+    case :persistent_term.get({:chaos_machine, name}, nil) do
       nil ->
-        to = dir("older")
-        File.mkdir_p!(to)
-
-        {_, 0} =
-          System.cmd(
-            "/bin/sh",
-            [
-              "-c",
-              "git -C \"$0\" archive #{@before} runner kernel keel | tar -x -C \"$1\"",
-              @here,
-              to
-            ],
-            stderr_to_stdout: true
-          )
-
-        {_, 0} =
-          System.cmd("cp", ["-R", Path.join(@here, "runner/deps"), Path.join(to, "runner/deps")])
-
-        {out, code} =
-          System.cmd("mix", ["compile"],
-            cd: Path.join(to, "runner"),
-            env: [{"MIX_ENV", "test"}],
-            stderr_to_stdout: true
-          )
-
-        if code != 0, do: throw({:older_runner, String.slice(out, -400, 400)})
-        :persistent_term.put({:chaos_runner, "old"}, Path.join(to, "runner"))
+        to = built("runner-#{name}", commit, "runner kernel keel", "runner")
+        :persistent_term.put({:chaos_runner, name}, to)
         link = m(Loopyard.RunnerLink, :link_port)
-        Chaos.Proxy.start("old", port() + 13, link)
-        :persistent_term.put({:chaos_proxy, "old"}, port() + 13)
-        join("old")
+        Chaos.Proxy.start(name, port() + offset, link)
+        :persistent_term.put({:chaos_proxy, name}, port() + offset)
+        join(name)
 
       machine ->
         machine
     end
   end
+
+  @doc "The folder of a mothership from before the wire's revision 7."
+  def main_mothership, do: built("mothership-main", @main, "", "")
+
+  # `paths` of `commit` in this run's folder, `project` compiled there with
+  # its own dependencies (Tether's revision among them).
+  defp built(folder, commit, paths, project) do
+    to = dir(folder)
+    at = Path.join(to, project)
+
+    unless File.exists?(to) do
+      File.mkdir_p!(to)
+      archive = "git -C \"$0\" archive #{commit} #{paths} | tar -x -C \"$1\""
+      {_, 0} = System.cmd("/bin/sh", ["-c", archive, @here, to], stderr_to_stdout: true)
+
+      # What is the same is copied; `deps.get` puts right what is not.
+      {_, 0} = System.cmd("cp", ["-R", Path.join([@here, project, "deps"]), at])
+
+      for task <- ["deps.get", "compile"] do
+        {out, code} =
+          System.cmd("mix", [task],
+            cd: at,
+            env: [{"MIX_ENV", "test"}, {"LOOPYARD_RELAY", "/nonexistent"}],
+            stderr_to_stdout: true
+          )
+
+        if code != 0, do: throw({folder, String.slice(out, -400, 400)})
+      end
+    end
+
+    at
+  end
+
+  # The machines that joined, by name.
+  def names,
+    do:
+      for(
+        name <- ["one", "two", "main"],
+        :persistent_term.get({:chaos_machine, name}, nil),
+        do: name
+      )
 
   def owner do
     Enum.find(m(Loopyard.People, :list), &(&1.name == "Chaos owner")) ||
@@ -436,7 +465,7 @@ defmodule Chaos.World do
   end
 
   def stop_all do
-    for name <- ["one", "two"], alive?(name) do
+    for name <- names(), alive?(name) do
       try do
         r(name, LoopyardRunner.Procs, :end_all, [], 10_000)
       catch
@@ -444,7 +473,7 @@ defmodule Chaos.World do
       end
     end
 
-    for name <- ["one", "two", "old", "m"], do: kill(name, "TERM")
+    for name <- ["one", "two", "main", "old", "m"], do: kill(name, "TERM")
     Process.sleep(500)
     # Whatever of ours outlived them (keepers are made to): named by this
     # run's folder, so never anyone else's.
@@ -574,7 +603,7 @@ defmodule Chaos do
 
   def scene(name, kind \\ :plain, opts \\ []) do
     from = opts[:on] || "one"
-    to = if from == "one", do: "two", else: "one"
+    to = opts[:to] || if(from == "one", do: "two", else: "one")
     base = dir("#{from}/work/#{name}")
     bytes = opts[:bytes] || 200_000
 
@@ -744,14 +773,20 @@ defmodule Chaos do
 
   # ---- the checks made after every case
 
+  # What is written and not in place yet, and what is being taken away.
   def arriving do
-    for name <- ["one", "two"],
-        path <- Path.wildcard(dir("#{name}/**/.loopyard-arriving-*"), match_dot: true),
+    for name <- names(),
+        path <- Path.wildcard(dir("#{name}/**/.loopyard-{arriving,leaving}-*"), match_dot: true),
         do: path
   end
 
+  # What a machine notes of moves: their parts, what it takes away, and
+  # the bundles of commits that ride along.
   def ledgers do
-    for name <- ["one", "two"], path <- Path.wildcard(dir("#{name}/state/moves/*.json")), do: path
+    for name <- names(),
+        kept <- ["*.json", "leaving/.*", "riding/*"],
+        path <- Path.wildcard(dir("#{name}/state/moves/#{kept}"), match_dot: true),
+        do: path
   end
 
   # Processes in the three programs that are still carrying, packing or unpacking.
@@ -762,22 +797,23 @@ defmodule Chaos do
       for pid <- Process.list(),
           {:current_stacktrace, stack} <- [Process.info(pid, :current_stacktrace)],
           Enum.any?(stack, fn {mod, _, _, _} -> mod in #{inspect(mods)} end),
-          do: pid
+          do: Enum.map(stack, fn {mod, name, arity, _} -> {mod, name, arity} end)
       """
 
       case :rpc.call(node, Code, :eval_string, [code], 10_000) do
-        {list, _} when is_list(list) -> length(list)
-        _ -> 0
+        {list, _} when is_list(list) -> list
+        _ -> []
       end
     end
 
     host = node() |> to_string() |> String.split("@") |> List.last()
 
-    there.(node_m(), [Loopyard.Moves]) +
-      Enum.sum(
-        for name <- ["one", "two"], alive?(name) do
+    there.(node_m(), [Loopyard.Moves]) ++
+      Enum.concat(
+        for name <- names(), alive?(name) do
           there.(:"lychaos#{name}#{port()}@#{host}", [
             LoopyardRunner.Pack,
+            LoopyardRunner.Pack.Away,
             LoopyardRunner.Pack.Survey
           ])
         end
@@ -788,10 +824,12 @@ defmodule Chaos do
     # Everything is given a moment to be put back before it is looked at.
     quiet =
       try do
-        wait(fn -> arriving() == [] and busy() == 0 and ledgers() == [] end, "quiet", 20_000)
+        wait(fn -> arriving() == [] and busy() == [] and ledgers() == [] end, "quiet", 60_000)
         true
       catch
-        _ -> false
+        _ ->
+          IO.puts("   still there: #{inspect({arriving(), ledgers(), busy()}, limit: 40)}")
+          false
       end
 
     moved = moved?(scene)
@@ -882,12 +920,12 @@ defmodule Chaos do
       :already
     else
       try do
-        wait(fn -> attached?("one") and attached?("two") end, "both machines back", 60_000)
+        wait(fn -> Enum.all?(names(), &attached?/1) end, "every machine back", 60_000)
         scene = Map.put(scene, :before, snapshot(scene))
 
         case move(scene) do
           :ok ->
-            settled(scene) == :done and moved?(scene) and
+            settled(scene, 300_000) == :done and moved?(scene) and
               Folders.hash(scene.target, git: false) == Folders.hash(scene.folder, git: false)
 
           other ->
@@ -911,7 +949,7 @@ defmodule Chaos do
             scene -> {scene, expect}
           end
 
-        for name <- ["one", "two"], do: Proxy.set(name, :pass)
+        for name <- names(), do: Proxy.set(name, :pass)
         result = check(scene, expect2)
         # What a case looks at besides, before the move is made again.
         also = expect2[:also] == nil or expect2[:also].() == true
@@ -940,7 +978,7 @@ defmodule Chaos do
         }
       catch
         _kind, thrown ->
-          for name <- ["one", "two"], do: Proxy.set(name, :pass)
+          for name <- names(), do: Proxy.set(name, :pass)
           if System.get_env("CHAOS_DEBUG"), do: debug()
           %{name: name, error: inspect(thrown, limit: 8, printable_limit: 200)}
       end
@@ -1023,10 +1061,10 @@ defmodule Chaos.Cases do
   # A move under way and slowed, caught while it is sending.
   defp sending(kind \\ :plain, opts \\ []) do
     scene = scene("c#{n()}", kind, Keyword.merge([bytes: @mid], opts))
-    Proxy.set("one", @slow)
+    Proxy.set(scene.from, @slow)
     :ok = move(scene)
     at(scene, "send")
-    wait(fn -> Proxy.passed("one") > 300_000 end, "bytes on their way", 30_000)
+    wait(fn -> Proxy.passed(scene.from) > 300_000 end, "bytes on their way", 30_000)
     scene
   end
 
@@ -1046,18 +1084,18 @@ defmodule Chaos.Cases do
       {"a machine whose runner is from before moves (built from the commit before): not offered, and says why",
        %{moves: false, refused: true}, &older_machine/0},
 
-      # ---- 1. the link, on each side
-      {"old machine's link cut while sending, back after 5 s", %{moves: :either},
+      # ---- 1. the link, on each side: its end ends the move
+      {"old machine's link cut while sending, back after 5 s", %{moves: false},
        fn -> cut("one", :down, 5_000) end},
-      {"new machine's link cut while sending, back after 5 s", %{moves: :either},
+      {"new machine's link cut while sending, back after 5 s", %{moves: false},
        fn -> cut("two", :down, 5_000) end},
-      {"old machine's link stalls (nothing passes), back after 2 min", %{moves: :either},
+      {"old machine's link stalls (nothing passes), back after 2 min", %{moves: false},
        fn -> cut("one", :stall, 120_000) end},
-      {"new machine's link stalls (nothing passes), back after 2 min", %{moves: :either},
+      {"new machine's link stalls (nothing passes), back after 2 min", %{moves: false},
        fn -> cut("two", :stall, 120_000) end},
-      {"new machine's link cut and not back until the checks are made", %{moves: :either},
+      {"new machine's link cut and not back until the checks are made", %{moves: false},
        fn -> cut("two", :down, :never) end},
-      {"old machine's link cut and not back until the checks are made", %{moves: :either},
+      {"old machine's link cut and not back until the checks are made", %{moves: false},
        fn -> cut("one", :down, :never) end},
 
       # ---- 2. the mothership
@@ -1093,6 +1131,10 @@ defmodule Chaos.Cases do
       # ---- 8. the person
       {"Cancel while it finishes up", %{moves: false}, fn -> cancel_at("finish") end},
       {"Cancel while it is sending", %{moves: false}, fn -> cancel_at("send") end},
+      {"Cancel of 100,000 files nearly there, and the same move at once again", %{moves: true},
+       &cancel_large/0},
+      {"Cancel of 100,000 files, the new machine's runner killed as it takes them away",
+       %{moves: false}, &cancel_killed/0},
       {"Move pressed twice, from two windows", %{moves: true}, &twice/0},
       {"the page reloaded throughout: the steps never go back", %{moves: true}, &reloads/0},
 
@@ -1139,6 +1181,24 @@ defmodule Chaos.Cases do
 
       # ---- 11. slow
       {"100 KB/s the whole way, another agent answering meanwhile", %{moves: true}, &slow/0},
+
+      # ---- 14. a machine, or the server, that has not had this update
+      {"from a runner on the last revision, nothing wrong", %{moves: true},
+       fn -> with_main(on: "main", to: "two") end},
+      {"to a runner on the last revision, nothing wrong", %{moves: true},
+       fn -> with_main(on: "one", to: "main") end},
+      {"from a runner on the last revision, its link cut for 5 s: ends, nothing moved",
+       %{moves: false}, fn -> with_main([on: "main", to: "two"], "main") end},
+      {"to a runner on the last revision, its link cut for 5 s: ends, nothing moved",
+       %{moves: false}, fn -> with_main([on: "one", to: "main"], "main") end},
+      {"a server on the last revision, nothing wrong", %{moves: true},
+       fn -> main_server(fn -> go(scene("v#{n()}", :worktree, bytes: 2_000_000)) end) end},
+      {"a server on the last revision, a link cut for 5 s: ends, nothing moved", %{moves: false},
+       fn -> main_server(fn -> cut("two", :down, 5_000) end) end},
+      {"a server on the last revision stopped mid-move, this one started in its place",
+       %{moves: false}, &server_updated/0},
+      {"this server stopped mid-move, one on the last revision started in its place",
+       %{moves: false}, &server_put_back/0},
 
       # ---- last, since the old machine does not come back
       {"old machine removed from Loopyard after the move", %{moves: true, no_rerun: true},
@@ -1252,8 +1312,8 @@ defmodule Chaos.Cases do
     scene
   end
 
-  defp cut(side, how, back) do
-    scene = sending()
+  defp cut(side, how, back, opts \\ []) do
+    scene = sending(:plain, opts)
     started = System.monotonic_time(:millisecond)
     Proxy.set(side, how)
 
@@ -1272,6 +1332,61 @@ defmodule Chaos.Cases do
     scene
   end
 
+  # ---- a runner on the last revision; or a mothership on it
+
+  defp with_main(where, cut \\ nil) do
+    main()
+
+    if cut do
+      cut(cut, :down, 5_000, where)
+    else
+      go(scene("v#{n()}", :worktree, [bytes: 2_000_000] ++ where))
+    end
+  end
+
+  defp swap(from, stop \\ fn -> m(:init, :stop, []) end) do
+    stop.()
+    wait(fn -> not alive?("m") end, "the mothership gone", 30_000)
+    Process.sleep(1_000)
+    if from, do: start_mothership(from), else: start_mothership()
+    wait(fn -> Enum.all?(names(), &attached?/1) end, "the machines back", 90_000)
+  end
+
+  # The case on a mothership of the last revision; checked, and made again,
+  # on this one.
+  defp main_server(fun) do
+    from = main_mothership()
+    swap(from)
+
+    try do
+      fun.()
+    after
+      swap(nil)
+    end
+  end
+
+  defp put_back(scene) do
+    wait(fn -> is_map(view(scene.id)) end, "the agent back", 30_000)
+    wait(fn -> m(Loopyard.Moves, :kept, [scene.id]) == nil end, "the move put back", 60_000)
+    scene
+  end
+
+  defp server_updated do
+    swap(main_mothership())
+    scene = sending()
+    swap(nil)
+    put_back(scene)
+  end
+
+  defp server_put_back do
+    from = main_mothership()
+    scene = sending()
+    swap(from)
+    put_back(scene)
+    swap(nil)
+    scene
+  end
+
   defp mothership(stop) do
     scene = sending()
     stop.()
@@ -1279,7 +1394,7 @@ defmodule Chaos.Cases do
     Process.sleep(1_000)
     Proxy.set("one", :pass)
     start_mothership()
-    wait(fn -> attached?("one") and attached?("two") end, "the machines back", 90_000)
+    wait(fn -> Enum.all?(names(), &attached?/1) end, "the machines back", 90_000)
     wait(fn -> is_map(view(scene.id)) end, "the agent back", 30_000)
     wait(fn -> m(Loopyard.Moves, :kept, [scene.id]) == nil end, "the move put back", 60_000)
     scene
@@ -1622,6 +1737,55 @@ defmodule Chaos.Cases do
     scene = sending()
     :ok = m(@agents, :move_cancel, [scene.id])
     settled(scene)
+    scene
+  end
+
+  # 100,000 files, most of them written on the new machine, and cancelled:
+  # more than a handler has time to take away.
+  defp cancelled_large do
+    scene = scene("big#{n()}", :plain, bytes: 100_000_000, files: 100_000, state: :never)
+    plan = plan(scene)
+    if plan["ok"] != true, do: throw({:plan, plan["problem"] || first_problem(plan)})
+    :ok = m(@agents, :move_machine, [scene.id, plan])
+
+    wait(
+      fn ->
+        detail = Enum.find(view(scene.id).move.steps, &(&1.id == "unpack")).detail
+        [_, files] = Regex.run(~r/, ([\d,]+) files/, to_string(detail))
+        String.to_integer(String.replace(files, ",", "")) > 70_000
+      end,
+      "most of it written",
+      300_000
+    )
+
+    :ok = m(@agents, :move_cancel, [scene.id])
+    settled(scene, 10_000)
+    {scene, plan}
+  end
+
+  defp cancel_large do
+    {scene, plan} = cancelled_large()
+    # The same plan, so the same names on the new machine; with what the
+    # first try left still being taken away.
+    started = System.monotonic_time(:millisecond)
+    :ok = m(@agents, :move_machine, [scene.id, plan])
+    left = length(arriving())
+    settled(scene, 300_000)
+    ms = System.monotonic_time(:millisecond) - started
+
+    IO.puts(
+      "   made again with #{left} folders still being taken away: over in #{div(ms, 1000)} s"
+    )
+
+    scene
+  end
+
+  defp cancel_killed do
+    {scene, _plan} = cancelled_large()
+    kill("two")
+    true = arriving() != []
+    start_runner("two")
+    wait(fn -> attached?("two") end, "two back", 120_000)
     scene
   end
 

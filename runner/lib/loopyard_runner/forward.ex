@@ -17,6 +17,14 @@ defmodule LoopyardRunner.Forward do
   a half-close of the socket (`:gen_tcp.shutdown(socket, :write)`), so the
   socket is opened with `exit_on_close: false`. Anything else (a reset, a
   socket error, the link gone) ends both at once, the socket cut (`cut/1`).
+
+  Who ends the socket is a process of its own (`keep/3`). The one that
+  carries the stream is Tether's to stop: at once when the link goes, and
+  five seconds after a reset. A socket goes with the process that has it,
+  closed as if all had been said, and a transfer cut short would look
+  whole. So the socket is the keeper's from the start, and it closes it
+  plainly only once it is told that all of what was for it was said; however
+  else the carrier goes, the socket is cut.
   """
 
   alias Tether.Stream
@@ -27,10 +35,15 @@ defmodule LoopyardRunner.Forward do
   """
   def options, do: [:binary, active: false, exit_on_close: false, nodelay: true]
 
+  # A connection can be up for days. Whatever waits on it waits this long at
+  # most and goes round by its module's name, so it moves to new code when
+  # the server it runs in takes some (`Loopyard.Deploy`).
+  @wait_ms 2_000
+
   @doc """
   Carry bytes between `socket` and `stream` both ways until both
   directions have ended, then close the socket. Run by the stream's owner,
-  which also controls the socket; returns when it is over.
+  which also controls the socket, and gives it up; returns when it is over.
 
   What it carries, its bytes and how long a send waits for the other
   side's room are Tether's to say (`Tether.streams/1`, shown on the
@@ -39,14 +52,55 @@ defmodule LoopyardRunner.Forward do
   ignored.
   """
   def both(socket, stream, _open \\ nil) do
+    carrier = self()
+    keeper = spawn(fn -> kept(socket, carrier) end)
+    :ok = :gen_tcp.controlling_process(socket, keeper)
+    send(keeper, {:yours, carrier})
     sending = Task.async(__MODULE__, :up, [socket, stream])
-    down(socket, stream, sending)
+
+    case down(socket, stream) do
+      # What is left is the socket's own direction, until its peer stops.
+      :whole ->
+        send(keeper, {:whole, carrier})
+        over(sending)
+
+      :cut ->
+        :ok
+    end
+
+    send(keeper, {:over, carrier})
+    :ok
   end
 
-  # A connection can be up for days. Each direction waits this long at most
-  # and goes round by its module's name, so it moves to new code when the
-  # server it runs in takes some (`Loopyard.Deploy`).
-  @wait_ms 2_000
+  # The process that has the socket. Its carrier says once all that was for
+  # it is said, and when it is done; or is gone without a word.
+  defp kept(socket, carrier) do
+    watch = Process.monitor(carrier)
+
+    receive do
+      {:yours, ^carrier} -> :ok
+      {:DOWN, ^watch, _, _, _} -> send(self(), {:over, carrier})
+    end
+
+    keep(socket, carrier, watch, false)
+  end
+
+  # Longer than whoever waits for `cut/1` would: nobody waits for this.
+  @stall_ms 60_000
+
+  @doc false
+  def keep(socket, carrier, watch, whole?) do
+    receive do
+      {:whole, ^carrier} -> keep(socket, carrier, watch, true)
+      {:over, ^carrier} -> let_go(socket, whole?)
+      {:DOWN, ^watch, _, _, _} -> let_go(socket, whole?)
+    after
+      @wait_ms -> __MODULE__.keep(socket, carrier, watch, whole?)
+    end
+  end
+
+  defp let_go(socket, true), do: :gen_tcp.close(socket)
+  defp let_go(socket, false), do: cut(socket, @stall_ms)
 
   @doc false
   # The socket's bytes into the stream, until its peer stops sending. A
@@ -75,42 +129,35 @@ defmodule LoopyardRunner.Forward do
 
   @doc false
   # The stream's bytes onto the socket, until the other end closes its
-  # direction (a half-close here) or the stream ends some other way (the
-  # socket closed, which ends the other direction's read too).
-  def down(socket, stream, sending) do
+  # direction (`:whole`: a half-close here) or the stream ends some other way
+  # (`:cut`).
+  def down(socket, stream) do
     case Stream.recv(stream, @wait_ms) do
       {:ok, bytes} ->
         case :gen_tcp.send(socket, bytes) do
           :ok ->
-            down(socket, stream, sending)
+            down(socket, stream)
 
           {:error, _closed} ->
             Stream.reset(stream, :closed)
-            :gen_tcp.close(socket)
-            over(socket, sending)
+            :cut
         end
 
       {:error, :timeout} ->
-        __MODULE__.down(socket, stream, sending)
+        __MODULE__.down(socket, stream)
 
       :eof ->
         :gen_tcp.shutdown(socket, :write)
-        over(socket, sending)
+        :whole
 
       {:error, _reset} ->
-        cut(socket)
-        over(socket, sending)
+        :cut
     end
   end
 
   @doc false
-  def over(socket, sending) do
-    if Task.yield(sending, @wait_ms) do
-      :gen_tcp.close(socket)
-      :ok
-    else
-      __MODULE__.over(socket, sending)
-    end
+  def over(sending) do
+    if Task.yield(sending, @wait_ms), do: :ok, else: __MODULE__.over(sending)
   end
 
   @doc """
@@ -125,25 +172,29 @@ defmodule LoopyardRunner.Forward do
   keeps taking it; a peer that takes nothing for `stall_ms` is closed
   plainly instead: ended, if not visibly broken, rather than left hanging.
   """
-  def cut(socket, stall_ms \\ 5_000) do
-    if taken?(socket, unsent(socket), stall_ms, stall_ms),
-      do: :inet.setopts(socket, linger: {true, 0})
+  def cut(socket, stall_ms \\ 5_000),
+    do: cutting(socket, unsent(socket), stall_ms, stall_ms)
 
+  @doc false
+  # Goes round by the module's name, as every wait here does.
+  def cutting(socket, 0, _left, _stall_ms) do
+    :inet.setopts(socket, linger: {true, 0})
     :gen_tcp.close(socket)
   end
 
-  defp taken?(_socket, 0, _left, _stall_ms), do: true
-
-  defp taken?(socket, unsent, left, stall_ms) when is_integer(unsent) and left > 0 do
+  def cutting(socket, unsent, left, stall_ms) when is_integer(unsent) and left > 0 do
     Process.sleep(20)
 
     case unsent(socket) do
-      fewer when is_integer(fewer) and fewer < unsent -> taken?(socket, fewer, stall_ms, stall_ms)
-      same -> taken?(socket, same, left - 20, stall_ms)
+      fewer when is_integer(fewer) and fewer < unsent ->
+        __MODULE__.cutting(socket, fewer, stall_ms, stall_ms)
+
+      same ->
+        __MODULE__.cutting(socket, same, left - 20, stall_ms)
     end
   end
 
-  defp taken?(_socket, _unsent, _left, _stall_ms), do: false
+  def cutting(socket, _unsent, _left, _stall_ms), do: :gen_tcp.close(socket)
 
   # Bytes written to the socket and not yet acknowledged by its peer: the
   # port's queue and, on macOS, the kernel's (SO_NWRITE). Elsewhere only

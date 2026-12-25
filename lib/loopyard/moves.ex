@@ -650,6 +650,11 @@ defmodule Loopyard.Moves do
   end
 
   defp run(plan, owner) do
+    # Tried again: what the last try left there goes first, or taking it
+    # away would take this one's too.
+    if [plan["to"], plan["id"]] in owed() and not pay(plan["to"], plan["id"]),
+      do: throw({:failed, "#{plan["to_name"]} is still putting back what was sent before."})
+
     session = plan["session"]
     to_start = plan["to_start"]
     units = Map.new(plan["units"], &{&1["path"], &1})
@@ -878,13 +883,18 @@ defmodule Loopyard.Moves do
     :ok
   end
 
+  # One at a time, and not again once it is done: a move made again under
+  # the same id would lose what it has there by then. Whether it is paid.
   defp pay(machine, move) do
-    # A machine that was removed since has nothing of this server's to ask for.
-    paid? =
-      Machines.get(machine) == nil or
-        match?({:ok, %{"ok" => true}}, ask(machine, "discard", %{"move" => move}, 60_000))
+    :global.trans({{__MODULE__, machine, move}, self()}, fn ->
+      # A machine that was removed since has nothing of this server's to ask for.
+      paid? =
+        [machine, move] not in owed() or Machines.get(machine) == nil or
+          match?({:ok, %{"ok" => true}}, ask(machine, "discard", %{"move" => move}, 60_000))
 
-    if paid?, do: owe(fn owed -> owed -- [[machine, move]] end)
+      if paid?, do: owe(fn owed -> owed -- [[machine, move]] end)
+      paid?
+    end)
   end
 
   defp owed_file, do: Loopyard.path(["moves", "owed.json"])

@@ -2012,15 +2012,21 @@ left out and named. The file system is reached through a small driver
 Windows that says it cannot yet, with what differs there.
 
 It is all or nothing. The new machine writes into a folder beside where it
-will go (`.loopyard-arriving-<id>`), checks the stream's hash and count, then
-looks at what lies on its disk (every file there, of the sizes sent), and
-only then renames it into place in one step. It never writes over a folder
-that holds something: the summary says so first and offers another path. A
-runner keeps a small ledger of what a move wrote (`moves/<move>.json` in its
-folder) and clears it as it starts, so a runner killed in the middle leaves
-nothing; the mothership keeps what it still has to ask a machine to take
-away (`moves/owed.json`) until that machine has done it. The folder on the
-old machine is never changed.
+will go (`.loopyard-arriving-<id>`), checks the stream's hash and count,
+then looks at what lies on its disk (every file there, of the sizes sent),
+and only then renames it into place in one step. It never writes over a
+folder that holds something: the summary says so first and offers another
+path. A runner keeps a small ledger of what a move wrote
+(`moves/<move>.json` in its folder) and clears it as it starts, so a runner
+killed in the middle leaves nothing. What it takes away is first renamed to
+a name of its own (`.loopyard-leaving-<random>`, noted in `moves/leaving/`)
+and then removed, however long that takes (`LoopyardRunner.Pack.Away`), so
+the same move can be made again at once. Writing and taking away are done by
+processes of the runner's own: Tether kills a stream's handler five seconds
+after a reset, and nothing may be left half done by that. For the rest, the
+mothership keeps what it still has to ask a machine to take away
+(`moves/owed.json`) until that machine has done it. The folder on the old
+machine is never changed.
 
 A worktree joins its repository when the new machine has it
 (`LoopyardRunner.Pack.Git`). The new machine looks where the repository is
@@ -2109,11 +2115,11 @@ emptied under the arriving pack still passed the hash check, which is why
 the disk is now looked at as well.
 
 Limits known: a link that drops fails the move (a Tether stream ends with
-its connection), and it is made again by hand; on a very slow link other
-messages from the sending machine wait behind up to a megabyte of the
-pack (12 s at 100 kB/s); the same path on both machines could not be run
-on one computer; a real Claude Code resume in a moved folder was not run
-(the folder naming was checked against folders the real one made here).
+its connection), and it is made again by hand; the same path on both
+machines could not be run on one computer with two runners. The real Claude
+Code and Codex were seen to carry on their session in a moved folder
+against a stand-in for their services, not a real account
+(`move_real_cli_test.exs`).
 
 ### Provider terms
 
@@ -2709,21 +2715,22 @@ ending by itself: a half-closed connection stays half closed.
 **A transfer that breaks looks broken.** When a stream ends without its
 other end closing it (the machine's link gone, the stream reset), `Forward`
 cuts its socket rather than closing it, and the door passes that on: the
-visitor's connection is reset too (linger 0), from beneath the TLS for a
-TLS visitor, with no close_notify. So curl says 56 ("Connection reset by
-peer") for an answer with a Content-Length and for one that runs to the
-close alike, plain or TLS, where before a close-delimited download cut
-short ended with 0, as if whole. Only a reset does this for every client:
-curl over LibreSSL (macOS's own) takes a TLS end without close_notify as
-a whole answer. A reset is one packet, sent once, and a reader whose window
-is shut drops it and would wait for ever (seen on loopback, three times in
-eight), so the cut waits while the peer keeps taking what was already sent
-and resets only once it has (`Forward.cut/1`); a peer that takes nothing
-for 5 s is closed plainly instead: ended, not hung. A clean end (the dev
-server done, a WebSocket closed, a half-close) is a clean end as before.
-Through the relay the visitor still sees a plain close after the door's
-TLS stops short: curl over OpenSSL says 56, over LibreSSL 0, until the relay
-passes a reset on.
+visitor's connection is reset too (linger 0), from beneath the TLS for a TLS
+visitor, with no close_notify. So curl says 56 ("Connection reset by peer")
+for an answer with a Content-Length and for one that runs to the close
+alike, plain or TLS, where before a close-delimited download cut short ended
+with 0, as if whole. Only a reset does this for every client: curl over
+LibreSSL (macOS's own) takes a TLS end without close_notify as a whole
+answer. A reset is one packet, sent once, and a reader whose window is shut
+drops it and would wait for ever (seen on loopback, three times in eight),
+so the cut waits while the peer keeps taking what was already sent and
+resets only once it has (`Forward.cut/1`); a peer that takes nothing for 5 s
+is closed plainly instead (60 s at the runner, where a process of its own
+holds the socket for this: a stream's handler has 5 s after a reset and is
+then killed): ended, not hung. A clean end (the dev server done, a WebSocket
+closed, a half-close) is a clean end as before. Through the relay the
+visitor still sees a plain close after the door's TLS stops short: curl over
+OpenSSL says 56, over LibreSSL 0, until the relay passes a reset on.
 
 Tether holds each stream to a window that the reader opens as it reads
 (2 MB at the server, the way downloads come; Tether's 1 MB at a runner,
