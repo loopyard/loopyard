@@ -138,8 +138,7 @@ defmodule LoopyardRunner.WireMeterTest do
     {:ok, stream} = Tether.Stream.open(client, {:port, "agent.2", 8080, %{"token" => "s3cret"}})
     assert_receive {:held, far, holder}, 5_000
     :ok = Tether.Stream.send(stream, :binary.copy("x", 10_000))
-    assert {:ok, got} = Tether.Stream.recv(far, 5_000)
-    assert byte_size(got) == 10_000
+    assert read(far, 10_000) == 10_000
 
     assert [%{id: id, kind: "port", about: ["agent.2", 8080], out: 10_000, side: :opened}] =
              WireMeter.streams(client)
@@ -193,6 +192,15 @@ defmodule LoopyardRunner.WireMeterTest do
     Process.sleep(10)
     assert WireMeter.streams(dead) == nil
     assert WireMeter.report(dead)["streams"] == []
+  end
+
+  # Reads until `left` bytes have come: one `recv/2` may give a part of
+  # what was sent.
+  defp read(_stream, left) when left <= 0, do: 0
+
+  defp read(stream, left) do
+    {:ok, bytes} = Tether.Stream.recv(stream, 5_000)
+    byte_size(bytes) + read(stream, left - byte_size(bytes))
   end
 
   defp wait_for(fun, tries \\ 200) do
