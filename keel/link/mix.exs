@@ -20,7 +20,7 @@ defmodule Keel.Link.MixProject do
       {:keel, path: ".."},
       {:tether,
        git: "https://github.com/loopyard/tether.git",
-       ref: "6a1bb68b04424a1f285d646d3cf9cfec6df525e0"}
+       ref: "4576cc85710677794a9cc78c1c8acbdcbc946455"}
     ]
   end
 end

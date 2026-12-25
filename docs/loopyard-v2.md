@@ -2147,7 +2147,9 @@ that the agent answers on exactly one machine in its same session, that
 nothing is left running or half-written (or, where a move is put back, only
 what is kept for the next try), that the steps said what happened, and that
 the move then succeeds and leaves nothing. For a link cut half-way it counts
-the bytes on each leg. What it found and what was fixed: progress was not
+the bytes on each leg. Three more cases carry what is not a move (turns, a
+terminal through a cut link, a port and the screen, at once) between this
+build and the one before it, whichever end is the older. What it found and what was fixed: progress was not
 shown until the end on a slow link (a monotonic time compared with zero);
 a full disk was reported as a pack that could not be read; a folder
 emptied under the arriving pack still passed the hash check, which is why

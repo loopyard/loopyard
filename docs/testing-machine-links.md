@@ -362,7 +362,7 @@ machine link.
 33. **At rest.** The section says "Healthy, up for …", and once a ping is
     answered ", last round trip … ago"; the machine link "Direct, from LAN"
     (the address Tether sees), "TLS 1.3, TLS_AES_256_GCM_SHA384, Tether
-    revision 7" (the session's own: the cipher the runner's Erlang and
+    revision 6" (the session's own: the cipher the runner's Erlang and
     the server agreed; `openssl s_client` from LibreSSL agrees another,
     CHACHA20, for its own session), "None in the last day", messages waiting "None (room
     for 50,000)"; the round trip has a figure within 15 s (Tether's

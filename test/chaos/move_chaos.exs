@@ -247,6 +247,8 @@ defmodule Chaos.World do
     Application.put_env(:loopyard, :home, #{inspect(dir("m/data"))}, persistent: true)
     Application.put_env(:loopyard, :claude_cmd, #{inspect(dir("claude-cmd"))}, persistent: true)
     Application.put_env(:loopyard, :local_runner, false, persistent: true)
+    # Never the ports the owner's own server gives out.
+    Application.put_env(:loopyard, :ports, #{port() + 30}..#{port() + 59}, persistent: true)
     # A turn here never ends by itself: it is not given three minutes to.
     Application.put_env(:loopyard, :update_finish_ms, 3_000, persistent: true)
     {:ok, _} = Application.ensure_all_started(:loopyard)
@@ -291,12 +293,16 @@ defmodule Chaos.World do
     File.mkdir_p!(state)
     File.mkdir_p!(dir("#{name}/work"))
     proxy = :persistent_term.get({:chaos_proxy, name})
+    # Empty, or a login shell there asks how it is to be set up.
+    for file <- [".zshrc", ".zprofile", ".bash_profile"], do: File.touch!(Path.join(home, file))
     File.write!(dir("#{name}/pin"), :erlang.term_to_binary(m(Loopyard.ServerKey, :pin)))
 
     boot = """
     Application.put_env(:loopyard_runner, :state_dir, #{inspect(state)})
     Application.put_env(:loopyard_runner, :roots, [#{inspect(dir("#{name}/work"))}])
-    Application.put_env(:loopyard_runner, :refused, ["shell", "screen", "awake"])
+    Application.put_env(:loopyard_runner, :refused, ["awake"])
+    # A stand-in for Screen Sharing, never this Mac's own.
+    Application.put_env(:loopyard_runner, :machine_ports, %{"screen" => #{:persistent_term.get(:chaos_echo)}})
     key = LoopyardRunner.MachineKey.ensure()
     File.write!(#{inspect(dir("#{name}/certificate"))}, :erlang.term_to_binary(key.certificate))
     wait = fn wait -> if File.exists?(#{inspect(dir("#{name}/allowed"))}), do: :ok, else: (Process.sleep(100); wait.(wait)) end
@@ -364,7 +370,7 @@ defmodule Chaos.World do
   # not had its update runs.
   @before "1defdee2a00e8ce655ca87117f12dc344cc90d40"
 
-  # The last commit on Tether's wire revision 6: what a machine, or the
+  # The last commit on the Tether before (1529987): what a machine, or the
   # server, runs until it is updated.
   @main "161947694d08ceee64ca2edf4abba5a92a3e8cee"
 
@@ -377,7 +383,7 @@ defmodule Chaos.World do
 
   @doc """
   A machine "main", whose runner and Tether are those of the commit before
-  the wire's revision 7. Joined once.
+  the Tether this one has. Joined once.
   """
   def main, do: other_runner("main", @main, 14)
 
@@ -396,7 +402,7 @@ defmodule Chaos.World do
     end
   end
 
-  @doc "The folder of a mothership from before the wire's revision 7."
+  @doc "The folder of a mothership on the Tether before this one's."
   def main_mothership, do: built("mothership-main", @main, "", "")
 
   # `paths` of `commit` in this run's folder, `project` compiled there with
@@ -1111,6 +1117,198 @@ defmodule Chaos do
   end
 end
 
+defmodule Chaos.Across do
+  @moduledoc """
+  What a machine's link carries besides moves, through this server: an
+  agent's turn, a terminal, a dev server's port and the machine's screen, all
+  open at once, and a terminal that goes on after the link was cut. For
+  machines and servers that are updated at different times.
+
+  This script is the viewer: the server's own processes are asked from here,
+  as a page's process would.
+  """
+  import Chaos.World
+  import Chaos, only: [talk: 2, agent: 1]
+  alias Chaos.Proxy
+
+  @hello "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n"
+  @banner "RFB 003.889\n"
+  @bytes 3_000_000
+
+  @doc "A listener on loopback that sends back what it is sent; its port."
+  def echo do
+    {:ok, listener} =
+      :gen_tcp.listen(0, [:binary, ip: {127, 0, 0, 1}, active: false, reuseaddr: true])
+
+    {:ok, port} = :inet.port(listener)
+    pid = spawn(fn -> receive(do: (:go -> accept(listener))) end)
+    :ok = :gen_tcp.controlling_process(listener, pid)
+    send(pid, :go)
+    port
+  end
+
+  defp accept(listener) do
+    {:ok, socket} = :gen_tcp.accept(listener)
+    pid = spawn(fn -> receive(do: (:go -> greet(socket))) end)
+    :ok = :gen_tcp.controlling_process(socket, pid)
+    send(pid, :go)
+    accept(listener)
+  end
+
+  # Screen Sharing speaks first; a dev server is asked first.
+  defp greet(socket) do
+    case :gen_tcp.recv(socket, 0, 1_000) do
+      {:ok, "GET " <> _} -> :gen_tcp.send(socket, @hello)
+      {:error, :timeout} -> :gen_tcp.send(socket, @banner)
+      _ -> :ok
+    end
+
+    back(socket)
+  end
+
+  defp back(socket) do
+    with {:ok, bytes} <- :gen_tcp.recv(socket, 0), :ok <- :gen_tcp.send(socket, bytes) do
+      back(socket)
+    else
+      _ -> :gen_tcp.close(socket)
+    end
+  end
+
+  @doc "All of it with machine `name`, for the agent of `scene` there. Throws what did not work."
+  def all(name, scene) do
+    id = machine(name).id
+    talk(scene, "over this pair")
+
+    peer = m(Loopyard.RunnerLink, :peer, [m(Loopyard.Machines, :runner, [id])])
+    {:ok, %{revision: revision}} = m(Tether, :info, [peer])
+
+    shell = open(Loopyard.Terminals, {:open, id, :command_line, %{rows: 24, cols: 80}, self()})
+    typed(shell, "echo here-$((6*7))", "here-42")
+
+    :ok = m(Loopyard.Screens, :gate, [id, :command_line])
+    screen = open(Loopyard.Screens, {:open, id, :command_line, self()})
+    @banner = shown(screen, byte_size(@banner), "the screen's first words")
+    visitor = visitor(name, scene)
+
+    # All at once: each its own bytes, whole, and the terminal in between.
+    {sent, there} = {:crypto.strong_rand_bytes(@bytes), :crypto.strong_rand_bytes(@bytes)}
+    GenServer.cast(screen.pid, {:in, self(), sent})
+    spawn(fn -> :gen_tcp.send(visitor, there) end)
+    typed(shell, "head -c 2000000 /dev/zero | tr '\\0' x; echo; echo much-$((40+2))", "much-42")
+    ^sent = shown(screen, @bytes, "the screen's bytes")
+    {:ok, ^there} = :gen_tcp.recv(visitor, @bytes, 60_000)
+    talk(scene, "beside all that")
+
+    GenServer.cast(shell.pid, {:resize, self(), 31, 101})
+    typed(shell, "sleep 1; stty size", "31 101")
+
+    # A cut link: the terminal is the same shell after it.
+    typed(shell, "kept=same", "kept")
+    Proxy.set(name, :down)
+    wait(fn -> not attached?(name) end, "#{name} away", 60_000)
+    Proxy.set(name, :pass)
+    wait(fn -> attached?(name) end, "#{name} back", 60_000)
+    typed(shell, "echo $kept-$((1+1))", "same-2")
+    talk(scene, "after the cut")
+
+    :gen_tcp.close(visitor)
+    again = visitor(name, scene)
+    :ok = :gen_tcp.send(again, "still here")
+    {:ok, "still here"} = :gen_tcp.recv(again, 10, 20_000)
+    :gen_tcp.close(again)
+
+    GenServer.cast(shell.pid, {:in, self(), "exit\n"})
+    exited(shell)
+    IO.puts("   #{name}: turns, terminal, port, screen; Tether revision #{revision}")
+    :ok
+  end
+
+  defp open(server, request) do
+    {:ok, id, pid} = GenServer.call({server, node_m()}, request, 20_000)
+    as = if server == Loopyard.Screens, do: :screen, else: :terminal
+
+    receive do
+      {^as, ^id, :opened} -> %{as: as, id: id, pid: pid}
+      {^as, ^id, other} -> throw({as, other})
+    after
+      20_000 -> throw({:never, "#{as} opened"})
+    end
+  end
+
+  defp typed(shell, line, wanted) do
+    GenServer.cast(shell.pid, {:in, self(), line <> "\n"})
+    until(shell, wanted, "")
+  end
+
+  defp until(%{id: id} = shell, wanted, tail) do
+    receive do
+      {:terminal, ^id, {:out, bytes}} ->
+        GenServer.cast(shell.pid, {:taken, self(), byte_size(bytes)})
+        tail = tail <> bytes
+
+        if String.contains?(tail, wanted),
+          do: :ok,
+          else:
+            until(shell, wanted, binary_part(tail, byte_size(tail), -min(byte_size(tail), 200)))
+
+      {:terminal, ^id, {ended, why}} when ended in [:ended, :exited] ->
+        throw({:terminal, ended, why})
+    after
+      60_000 -> throw({:never, "the terminal said #{wanted}", tail})
+    end
+  end
+
+  defp exited(%{id: id} = shell) do
+    receive do
+      {:terminal, ^id, {:exited, 0}} -> :ok
+      {:terminal, ^id, {:out, _}} -> exited(shell)
+    after
+      20_000 -> throw({:never, "the shell exited"})
+    end
+  end
+
+  defp shown(%{id: id} = screen, n, what, got \\ "") do
+    if byte_size(got) >= n do
+      got
+    else
+      receive do
+        {:screen, ^id, {:data, bytes}} ->
+          GenServer.cast(screen.pid, {:taken, self(), byte_size(bytes)})
+          shown(screen, n, what, got <> bytes)
+
+        {:screen, ^id, other} ->
+          throw({:screen, other, what})
+      after
+        60_000 -> throw({:never, what, byte_size(got)})
+      end
+    end
+  end
+
+  # A visitor's connection to the port its agent opened, through the door.
+  defp visitor(name, scene) do
+    port = :persistent_term.get(:chaos_echo)
+    proc = m(Loopyard.Agents, :proc_id, [agent(scene.id)])
+    {:ok, _} = r(name, LoopyardRunner.Ports, :open, [proc, port, "web"])
+    mine = &(&1.port == port and &1.agent_id == scene.id)
+
+    %{listen: listen} =
+      wait(fn -> Enum.find(m(Loopyard.Ports, :list), mine) end, "the port listed")
+
+    head =
+      String.replace(
+        m(Loopyard.Ports.Door, :probe_request),
+        "\r\n\r\n",
+        "\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\n" <>
+          "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n"
+      )
+
+    {:ok, socket} = :gen_tcp.connect({127, 0, 0, 1}, listen, [:binary, active: false], 5_000)
+    :ok = :gen_tcp.send(socket, head)
+    {:ok, "HTTP/1.1 101" <> _} = :gen_tcp.recv(socket, 0, 20_000)
+    socket
+  end
+end
+
 defmodule Chaos.Cases do
   import Chaos
   import Chaos.World
@@ -1555,6 +1753,17 @@ defmodule Chaos.Cases do
       {"this server stopped mid-move, one on main's code started in its place: put back",
        %{moves: false}, &server_put_back/0},
 
+      # ---- the rest of what a link carries, while the two are updated apart
+      {"besides moves, a server and a runner both on this code: turns, terminal, port, screen",
+       %{moves: false, refused: true, no_rerun: true, said: "all of it worked"},
+       fn -> across("one") end},
+      {"besides moves, a runner on main's code with this server: turns, terminal, port, screen",
+       %{moves: false, refused: true, no_rerun: true, said: "all of it worked"},
+       fn -> main() && across("main") end},
+      {"besides moves, this runner with a server on main's code: turns, terminal, port, screen",
+       %{moves: false, refused: true, no_rerun: true, said: "all of it worked"},
+       fn -> main_server(fn -> across("one") end) end},
+
       # ---- last, since the old machine does not come back
       {"old machine removed from Loopyard after the move", %{moves: true, no_rerun: true},
        &source_removed/0}
@@ -1717,7 +1926,7 @@ defmodule Chaos.Cases do
     wait(fn -> Enum.all?(names(), &attached?/1) end, "the machines back", 90_000)
   end
 
-  # The case on a mothership of the last revision; checked, and made again,
+  # The case on a mothership on main's code; checked, and made again,
   # on this one.
   defp main_server(fun) do
     from = main_mothership()
@@ -1736,6 +1945,12 @@ defmodule Chaos.Cases do
       scene = scene("v#{n()}", :worktree, bytes: 2_000_000)
       {scene, %{said: refused(scene, "It needs its update first.")}}
     end)
+  end
+
+  defp across(name) do
+    scene = scene("x#{n()}", :plain, on: name, to: if(name == "one", do: "two", else: "one"))
+    :ok = Chaos.Across.all(name, scene)
+    scene
   end
 
   defp put_back(scene) do
@@ -2572,6 +2787,10 @@ File.write!(
 )
 
 File.chmod!(Path.join(root, "claude-cmd"), 0o755)
+
+# What a machine's screen and its dev server are here: whatever is sent
+# comes back.
+:persistent_term.put(:chaos_echo, Chaos.Across.echo())
 
 wanted = System.argv()
 

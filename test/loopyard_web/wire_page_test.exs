@@ -50,7 +50,7 @@ defmodule LoopyardWeb.WirePageTest do
               link: :tls,
               address: {{10, 0, 1, 77}, 50_123},
               tls: %{version: :"tlsv1.3", cipher: "TLS_AES_256_GCM_SHA384"},
-              revision: 7,
+              revision: 6,
               quiet_ms: 500,
               rtt_ms: 9,
               answered_ms: 4_000,
@@ -138,7 +138,7 @@ defmodule LoopyardWeb.WirePageTest do
     assert words =~ "Up for"
     assert words =~ "Direct, from 127.0.0.1"
     # The session's own version and cipher, as Tether read them.
-    assert words =~ ~r/TLS 1\.3, TLS_[A-Z0-9_]+, Tether revision 7/
+    assert words =~ ~r/TLS 1\.3, TLS_[A-Z0-9_]+, Tether revision 6/
     assert words =~ "Round trip"
     assert words =~ "Received"
     assert words =~ "None in the last day"
@@ -154,7 +154,7 @@ defmodule LoopyardWeb.WirePageTest do
     up(id, :machine, :direct)
     words = text(wire(ctx.conn, id))
     assert words =~ "Direct, from 10.0.1.77"
-    assert words =~ "TLS 1.3, TLS_AES_256_GCM_SHA384, Tether revision 7"
+    assert words =~ "TLS 1.3, TLS_AES_256_GCM_SHA384, Tether revision 6"
     assert words =~ "last answered 4 s ago"
     assert words =~ ~r/Healthy ?, up for .*, last round trip 4 s ago/
   end
@@ -163,7 +163,7 @@ defmodule LoopyardWeb.WirePageTest do
     id = machine().id
     up(id, :machine, :local, %{link: :local, tls: nil, address: nil})
     words = text(wire(ctx.conn, id))
-    assert words =~ "On this Mac, through its socket file: no TLS. Tether revision 7"
+    assert words =~ "On this Mac, through its socket file: no TLS. Tether revision 6"
     refute words =~ "TLS 1.3"
   end
 

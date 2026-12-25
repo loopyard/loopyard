@@ -13,7 +13,7 @@ defmodule Loopyard.WireWatch.Link do
         carrier: :tls | :local,         # Tether's link kind
         tls: %{version: :"tlsv1.3", cipher: "TLS_AES_256_GCM_SHA384"} | nil,  # the session's
         address: {ip, port} | nil,      # the far end, over TCP and TLS
-        revision: 7,                    # Tether's wire revision spoken
+        revision: 6,                    # Tether's wire revision spoken
         up_at: ms, heard_at: ms,        # this connection came up; last heard
         rtt_ms: 12, bytes_in: n, bytes_out: n,   # this side, this connection
         answered_at: ms, unanswered: n, # last ping answered; pings not yet answered
