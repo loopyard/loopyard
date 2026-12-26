@@ -1470,6 +1470,10 @@ defmodule LoopyardWeb.AgentLive do
                 <p data-owed hidden class={["px-near pb-minor text-meta", tone_class(:warn)]}>
                   Not connected. This sends itself when the page is back; type to take it back.
                 </p>
+                <%!-- Shown by the hook while a send waits for the one before it. --%>
+                <p data-follows hidden class={["px-near pb-minor text-meta", quiet_class()]}>
+                  Sends as soon as the message before it has gone.
+                </p>
                 <%!-- What dictation has to say when it cannot hear (Composer hook). --%>
                 <p
                   data-dictation-said

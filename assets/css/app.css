@@ -887,6 +887,11 @@ html:not([data-hearing]) .dictation-mark {
  * bottom (Brad, 2026-12-10: "the purple line cuts it off up top and it
  * just kinda goes under there. The bottom should never need a fade"). */
 
+/* Send pressed while the last words are still being heard (app.js): the
+ * message is already shown as sent, so the box looks empty. */
+[data-settling] textarea { color: transparent; caret-color: transparent; }
+[data-settling] [data-box-mirror] { visibility: hidden; }
+
 /* While dictation listens, the words are drawn over the box (which holds
  * the same text, unseen): a new piece fades in from the accent, and the
  * guess the engine has not settled on stays lighter until it does. */

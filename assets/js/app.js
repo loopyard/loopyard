@@ -1023,6 +1023,11 @@ Hooks.Composer = {
       observer.observe(conversation, {childList: true, subtree: true})
       reconcile()
     }
+    const unecho = stamp => {
+      echoes.get(stamp)?.remove()
+      echoes.delete(stamp)
+    }
+    const newStamp = () => crypto.randomUUID ? crypto.randomUUID() : String(Date.now()) + Math.random()
     this.handleEvent("command_refused", () => {
       const pending = this.sending
       if (!pending?.command) return
@@ -1060,6 +1065,11 @@ Hooks.Composer = {
         if (i >= 0) this.held.splice(i, 1)
       }
       keep()
+      // One was pressed while this was on its way: once this answer has
+      // been dealt with, it goes.
+      if (this.following) setTimeout(() => {
+        if (!this.gone && this.following) form.requestSubmit()
+      })
     })
 
     box.addEventListener("paste", (e) => {
@@ -1096,7 +1106,11 @@ Hooks.Composer = {
     // with a mouse (a touch screen leaves the box in focus). A tap here; a
     // drag only when it reads back (below).
     let from = null
-    this.down = e => { from = [e.clientX, e.clientY] }
+    this.down = e => {
+      from = [e.clientX, e.clientY]
+      // Off to another page, perhaps: a message waiting for its last words goes first.
+      if (!form.contains(e.target)) this.settling?.go()
+    }
     this.up = e => {
       const tap = from && Math.hypot(e.clientX - from[0], e.clientY - from[1]) < 10
       from = null
@@ -1131,7 +1145,11 @@ Hooks.Composer = {
     })
 
     // Typing again takes back a send that was waiting for the connection.
-    box.addEventListener("input", () => this.owe(false))
+    box.addEventListener("input", () => { this.owe(false); this.follows(false) })
+    // A key pressed while the last words are waited for is the next message's.
+    box.addEventListener("beforeinput", () => this.settling?.go())
+    this.hid = () => { if (document.hidden) this.settling?.go() }
+    document.addEventListener("visibilitychange", this.hid)
 
     // The microphone beside Send, where an engine can hear (dictation.js).
     this.dictation = dictate({
@@ -1151,7 +1169,9 @@ Hooks.Composer = {
         // next one, which has them).
         if (this.gone) return
         size()
-        this.owe(false)
+        // Words still coming join a message on its way out. They take back
+        // no send that waits for the connection: only typing does.
+        if (this.settling) echo({stamp: this.settling.stamp, text: box.value})
         try { localStorage.setItem(key, box.value) } catch (_) {}
         draftsChanged()
       }
@@ -1160,28 +1180,37 @@ Hooks.Composer = {
     form.addEventListener("submit", (e) => {
       // The last words said are still being turned into text when Send is
       // pressed (the engine hears a moment behind the voice): what was said
-      // before the press goes with this message, not the next. The send
-      // waits for the engine, then goes as it would have (never for long,
-      // and not at all when it has caught up). A second press meanwhile is
-      // the same send.
-      if (this.settling) {
-        e.preventDefault()
-        e.stopImmediatePropagation()
-        return
-      }
-      if (!this.sending) {
-        const caught = this.dictation?.settle?.()
+      // before the press goes with this message, not the next. The message
+      // is shown as sent at once, the box looks empty, and the last words
+      // join it there; it goes when the engine has caught up, or in a
+      // second whatever it hears. Waited for once: asked again as it went,
+      // in a noisy room or with someone still talking, it never went (Brad,
+      // 2026-12-26). Another press, a key, or leaving sends it right then.
+      // (That press carries it: a form asked to submit while it submits
+      // does nothing.)
+      const settled = this.settling || this.settled
+      this.settling = this.settled = null
+      form.removeAttribute("data-settling")
+      if (!settled && !this.sending && !this.retry && window.liveSocket.isConnected()) {
+        const caught = this.dictation?.settle?.(1000)
         if (caught) {
           e.preventDefault()
           e.stopImmediatePropagation()
-          this.settling = true
-          form.setAttribute("data-settling", "")
           const submitter = e.submitter
-          caught.finally(() => {
-            this.settling = false
-            form.removeAttribute("data-settling")
-            if (!this.gone) form.requestSubmit(submitter?.isConnected ? submitter : undefined)
-          })
+          const settling = this.settling = {
+            stamp: newStamp(),
+            go: () => {
+              if (this.settling !== settling) return
+              this.settling = null
+              form.removeAttribute("data-settling")
+              if (this.gone) return
+              this.settled = settling
+              form.requestSubmit(submitter?.isConnected ? submitter : undefined)
+            }
+          }
+          form.setAttribute("data-settling", "")
+          echo({stamp: settling.stamp, text: box.value})
+          caught.finally(settling.go)
           return
         }
       }
@@ -1189,19 +1218,25 @@ Hooks.Composer = {
       if (!window.liveSocket.isConnected()) {
         e.preventDefault()
         e.stopImmediatePropagation()
+        if (settled) unecho(settled.stamp)
         this.owe(box.value.trim() !== "")
         return
       }
+      // One at a time: pressed while the one before is on its way, this one
+      // follows it (`sent`). Ignored, a press on a slow link did nothing.
       if (this.sending != null) {
         e.preventDefault()
         e.stopImmediatePropagation()
+        if (settled) unecho(settled.stamp)
+        this.follows(box.value.trim() !== "")
         return
       }
       this.owe(false)
+      this.follows(false)
       const retry = this.retry
       this.retry = null
       this.sending = retry || {
-        stamp: crypto.randomUUID ? crypto.randomUUID() : String(Date.now()) + Math.random(),
+        stamp: settled?.stamp || newStamp(),
         text: box.value,
         command: this.commands.match()
       }
@@ -1227,6 +1262,7 @@ Hooks.Composer = {
     removeEventListener("pointerup", this.up)
     removeEventListener("touchstart", this.touchStart)
     removeEventListener("touchmove", this.touchMove)
+    document.removeEventListener("visibilitychange", this.hid)
     this.clearEchoes()
     document.getElementById("outgoing")?.removeEventListener("click", this.stalledClick)
     clearInterval(this.watch)
@@ -1236,6 +1272,11 @@ Hooks.Composer = {
   owe(on) {
     this.owed = on
     const word = this.el.querySelector("[data-owed]")
+    if (word) word.hidden = !on
+  },
+  follows(on) {
+    this.following = on
+    const word = this.el.querySelector("[data-follows]")
     if (word) word.hidden = !on
   },
   // The link went with a message on its way: it is owed, and sent again on
