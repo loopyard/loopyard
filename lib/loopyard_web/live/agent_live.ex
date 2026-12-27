@@ -631,6 +631,17 @@ defmodule LoopyardWeb.AgentLive do
       do:
         act(socket, Agents.answer(socket.assigns.id, request_id, String.to_existing_atom(answer)))
 
+  # From a card: this one, and whatever this agent would ask after it. The
+  # card is allowed by the setting; one a rule always asks about, by itself.
+  def handle_event("allow_never_ask", %{"id" => request_id}, socket) do
+    with :ok <- Agents.set_never_ask(socket.assigns.id, true) do
+      _ = Agents.answer(socket.assigns.id, request_id, :allow)
+      {:noreply, socket}
+    else
+      error -> act(socket, error)
+    end
+  end
+
   def handle_event("always_allow", %{"id" => request_id}, socket),
     do: act(socket, Agents.always_allow(socket.assigns.id, request_id))
 

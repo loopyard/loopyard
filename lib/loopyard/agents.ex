@@ -36,9 +36,9 @@ defmodule Loopyard.Agent do
     # without asking. What is not routine always asks.
     auto_approve: false,
     # Its commands and edits run without asking the person, on whatever
-    # machine it is (`Loopyard.AgentSettings.decide/4`). Otherwise the
-    # machine's own settings file and the shared rules decide.
-    never_ask: false,
+    # machine it is (`Loopyard.AgentSettings.decide/4`), unless turned off:
+    # then the machine's own settings file and the shared rules decide.
+    never_ask: true,
     # Its conversation shows every step written out, not each run of steps
     # as one line. This agent's own: another's is as it was left.
     every_step: false,
@@ -147,6 +147,7 @@ defmodule Loopyard.Agents do
           machine_id: attrs["machine_id"],
           account_id: attrs["account_id"],
           model: clean(attrs["model"]),
+          never_ask: attrs["never_ask"] != false,
           created_at: Loopyard.now()
         }
 

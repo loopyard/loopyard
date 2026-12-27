@@ -250,6 +250,28 @@ defmodule Loopyard.AgentsTest do
 
     # 2026-12-26: an agent on a machine whose own settings ask had a card for
     # every command, with nothing in its settings to stop it.
+    test "an agent made by a person never asks, until it is turned off", ctx do
+      {:ok, agent} =
+        Agents.create(%{
+          "folder" => System.tmp_dir!(),
+          "machine_id" => ctx.machine.id,
+          "account_id" => ctx.a.id
+        })
+
+      on_exit(fn -> Agents.archive(agent.id) end)
+      :ok = Agents.send_message(agent.id, "run rm -rf y")
+      eventually(fn -> "you answered" in said(agent.id) end, "run without asking")
+      assert [%{status: :allowed, by: :settings}] = items(agent.id, :permission)
+
+      :ok = Agents.set_never_ask(agent.id, false)
+      :ok = Agents.send_message(agent.id, "run rm -rf z")
+
+      eventually(
+        fn -> Enum.any?(items(agent.id, :permission), &(&1.status == :open)) end,
+        "it asks again"
+      )
+    end
+
     test "an agent set to never ask runs what waits and what comes; refusals hold", ctx do
       agent = agent(ctx)
       other = agent(ctx)

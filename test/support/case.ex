@@ -122,7 +122,9 @@ defmodule Loopyard.Case do
           %{
             "folder" => System.tmp_dir!(),
             "machine_id" => ctx.machine.id,
-            "account_id" => ctx.a.id
+            "account_id" => ctx.a.id,
+            # Tests see what is asked; one made by a person never asks.
+            "never_ask" => false
           },
           attrs
         )

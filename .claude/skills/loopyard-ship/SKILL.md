@@ -33,6 +33,7 @@ always goes through `bin/live`, which makes going back one command:
 ```bash
 MIX_ENV=prod mix package
 bin/live deploy          # dist/loopyard-macos-arm64 onto :4040
+bin/live deploy --restart  # the same, stopped and started rather than taken as it runs
 bin/live status          # what is running, and the builds kept
 bin/live rollback        # the build before this one, back on :4040
 ```

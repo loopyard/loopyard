@@ -56,13 +56,28 @@ defmodule Loopyard.Deploy.Alive do
   def holding(structs) do
     wanted = MapSet.new(structs, &String.to_atom/1)
 
-    in_processes =
+    all =
       for {module, pids} <- started(fn _ -> true end),
           module not in @pages,
           pid <- pids,
-          pid != self() do
-        {short(module), state(pid)}
-      end
+          pid != self(),
+          do: {module, pid}
+
+    # What a process holds is copied to be looked through, so one at a time;
+    # but whether it answers at all is asked of every one at once. A hundred
+    # waiting for connections never do, and each in turn took the whole time
+    # a deploy has (2026-12-26).
+    in_processes =
+      all
+      |> Task.async_stream(fn {_, pid} -> answers(pid) end,
+        max_concurrency: max(length(all), 1),
+        timeout: :infinity
+      )
+      |> Enum.zip_with(all, fn
+        {:ok, true}, {module, pid} -> {short(module), state(pid)}
+        {:ok, false}, {module, _} -> {short(module), :unknown}
+        {:ok, :gone}, {module, _} -> {short(module), {:ok, nil}}
+      end)
 
     in_tables =
       for table <- :ets.all(),
@@ -84,6 +99,14 @@ defmodule Loopyard.Deploy.Alive do
 
   defp found({:ok, term}, wanted), do: MapSet.to_list(walk(term, wanted, MapSet.new()))
   defp found(:unknown, wanted), do: MapSet.to_list(wanted)
+
+  defp answers(pid) do
+    {:ok, _} = :sys.statistics(pid, :get, 2_000)
+    true
+  catch
+    :exit, {reason, _} when reason in [:noproc, :normal, :shutdown] -> :gone
+    :exit, _ -> false
+  end
 
   defp state(pid) do
     {:ok, :sys.get_state(pid, 2_000)}

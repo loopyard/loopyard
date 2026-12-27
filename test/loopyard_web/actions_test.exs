@@ -191,6 +191,14 @@ defmodule LoopyardWeb.ActionsTest do
     eventually(fn -> render(view) =~ "Never ask" end, "said in its settings")
     render_change(view, "never_ask", %{"never" => "false"})
     eventually(fn -> not Agents.get(agent.id).never_ask end, "asks again")
+
+    # From the card itself: this one allowed, and no more asked.
+    :ok = Agents.send_message(agent.id, "run mix test && rm -rf x")
+    eventually(fn -> has_element?(view, "button", "Allow, never ask again") end, "a card")
+    refute render(view) =~ "Ran 1 command"
+    view |> element("#items button", "Allow, never ask again") |> render_click()
+    eventually(fn -> Agents.get(agent.id).never_ask end, "never asks")
+    eventually(fn -> not has_element?(view, "#items button", "Deny") end, "the card closed")
   end
 
   test "what Claude asks for is checked before it is shown" do
