@@ -626,6 +626,25 @@ defmodule Loopyard.Agents.Server do
   def handle_call({:auto_approve, on?}, _from, state),
     do: {:reply, :ok, publish(save(state, %{state.agent | auto_approve: on?}), true)}
 
+  def handle_call({:never_ask, on?}, _from, state) do
+    state = save(state, %{state.agent | never_ask: on?})
+
+    # What waits for the person now is answered by it too, as their own
+    # answer: its card is on the page, and closes as one they allowed. (One
+    # the settings allow is never drawn: `Tasks.in_conversation?/1`.)
+    state =
+      if on? and alive?(state) and is_nil(state.move) do
+        for %{kind: :permission, status: :open} = item <- Transcript.list(state.transcript),
+            reduce: state do
+          state -> settled(state, item, %{})
+        end
+      else
+        state
+      end
+
+    {:reply, :ok, publish(state, true)}
+  end
+
   def handle_call({:every_step, on?}, _from, state),
     do: {:reply, :ok, publish(save(state, %{state.agent | every_step: on?}), true)}
 
@@ -2031,7 +2050,7 @@ defmodule Loopyard.Agents.Server do
           else:
             tell(state, Protocol.deny(rid, "This session cannot display questions. Ask in chat."))
 
-      %{kind: :permission, status: :open, messaging: nil, safety: false} = item ->
+      %{kind: :permission, status: :open} = item ->
         settled(state, item)
 
       _ ->
@@ -2051,10 +2070,33 @@ defmodule Loopyard.Agents.Server do
   # and measuring, and what the person said to always allow or refuse. Live
   # only (replay never calls this), and written into the record as the
   # settings' answer, so the conversation read again shows what happened then.
-  defp settled(state, item) do
-    case Loopyard.AgentSettings.decide(kind(state), item.tool, item.input) do
+  #
+  # A message to another agent is the person's to send, whatever is set.
+  # Claude Code's own safety check is too, unless this agent never asks: then
+  # it is answered as it is where the machine's settings bypass permissions
+  # (`Loopyard.Claude.Approvals`).
+  defp settled(state, item, by \\ %{"ly" => "settings"})
+
+  defp settled(state, %{messaging: module}, _by) when not is_nil(module), do: state
+
+  defp settled(state, item, by) do
+    never_ask? = never_ask?(state, item)
+
+    if item[:safety] == true and not never_ask?,
+      do: state,
+      else: by_settings(state, item, never_ask?, by)
+  end
+
+  # A session put in Plan mode keeps to it: leaving the plan is asked.
+  defp never_ask?(state, item),
+    do:
+      state.agent.never_ask == true and item.tool != "ExitPlanMode" and
+        state.reader.capabilities["permission"] != "plan"
+
+  defp by_settings(state, item, never_ask?, by) do
+    case Loopyard.AgentSettings.decide(kind(state), item.tool, item.input, never_ask?) do
       :allow ->
-        tell(state, Protocol.allow(item.request_id, item.input), %{"ly" => "settings"})
+        tell(state, Protocol.allow(item.request_id, item.input), by)
 
       :refuse ->
         tell(

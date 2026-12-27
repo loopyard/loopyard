@@ -248,6 +248,57 @@ defmodule Loopyard.AgentsTest do
       )
     end
 
+    # 2026-12-26: an agent on a machine whose own settings ask had a card for
+    # every command, with nothing in its settings to stop it.
+    test "an agent set to never ask runs what waits and what comes; refusals hold", ctx do
+      agent = agent(ctx)
+      other = agent(ctx)
+      :ok = Agents.send_message(agent.id, "run mix test && rm -rf x")
+      eventually(fn -> items(agent.id, :permission) != [] end, "a permission card")
+      assert [%{status: :open}] = items(agent.id, :permission)
+
+      :ok = Agents.set_never_ask(agent.id, true)
+      eventually(fn -> "you answered" in said(agent.id) end, "the waiting one allowed")
+      # As the person's own answer: its card was drawn, and has to close.
+      assert [%{status: :allowed} = item] = items(agent.id, :permission)
+      assert item[:by] != :settings
+      assert Loopyard.Inference.Tasks.in_conversation?(item)
+
+      :ok = Agents.send_message(agent.id, "run rm -rf y")
+      eventually(fn -> length(items(agent.id, :permission)) == 2 end, "the next one")
+
+      eventually(
+        fn -> Enum.all?(items(agent.id, :permission), &(&1.status == :allowed)) end,
+        "allowed without a card"
+      )
+
+      # Its own setting: another agent still asks.
+      :ok = Agents.send_message(other.id, "run rm -rf y")
+      eventually(fn -> items(other.id, :permission) != [] end, "a permission card")
+      assert [%{status: :open}] = items(other.id, :permission)
+
+      :ok = Loopyard.AgentSettings.add("claude", "refuse", %{"tool" => "Bash", "command" => "rm"})
+      :ok = Agents.send_message(agent.id, "run rm -rf z")
+
+      eventually(
+        fn -> Enum.any?(items(agent.id, :permission), &(&1.status == :denied)) end,
+        "a refused command refused"
+      )
+
+      :ok =
+        Loopyard.AgentSettings.add("claude", "always_ask", %{
+          "tool" => "Bash",
+          "command" => "git push"
+        })
+
+      :ok = Agents.send_message(agent.id, "run git push origin main")
+
+      eventually(
+        fn -> Enum.any?(items(agent.id, :permission), &(&1.status == :open)) end,
+        "what always asks still asks"
+      )
+    end
+
     test "a refused command is refused without the person, and says so", ctx do
       :ok = Loopyard.AgentSettings.add("claude", "refuse", %{"tool" => "Bash", "command" => "rm"})
       agent = agent(ctx)

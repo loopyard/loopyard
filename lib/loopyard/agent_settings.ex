@@ -120,9 +120,11 @@ defmodule Loopyard.AgentSettings do
 
   @doc """
   What the settings say about a request for permission from an agent of
-  `kind`: `:allow` (never ask), `:refuse`, or `:ask` the person.
+  `kind`: `:allow` (never ask), `:refuse`, or `:ask` the person. With
+  `never_ask?`, the agent's own setting, what no rule here speaks of is
+  allowed; what is refused or always asked still is.
   """
-  def decide(kind, tool, input) do
+  def decide(kind, tool, input, never_ask? \\ false) do
     entry = get(kind)
     command = if tool == "Bash", do: command(input)
 
@@ -130,6 +132,7 @@ defmodule Loopyard.AgentSettings do
       tool == "Bash" and not is_binary(command) -> :ask
       matches?(entry["refuse"], tool, command) -> :refuse
       matches?(entry["always_ask"], tool, command) -> :ask
+      never_ask? -> :allow
       never_ask?(entry["never_ask"], tool, command) -> :allow
       true -> :ask
     end
