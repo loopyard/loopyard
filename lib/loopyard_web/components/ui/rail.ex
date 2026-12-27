@@ -571,7 +571,7 @@ defmodule LoopyardWeb.UI.Rail do
           </span>
         </span>
       </span>
-      <%!-- Words in this agent's box not yet sent (a draft): a small dot in the
+      <%!-- Words or files in this agent's box not yet sent: a small dot in the
       voice colour, drawn by dictation.js from the drafts kept on this device. --%>
       <span
         data-draft-mark={@agent.id}

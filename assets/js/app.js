@@ -5,7 +5,7 @@ import "phoenix_html"
 import {commandPicker} from "./commands"
 import {Socket} from "phoenix"
 import {LiveSocket} from "phoenix_live_view"
-import {dictate, dictating, draftsChanged} from "./dictation"
+import {dictate, dictating, draftsChanged, filesWait} from "./dictation"
 import {keepListening, sharesMicrophone} from "hyperkit/elixir/priv/static/dictation.js"
 import {settle, fromServer, onMessage} from "hyperkit/elixir/priv/static/shell.js"
 import * as purchases from "hyperkit/elixir/priv/static/purchases.js"
@@ -674,6 +674,8 @@ const tray = {
       })
       const kept = files.length && await write(s => s.put(files, agent)).catch(() => false)
       if (!kept) await write(s => s.delete(agent))
+      // Marked in the left column, as words not sent are.
+      filesWait(agent, !!kept)
     } catch (_) {}
   },
   async read(agent) {
@@ -729,6 +731,9 @@ Hooks.Composer = {
     const box = form.querySelector("textarea")
     const key = "draft:" + form.dataset.agent
     this.commands = commandPicker(this, form, box)
+    // Those the app's Attach sheet gave the server are marked too.
+    this.attached = () => filesWait(form.dataset.agent, !!form.querySelector('[id^="attached-"]'), "attached")
+    this.attached()
     // An empty box is one line, by its own CSS, and is not measured: iOS
     // counts the placeholder in what it measures, and a box measured while
     // the page was moving (the keys going) was left several lines tall.
@@ -1253,7 +1258,7 @@ Hooks.Composer = {
       }
     }, true)
   },
-  updated() { this.commands.updated() },
+  updated() { this.commands.updated(); this.attached() },
   destroyed() {
     this.gone = true
     this.commands.close()
