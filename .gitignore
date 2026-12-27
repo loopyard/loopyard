@@ -22,6 +22,7 @@ node_modules/
 
 # Local state when run from the checkout
 /tmp/
+/runner/tmp/
 *.log
 erl_crash.dump
 /shots/

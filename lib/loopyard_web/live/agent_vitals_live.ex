@@ -74,7 +74,9 @@ defmodule LoopyardWeb.AgentVitalsLive do
           wire: %{
             way: UI.Words.machine_link(row),
             tone: nil,
-            rtt: {link && is_number(link.rtt_ms) && "#{round(link.rtt_ms)} ms", line(history, :rtt, 200)},
+            rtt:
+              {link && is_number(link.rtt_ms) && "#{round(link.rtt_ms)} ms",
+               line(history, :rtt, 200)},
             received: {UI.Words.rate(last.(:in)), line(history, :in, 10_000)},
             sent: {UI.Words.rate(last.(:out)), line(history, :out, 10_000)},
             trouble: tone && {tone, words}

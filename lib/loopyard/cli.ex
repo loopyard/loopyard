@@ -302,6 +302,13 @@ defmodule Loopyard.CLI do
   end
 
   def parse(["shell"]), do: {:error, "Say which machine: loopyard shell MACHINE"}
+  # Run by a deploy (`bin/live`), not a person: see `Loopyard.Deploy`.
+  def parse(["server", "take" | flags]), do: flags(:take, flags, home: :string)
+  def parse(["server", "format" | flags]), do: flags(:format, flags, home: :string)
+
+  def parse(["server", "undo" | flags]),
+    do: flags(:undo, flags, home: :string, to: :integer)
+
   def parse(["server", "install" | flags]), do: flags(:install, flags, @server_flags)
 
   def parse(["server", "uninstall" | flags]),

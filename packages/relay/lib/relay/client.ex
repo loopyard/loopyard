@@ -58,6 +58,18 @@ defmodule Relay.Client do
   # Once handed on, a visitor counts against the listener it reached.
   @handing_max 32
 
+  @doc false
+  # Its state's shape, for a deploy taken as the program runs: raised when
+  # the keys change (`Loopyard.StateVersion`).
+  def __state_version__ do
+    %{
+      version: 1,
+      keys:
+        ~w(relay relay_pin name key cert target web_target port_target sealed_port_target alpn_target
+           web_origin ports notify handing socket origin error backoff heard since)a
+    }
+  end
+
   def start_link(opts) do
     {name, opts} = Keyword.pop(opts, :process_name, __MODULE__)
     GenServer.start_link(__MODULE__, opts, name: name)

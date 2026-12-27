@@ -113,6 +113,7 @@ defmodule Loopyard.Ports.Door do
             # of Loopyard's own is taken out of it before the rest is carried.
             once(visitor)
             once({:tcp, near})
+            Loopyard.Deploy.Loop.mark()
             upgraded(visitor, {:tcp, near}, "")
           end)
 
@@ -182,30 +183,25 @@ defmodule Loopyard.Ports.Door do
   defp one(visitor, near, owed) do
     once(visitor)
     once(near)
+    Loopyard.Deploy.Loop.mark()
     one(visitor, near, owed, "")
   end
 
-  defp one({_, v} = visitor, {_, n} = near, owed, head) do
+  @doc false
+  def one({_, v} = visitor, {_, n} = near, owed, head) do
     receive do
+      :new_code ->
+        __MODULE__.one(visitor, near, owed, head)
+
       {kind, ^v, data} when kind in [:tcp, :ssl] and byte_size(data) <= owed ->
-        with :ok <- Relay.Splice.write(near, data) do
-          once(visitor)
-          one(visitor, near, owed - byte_size(data), head)
-        else
-          _ -> Relay.Splice.close(visitor, near)
-        end
+        given(give(near, data), visitor, visitor, near, owed - byte_size(data), head)
 
       # More than the request said it was: the start of another request,
       # which the door has not read. What is owed goes on; the rest is
       # dropped here, and so is anything after it. The answer under way
       # still comes back, and tells the visitor to close.
       {kind, ^v, data} when kind in [:tcp, :ssl] ->
-        with :ok <- Relay.Splice.write(near, binary_part(data, 0, owed)) do
-          once(visitor)
-          one(visitor, near, 0, head)
-        else
-          _ -> Relay.Splice.close(visitor, near)
-        end
+        given(give(near, binary_part(data, 0, owed)), visitor, visitor, near, 0, head)
 
       # The answer's head is read and rewritten; the rest goes as it comes.
       {:tcp, ^n, data} when is_binary(head) ->
@@ -236,12 +232,7 @@ defmodule Loopyard.Ports.Door do
         end
 
       {:tcp, ^n, data} ->
-        with :ok <- Relay.Splice.write(visitor, data) do
-          once(near)
-          one(visitor, near, owed, head)
-        else
-          _ -> Relay.Splice.close(visitor, near)
-        end
+        given(give(visitor, data), near, visitor, near, owed, head)
 
       # The dev server's side went before a byte of an answer: nothing is
       # listening there, or it fell over. Said so, not left blank.
@@ -271,6 +262,26 @@ defmodule Loopyard.Ports.Door do
         )
     end
   end
+
+  # Written to one side; once it is through, `from` is read again. A side
+  # may be as slow as it likes (a paused download).
+  @doc false
+  def given(request, from, visitor, near, owed, head) do
+    case Loopyard.Deploy.Loop.answer(request) do
+      :waiting ->
+        __MODULE__.given(request, from, visitor, near, owed, head)
+
+      {:ok, :ok} ->
+        once(from)
+        one(visitor, near, owed, head)
+
+      _ ->
+        Relay.Splice.close(visitor, near)
+    end
+  end
+
+  defp give({:tcp, socket}, data), do: Loopyard.Deploy.Loop.ask(:gen_tcp, :send, [socket, data])
+  defp give({:ssl, socket}, data), do: Loopyard.Deploy.Loop.ask(:ssl, :send, [socket, data])
 
   # Waiting on the answer's first bytes is bounded; once it is coming it
   # takes as long as it takes.
@@ -382,8 +393,12 @@ defmodule Loopyard.Ports.Door do
   # answer's head is held until it is whole, then sent with Loopyard's own
   # cookies taken out. After that the two are one pipe. What does not
   # begin as an HTTP answer is carried as it came.
-  defp upgraded({_, v} = visitor, {_, n} = near, head) do
+  @doc false
+  def upgraded({_, v} = visitor, {_, n} = near, head) do
     receive do
+      :new_code ->
+        __MODULE__.upgraded(visitor, near, head)
+
       {kind, ^v, data} when kind in [:tcp, :ssl] ->
         with :ok <- Relay.Splice.write(near, data) do
           once(visitor)
@@ -431,7 +446,7 @@ defmodule Loopyard.Ports.Door do
     end
   end
 
-  defp splice(visitor, near), do: Relay.Splice.run(visitor, near, nil, &cut/1)
+  defp splice(visitor, near), do: Relay.Splice.run(visitor, near, nil, &__MODULE__.cut_one/1)
 
   # Both ends cut rather than closed, so the visitor sees a connection that
   # broke (`LoopyardRunner.Forward.cut/1`): a TCP reset, which for a TLS
@@ -443,6 +458,9 @@ defmodule Loopyard.Ports.Door do
     cut(visitor)
     cut(near)
   end
+
+  @doc false
+  def cut_one(socket), do: cut(socket)
 
   defp cut({:tcp, socket}), do: LoopyardRunner.Forward.cut(socket)
 
@@ -620,28 +638,9 @@ defmodule Loopyard.Ports.Door do
     carrying = self()
 
     spawn(fn ->
-      ref = Process.monitor(carrying)
+      Loopyard.Deploy.Loop.mark()
       Phoenix.PubSub.subscribe(Loopyard.PubSub, Grants.topic(listen))
-      left = max(until - System.os_time(:second), 0) * 1_000
-
-      ended? = fn
-        :all -> true
-        :anyone -> kind == :anyone
-      end
-
-      wait = fn wait ->
-        receive do
-          {:revoked, what} ->
-            if ended?.(what), do: Process.exit(carrying, :kill), else: wait.(wait)
-
-          {:DOWN, ^ref, :process, _, _} ->
-            :ok
-        after
-          left -> Process.exit(carrying, :kill)
-        end
-      end
-
-      wait.(wait)
+      until_revoked(kind, until, carrying, Process.monitor(carrying))
     end)
 
     :ok
@@ -653,15 +652,11 @@ defmodule Loopyard.Ports.Door do
     carrying = self()
 
     spawn(fn ->
-      ref = Process.monitor(carrying)
+      Loopyard.Deploy.Loop.mark()
       LoopyardWeb.Endpoint.subscribe(People.socket_id(id))
       # Signed out between the check and here: said to nobody listening.
       if People.device(id) == nil, do: Process.exit(carrying, :kill)
-
-      receive do
-        %Phoenix.Socket.Broadcast{event: "disconnect"} -> Process.exit(carrying, :kill)
-        {:DOWN, ^ref, :process, _, _} -> :ok
-      end
+      until_disconnect(carrying, Process.monitor(carrying))
     end)
 
     :ok
@@ -669,6 +664,35 @@ defmodule Loopyard.Ports.Door do
 
   # The probe, which is no device.
   defp until_signed_out(_), do: :ok
+
+  @doc false
+  def until_revoked(kind, until, carrying, ref) do
+    left = max(until - System.os_time(:second), 0) * 1_000
+
+    receive do
+      :new_code ->
+        __MODULE__.until_revoked(kind, until, carrying, ref)
+
+      {:revoked, what} ->
+        if what == :all or (what == :anyone and kind == :anyone),
+          do: Process.exit(carrying, :kill),
+          else: until_revoked(kind, until, carrying, ref)
+
+      {:DOWN, ^ref, :process, _, _} ->
+        :ok
+    after
+      left -> Process.exit(carrying, :kill)
+    end
+  end
+
+  @doc false
+  def until_disconnect(carrying, ref) do
+    receive do
+      :new_code -> __MODULE__.until_disconnect(carrying, ref)
+      %Phoenix.Socket.Broadcast{event: "disconnect"} -> Process.exit(carrying, :kill)
+      {:DOWN, ^ref, :process, _, _} -> :ok
+    end
+  end
 
   # Who a session cookie signs in, under either of its names (the door is
   # TLS for everyone but this machine, `LoopyardWeb.Session`).

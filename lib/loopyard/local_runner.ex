@@ -27,6 +27,7 @@ defmodule Loopyard.LocalRunner do
   `loopyard runner start`. From a checkout it is `mix runner` in `runner/`.
   """
   use GenServer
+  use Loopyard.StateVersion, version: 1, keys: [:unattached_since, :launched, :told]
   require Logger
 
   alias Loopyard.Machines
@@ -187,11 +188,24 @@ defmodule Loopyard.LocalRunner do
 
   @doc false
   # Whether the attached runner's facts say another build than this server's.
+  # A build whose runner code, kernel and Erlang are what it runs already is
+  # not another one to it: a deploy that changed only the server leaves it,
+  # and its link, alone.
   def outdated?(facts) do
     server = build()
     runner = facts["build"]
-    is_binary(server) and is_binary(runner) and server != runner
+    is_binary(server) and is_binary(runner) and server != runner and not same_code?(facts)
   end
+
+  @runs ~w(build otp erts elixir)
+
+  defp same_code?(%{"kernel" => %{"build" => _, "bundle" => bundle} = kernel})
+       when is_binary(bundle) do
+    match?(%{hash: ^bundle}, Loopyard.Bundle.current()) and
+      Map.take(kernel, @runs) == Map.take(LoopyardKernel.about(), @runs)
+  end
+
+  defp same_code?(_facts), do: false
 
   # How often a runner told to restart is told again (it waits by itself,
   # and says why; this only covers a word lost on the way).

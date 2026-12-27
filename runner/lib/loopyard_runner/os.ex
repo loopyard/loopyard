@@ -480,11 +480,10 @@ defmodule LoopyardRunner.OS do
 
   @compile {:no_warn_undefined, :cpu_sup}
 
-  # os_mon is not one of the runner's applications: a machine's kernel
-  # carries only its own, and a bundle that needed more would be refused by
-  # every kernel built before (`Loopyard.Bundle`). The packed program loads it
-  # beside the kernel (mix.exs, `kernel_boot/1`), and the runner starts its
-  # cpu_sup alone, once. A program from before says nothing about cores.
+  # os_mon is not one of the runner's applications, so that nothing of it but
+  # its cpu_sup ever starts, here, once. The runner's layer asks the boot
+  # layer to lend it (`Loopyard.Bundle`). Where it is not there, nothing is
+  # said about cores.
   defp cpu_sup? do
     case :persistent_term.get({__MODULE__, :cpu_sup}, nil) do
       nil ->

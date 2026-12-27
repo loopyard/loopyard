@@ -27,6 +27,9 @@ defmodule Loopyard.Inference.Session do
     |> Map.merge(%{pending: pending, ready: available?(state) and is_nil(pending)})
     |> sign(identity)
     |> Map.put(:provider, state.kind)
+    # The permission mode it runs in, where it says one: the machine's own
+    # settings file can bypass asking, which the agent's settings then show.
+    |> Map.put(:permission, state.reader.capabilities["permission"])
     |> Map.put(:diagnostics, Loopyard.Inference.Diagnostics.snapshot(state, session))
   end
 

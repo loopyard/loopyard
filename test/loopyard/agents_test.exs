@@ -248,6 +248,79 @@ defmodule Loopyard.AgentsTest do
       )
     end
 
+    # 2026-12-26: an agent on a machine whose own settings ask had a card for
+    # every command, with nothing in its settings to stop it.
+    test "an agent made by a person never asks, until it is turned off", ctx do
+      {:ok, agent} =
+        Agents.create(%{
+          "folder" => System.tmp_dir!(),
+          "machine_id" => ctx.machine.id,
+          "account_id" => ctx.a.id
+        })
+
+      on_exit(fn -> Agents.archive(agent.id) end)
+      :ok = Agents.send_message(agent.id, "run rm -rf y")
+      eventually(fn -> "you answered" in said(agent.id) end, "run without asking")
+      assert [%{status: :allowed, by: :settings}] = items(agent.id, :permission)
+
+      :ok = Agents.set_never_ask(agent.id, false)
+      :ok = Agents.send_message(agent.id, "run rm -rf z")
+
+      eventually(
+        fn -> Enum.any?(items(agent.id, :permission), &(&1.status == :open)) end,
+        "it asks again"
+      )
+    end
+
+    test "an agent set to never ask runs what waits and what comes; refusals hold", ctx do
+      agent = agent(ctx)
+      other = agent(ctx)
+      :ok = Agents.send_message(agent.id, "run mix test && rm -rf x")
+      eventually(fn -> items(agent.id, :permission) != [] end, "a permission card")
+      assert [%{status: :open}] = items(agent.id, :permission)
+
+      :ok = Agents.set_never_ask(agent.id, true)
+      eventually(fn -> "you answered" in said(agent.id) end, "the waiting one allowed")
+      # As the person's own answer: its card was drawn, and has to close.
+      assert [%{status: :allowed} = item] = items(agent.id, :permission)
+      assert item[:by] != :settings
+      assert Loopyard.Inference.Tasks.in_conversation?(item)
+
+      :ok = Agents.send_message(agent.id, "run rm -rf y")
+      eventually(fn -> length(items(agent.id, :permission)) == 2 end, "the next one")
+
+      eventually(
+        fn -> Enum.all?(items(agent.id, :permission), &(&1.status == :allowed)) end,
+        "allowed without a card"
+      )
+
+      # Its own setting: another agent still asks.
+      :ok = Agents.send_message(other.id, "run rm -rf y")
+      eventually(fn -> items(other.id, :permission) != [] end, "a permission card")
+      assert [%{status: :open}] = items(other.id, :permission)
+
+      :ok = Loopyard.AgentSettings.add("claude", "refuse", %{"tool" => "Bash", "command" => "rm"})
+      :ok = Agents.send_message(agent.id, "run rm -rf z")
+
+      eventually(
+        fn -> Enum.any?(items(agent.id, :permission), &(&1.status == :denied)) end,
+        "a refused command refused"
+      )
+
+      :ok =
+        Loopyard.AgentSettings.add("claude", "always_ask", %{
+          "tool" => "Bash",
+          "command" => "git push"
+        })
+
+      :ok = Agents.send_message(agent.id, "run git push origin main")
+
+      eventually(
+        fn -> Enum.any?(items(agent.id, :permission), &(&1.status == :open)) end,
+        "what always asks still asks"
+      )
+    end
+
     test "a refused command is refused without the person, and says so", ctx do
       :ok = Loopyard.AgentSettings.add("claude", "refuse", %{"tool" => "Bash", "command" => "rm"})
       agent = agent(ctx)
@@ -533,6 +606,67 @@ defmodule Loopyard.AgentsTest do
     eventually(fn -> :sys.get_state(pid).seq >= seq + 2 end, "both lines taken")
     assert [{^pid, _}] = Registry.lookup(Loopyard.Agents.Registry, agent.id)
     assert Process.alive?(pid)
+  end
+
+  # On a real machine, 2026-12-24: a line printed as the link came back was
+  # taken before the ones held while it was down, which were then let go.
+  test "a line that comes ahead of the ones held while the link was down loses none", ctx do
+    agent = agent(ctx)
+    :ok = Agents.send_message(agent.id, "hello")
+    ready(agent.id)
+
+    [{pid, _}] = Registry.lookup(Loopyard.Agents.Registry, agent.id)
+    %{proc: proc, seq: seq} = :sys.get_state(pid)
+    say = &GenServer.cast(pid, {:runner, {:output, proc, seq + &1, "said #{&1}"}})
+    said = fn -> agent.id |> log() |> then(&Regex.scan(~r/said (\d+)/, &1)) end
+    nth = fn -> :sys.get_state(pid).seq - seq end
+
+    say.(4)
+    say.(5)
+    assert nth.() == 0
+    for n <- 1..5, do: say.(n)
+    assert nth.() == 5
+    assert for([_, n] <- said.(), do: String.to_integer(n)) == [1, 2, 3, 4, 5]
+
+    # Some the runner let go of itself: what it still has is taken.
+    say.(12)
+    assert nth.() == 5
+    for n <- 9..13, do: say.(n)
+    assert nth.() == 13
+  end
+
+  defp log(id), do: File.read!(Loopyard.path(["agents", id, "log.jsonl"]))
+
+  # The same with every line counted, in a process that is not there to be
+  # asked: what is on its way already behind the first is passed over too.
+  test "a line ahead of missing ones waits for them, and is taken alone only when they are gone",
+       ctx do
+    agent = agent(ctx)
+    :ok = Agents.send_message(agent.id, "hello")
+    ready(agent.id)
+
+    [{pid, _}] = Registry.lookup(Loopyard.Agents.Registry, agent.id)
+    LoopyardRunner.Proc.stop(:sys.get_state(pid).proc)
+    eventually(fn -> :sys.get_state(pid).proc == nil end, "its process ended")
+    proc = "stand-in-1"
+    :sys.replace_state(pid, &%{&1 | proc: proc, seq: 6, ahead: nil})
+    line = fn n -> GenServer.cast(pid, {:runner, {:output, proc, n, "line #{n}"}}) end
+    seq = fn -> :sys.get_state(pid).seq end
+
+    # 7 to 11 are missing: 12 and 13, on their way already, are passed over.
+    line.(12)
+    line.(13)
+    assert seq.() == 6
+    for n <- 7..13, do: line.(n)
+    assert seq.() == 13
+    assert :sys.get_state(pid).ahead == nil
+
+    # Gone for good: asked for, and what comes begins with this one again.
+    line.(20)
+    assert seq.() == 13
+    line.(20)
+    assert seq.() == 20
+    assert :sys.get_state(pid).ahead == nil
   end
 
   test "a line the server cannot read is set aside, said so, and not sent again", ctx do

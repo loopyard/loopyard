@@ -19,4 +19,9 @@ defmodule LoopyardRunner.Application do
     # touching a single running process.
     Supervisor.start_link(children, strategy: :one_for_one, name: LoopyardRunner.Supervisor)
   end
+
+  # Its code may be about to be replaced in this VM: the log must not go on
+  # asking it (`LoopyardRunner.CLI.quiet_dials/0`).
+  @impl true
+  def stop(_state), do: :logger.remove_primary_filter(:loopyard_runner_dials)
 end

@@ -11,6 +11,9 @@ defmodule Loopyard.Format.PassesAreWorkedOut do
   by it: it asks to be allowed again, once.
   """
 
+  @doc "The files it removes."
+  def touches, do: ["passes", "password"]
+
   @doc "Remove what was kept of passes and the password from the home at `home`."
   def run(home) do
     with {:ok, _} <- File.rm_rf(Path.join(home, "passes")),

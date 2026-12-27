@@ -14,6 +14,11 @@ defmodule Loopyard.SignIn do
   step (`subscribe/0`), so the page can be left for the sign-in and come back to.
   """
   use GenServer
+
+  use Loopyard.StateVersion,
+    version: 1,
+    keys: [:phase, :target, :account, :url, :error, :port, :home, :installer, :buffer, :timer]
+
   require Logger
 
   alias Loopyard.Accounts

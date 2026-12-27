@@ -54,6 +54,7 @@ defmodule Loopyard.Screens do
   id, {:ended, reason}}` (`words/2` says it).
   """
   use GenServer
+  use Loopyard.StateVersion, version: 1, keys: []
   require Logger
 
   alias Loopyard.{Machine, Machines, Terminals}

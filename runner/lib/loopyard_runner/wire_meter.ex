@@ -173,7 +173,7 @@ defmodule LoopyardRunner.WireMeter do
   """
   def report(peer) do
     machine = Loopyard.Wire.Shapes.protocol()
-    kernel = LoopyardKernel.protocol()
+    kernel = LoopyardLink.protocol()
 
     machine_figures =
       case peer && safe_info(peer) do
@@ -273,6 +273,11 @@ defmodule LoopyardRunner.WireMeter do
   def about(_open), do: []
 
   # --- the tables' owner ---
+
+  @doc false
+  # Its state's shape, for new code taken by a server as it runs
+  # (`Loopyard.StateVersion`): raised when it changes.
+  def __state_version__, do: %{version: 1, keys: :any}
 
   @impl true
   def init(nil) do

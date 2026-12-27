@@ -98,6 +98,8 @@ defmodule LoopyardRunner do
 
         # A terminal's shell, for its stream to be opened again.
         LoopyardRunner.Shell.adopt()
+        # What arrived for a move stays a day for it to go on, and then goes.
+        LoopyardRunner.Pack.sweep()
 
         {:cont, :ok}
 

@@ -77,27 +77,8 @@ defmodule Loopyard.Builds do
     end
   end
 
-  @doc "The build a packed program says it is, from its launcher; nil for anything else."
-  def build_of(path) do
-    with {:ok, io} <- File.open(path, [:read, :binary, :raw]) do
-      head =
-        try do
-          case :file.read(io, 4_096) do
-            {:ok, head} -> head
-            _ -> ""
-          end
-        after
-          File.close(io)
-        end
-
-      with "#!/bin/sh\n" <> _ <- head,
-           [_, build] <- Regex.run(~r/^id="([A-Za-z0-9._+-]{1,128})"$/m, head),
-           do: build,
-           else: (_ -> nil)
-    else
-      _ -> nil
-    end
-  end
+  @doc "The build a packed program says it is, read from its file; nil for anything else."
+  defdelegate build_of(path), to: LoopyardRunner.Programs
 
   @doc """
   Part `n` of the build with hash `sha`: `{:ok, bytes}`, or

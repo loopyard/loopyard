@@ -56,6 +56,9 @@ defmodule LoopyardRunner.Vitals do
         "procs" => Enum.map(rows, &Map.merge(&1, usage_of(usage, &1["os_pid"]))),
         # This end's side of its links, for the machine page's Wire section.
         "link" => LoopyardRunner.WireMeter.report(link_peer()),
+        # What the boot layer under it does or waits for, and how the link
+        # its software comes over stands, for the machine page's update line.
+        "software" => LoopyardRunner.UnderKernel.standing(),
         # What it offers now (`LoopyardRunner.Abilities`): Screen Sharing
         # turned on or off at this Mac shows without a restart.
         "services" => LoopyardRunner.Abilities.offered()

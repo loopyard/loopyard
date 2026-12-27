@@ -13,6 +13,7 @@ defmodule LoopyardWeb.TerminalSocket do
   (`LoopyardWeb.TerminalChannel`, `Loopyard.Terminals.open/3`), not here.
   """
   use Phoenix.Socket
+  use Loopyard.StateVersion, version: 1, keys: [:person_id, :device_id], handler: true
 
   channel "terminal:*", LoopyardWeb.TerminalChannel
 
@@ -48,6 +49,11 @@ defmodule LoopyardWeb.TerminalChannel do
   the shell exited; `e`, `{text}`, it ended otherwise.
   """
   use Phoenix.Channel
+
+  use Loopyard.StateVersion,
+    version: 1,
+    keys: [:person_id, :device_id, :machine, :viewer, :terminal],
+    handler: true
 
   alias Loopyard.{Machines, Terminals}
 

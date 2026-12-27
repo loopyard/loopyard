@@ -1,7 +1,7 @@
 defmodule Loopyard.BundleTest do
-  # The runner as a bundle, cut from this build as `mix package` cuts the
-  # server's: the same source gives the same bytes, and the manifest says
-  # what the kernel needs to know before it runs any of it.
+  # The layers a machine runs, cut from this build as `mix package` cuts
+  # the server's: the same source gives the same bytes, and the manifests
+  # say what the boot layer needs to know before it runs any of it.
   use ExUnit.Case, async: false
 
   alias Loopyard.Bundle
@@ -23,49 +23,65 @@ defmodule Loopyard.BundleTest do
   end
 
   test "cut twice, the same bytes", %{tmp_dir: dir} do
-    one = Bundle.cut(&lib/1, Path.join(dir, "one.bundle"), name: "test")
-    two = Bundle.cut(&lib/1, Path.join(dir, "two.bundle"), name: "test")
+    one = Bundle.cut(&lib/1, Path.join(dir, "one"), name: "test")
+    two = Bundle.cut(&lib/1, Path.join(dir, "two"), name: "test")
     assert one.hash == two.hash
-    assert File.read!(Path.join(dir, "one.bundle")) == File.read!(Path.join(dir, "two.bundle"))
-    assert Keel.Transfer.sha_file(Path.join(dir, "one.bundle")) == one.hash
-  end
+    assert one.hash == Keel.stack_id(Enum.map(one.layers, & &1.hash))
 
-  test "the runner and what it needs, less what the kernel carries", %{tmp_dir: dir} do
-    file = Path.join(dir, "runner.bundle")
-    Bundle.cut(&lib/1, file, name: "test")
-    m = manifest(file)
-
-    assert "loopyard_runner" in m["apps"]
-
-    for app <- ~w(loopyard_kernel keel tether telemetry elixir kernel stdlib),
-        do: refute(app in m["apps"])
-
-    assert m["start"] == ["loopyard_runner"]
-    assert m["enter"] == "Elixir.LoopyardRunner.UnderKernel"
-    assert m["wire"] == Loopyard.Wire.version()
-    assert Enum.sort(Map.keys(m["needs"])) == ~w(build contract elixir otp)
-
-    # Cut for this kernel: the build read off the beams on disk is the one
-    # the loaded kernel says it is (the MD5 a module was loaded with is the
-    # one `:beam_lib` reads from its file).
-    assert m["needs"]["build"] == LoopyardKernel.about()["build"]
-    assert Keel.cannot_run(m["needs"], LoopyardKernel.about()) == nil
-
-    # Protocols consolidated over the kernel's code and the bundle's.
-    assert "consolidated/Elixir.Inspect.beam" in Map.keys(m["files"])
-    assert "consolidated/Elixir.JSON.Encoder.beam" in Map.keys(m["files"])
-
-    # Only what the kernel accepts, each with its hash.
-    for {path, sha} <- m["files"] do
-      assert path =~ ~r{^(lib/[a-z_0-9]+/(ebin|priv)/|consolidated/)}
-      assert Contract.hash?(sha)
+    for {a, b} <- Enum.zip(one.layers, two.layers) do
+      assert File.read!(a.path) == File.read!(b.path)
+      assert Keel.Transfer.sha_file(a.path) == a.hash
     end
   end
 
+  test "the link, then the runner on it, less what the boot layer carries", %{tmp_dir: dir} do
+    cut = Bundle.cut(&lib/1, dir, name: "test")
+    [link, runner] = for layer <- cut.layers, do: manifest(layer.path)
+
+    assert link["apps"] == ~w(keel_link loopyard_link telemetry tether)
+    assert link["enter"] == "Elixir.LoopyardLink"
+    assert link["name"] == "link"
+    assert "ssl" in link["runtime"]
+    assert link["needs"]["on"] == "none"
+
+    assert "loopyard_runner" in runner["apps"]
+    for app <- link["apps"], do: refute(app in runner["apps"])
+    assert runner["start"] == ["loopyard_runner"]
+    assert runner["enter"] == "Elixir.LoopyardRunner.UnderKernel"
+    assert runner["wire"] == Loopyard.Wire.version()
+    assert runner["state"] == LoopyardRunner.UnderKernel.state()
+    assert runner["needs"]["on"] == Keel.stack_id([hd(cut.layers).hash])
+    # For each core's use (`LoopyardRunner.OS.per_cpu/0`).
+    assert "os_mon" in runner["runtime"]
+
+    for m <- [link, runner] do
+      for app <- ~w(loopyard_kernel keel elixir kernel stdlib ssl),
+          do: refute(app in m["apps"])
+
+      # Cut for this boot layer: the build read off the beams on disk is the
+      # one the loaded one says it is (the MD5 a module was loaded with is
+      # the one `:beam_lib` reads from its file).
+      assert Enum.sort(Map.keys(m["needs"])) == ~w(build elixir on otp)
+      assert m["needs"]["build"] == LoopyardKernel.about()["build"]
+
+      # Protocols consolidated over the code under it and its own.
+      assert "consolidated/Elixir.Inspect.beam" in Map.keys(m["files"])
+      assert "consolidated/Elixir.JSON.Encoder.beam" in Map.keys(m["files"])
+
+      # Only what the boot layer accepts, each with its hash.
+      for {path, sha} <- m["files"] do
+        assert path =~ ~r{^(lib/[a-z_0-9]+/(ebin|priv)/|consolidated/)}
+        assert Keel.hash?(sha)
+      end
+    end
+
+    assert Keel.Bundle.cannot_run(cut, LoopyardKernel.about()) == nil
+  end
+
   # Forwarded ports change with the software: their code is the runner's,
-  # carried in the bundle, and none of it is the kernel's. A change to it
-  # alone is a new bundle for the same kernel, never a new program.
-  test "ports code is in the bundle, and changing it leaves the kernel's build alone",
+  # and none of it the boot layer's or the link's. A change to it alone is
+  # one new layer on the same link, never a new program.
+  test "ports code is the runner's, and changing it leaves the link and the boot layer alone",
        %{tmp_dir: dir} do
     ports = [LoopyardRunner.Forward, LoopyardRunner.Ports, LoopyardRunner.Link.Handler]
 
@@ -76,8 +92,8 @@ defmodule Loopyard.BundleTest do
     refute Enum.any?(kernel_modules, &(inspect(&1) =~ ~r/^LoopyardRunner|^Loopyard\.Ports/))
     assert function_exported?(LoopyardRunner.Link.Handler, :handle_stream, 2)
 
-    before = Bundle.cut(&lib/1, Path.join(dir, "before.bundle"), name: "test")
-    files = manifest(Path.join(dir, "before.bundle"))["files"]
+    before = Bundle.cut(&lib/1, Path.join(dir, "before"), name: "test")
+    files = manifest(List.last(before.layers).path)["files"]
     for mod <- ports, do: assert(Map.has_key?(files, "lib/loopyard_runner/ebin/#{mod}.beam"))
 
     # The same runner with one function more in Forward, compiled from
@@ -106,10 +122,11 @@ defmodule Loopyard.BundleTest do
       app -> lib(app)
     end
 
-    after_ = Bundle.cut(lib, Path.join(dir, "after.bundle"), name: "test")
-    changed_files = manifest(Path.join(dir, "after.bundle"))["files"]
+    after_ = Bundle.cut(lib, Path.join(dir, "after"), name: "test")
+    changed_files = manifest(List.last(after_.layers).path)["files"]
 
     assert after_.hash != before.hash
+    assert hd(after_.layers).hash == hd(before.layers).hash
     assert after_.build == before.build
     assert after_.build == LoopyardKernel.about()["build"]
 
@@ -117,15 +134,18 @@ defmodule Loopyard.BundleTest do
              ["lib/loopyard_runner/ebin/Elixir.LoopyardRunner.Forward.beam"]
   end
 
-  # The allow rule (`Keel.Loader.allowed/2`), with Loopyard's kernel: what
-  # holds the machine's key and the server's pin, Keel, Tether and OTP
-  # cannot come in a bundle, as an application or as one module under
-  # another application's name. Checked before anything is loaded.
-  test "a bundle cannot carry or shadow the kernel, Keel, Tether or OTP", %{tmp_dir: dir} do
+  # The allow rule (`Keel.Loader.allowed/2`), with Loopyard's boot layer
+  # and the link under a layer: neither, nor OTP, can come in a layer above
+  # them, as an application or as one module under another application's
+  # name. Checked before anything is loaded.
+  test "a layer cannot carry or shadow the boot layer, the link under it, or OTP", %{
+    tmp_dir: dir
+  } do
     for mod <- [
-          LoopyardKernel.MachineKey,
+          LoopyardKernel,
+          LoopyardLink.MachineKey,
           Loopyard.Pin,
-          Keel.Node,
+          Keel.Link,
           Keel.Loader,
           Tether.Stream,
           :ssl,
@@ -142,26 +162,28 @@ defmodule Loopyard.BundleTest do
       assert why =~ "modules the kernel has"
     end
 
-    for app <- ~w(loopyard_kernel keel tether ssl crypto) do
+    for app <- ~w(loopyard_kernel loopyard_link keel tether ssl crypto) do
       assert {:error, why} = Keel.Loader.allowed(Path.join(dir, "none"), %{"apps" => [app]})
       assert why =~ "applications the kernel has"
     end
   end
 
-  test "served part by part, the parts are the bundle", %{tmp_dir: dir} do
-    file = Path.join(dir, "served.bundle")
-    cut = Bundle.cut(&lib/1, file, name: "served", apps: [:castore, :hpax, :mint], start: [])
-    Application.put_env(:loopyard, :bundle, file)
+  test "served part by part, the parts are the layer", %{tmp_dir: dir} do
+    cut = Bundle.cut(&lib/1, dir, name: "served", apps: [:castore, :hpax, :mint])
+    Application.put_env(:loopyard, :bundle, dir)
     on_exit(fn -> Application.delete_env(:loopyard, :bundle) end)
 
     bundle = Bundle.current()
     assert bundle.hash == cut.hash
     offer = Bundle.offer(bundle)
     assert Contract.offer?(offer)
-    assert offer["parts"] > 1
+    [%{"parts" => parts, "hash" => hash}] = offer["layers"]
+    assert parts > 1
 
-    bytes = for n <- 0..(offer["parts"] - 1), into: <<>>, do: Bundle.part(bundle, n)
-    assert bytes == File.read!(file)
-    assert Bundle.part(bundle, offer["parts"]) == nil
+    bytes = for n <- 0..(parts - 1), into: <<>>, do: Bundle.part(bundle, hash, n)
+    assert bytes == File.read!(hd(bundle.layers).path)
+    assert Bundle.part(bundle, hash, parts) == nil
+    # A layer by its own hash, never the stack's.
+    assert Bundle.part(bundle, bundle.hash, 0) == nil
   end
 end

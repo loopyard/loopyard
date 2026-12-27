@@ -118,8 +118,19 @@ workaround. Each line below was a bug on the phone.
 - After an ask for earlier messages: re-watch when the reply comes, when it
   gives up (5 s), and on `reconnected()`. A lost reply once left `asking`
   stuck and nothing loaded again.
-- The browser keeps the reader's place (`overflow-anchor`, WebKit 27+). The
-  hook only fixes the place itself where anchoring is unsupported, or at
+- On a phone the browser's anchoring does nothing while a finger or its fling
+  scrolls, though `CSS.supports` says it has it, and a `scrollTop` set then is
+  dropped too. Each piece put above left the reader at its top and asked for
+  the next. With `any-pointer: coarse` the hook keeps the place: `--held`
+  shifts the content while it moves and becomes scroll once it is still.
+  Headless WebKit does not show this; fling hard on the iOS simulator, on a
+  copy of a long real conversation with output streaming in. A made-up chat
+  passed while the real one still jumped.
+- A page made shorter near its end has its `scrollTop` pulled up by the
+  browser at the first measurement. Read it before the change, or use the
+  hook's own record (`stood`).
+- Elsewhere the browser keeps the reader's place (`overflow-anchor`, WebKit
+  27+). The hook only fixes it where anchoring is unsupported, or at
   `scrollTop` 0 (no browser anchors there), or when a queued message
   moves into the transcript. Read midway through an expanded paste while
   another window sends it. WebKit can follow the queue down by the full

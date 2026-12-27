@@ -131,9 +131,10 @@ defmodule Loopyard.Machines do
   A removed machine's runner is told so first (`{:removed, name}`), and
   stops; one away then finds its key unknown, says so once, and asks
   again only every few minutes (`LoopyardRunner.Link`), and so does its
-  kernel (`Keel.Node`'s `unknown_ms:`).
+  kernel (`Keel.Link`'s `unknown_ms:`).
   """
   use GenServer
+  use Loopyard.StateVersion, version: 1, keys: [:relay, :links]
 
   alias Loopyard.{Machine, MachineRequest, People, Person, Store}
 

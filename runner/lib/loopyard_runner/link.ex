@@ -105,6 +105,9 @@ defmodule LoopyardRunner.Link do
   # a few minutes, out of the way of a start.
   @look_ms :timer.hours(1)
   @first_look_ms :timer.minutes(5)
+  # How long a removed machine's runner takes, at most, to remove what a
+  # move had written here before it stops.
+  @tidy_ms :timer.minutes(10)
   # How long a runner whose key the server does not know waits between asks.
   @unknown_ms 5 * 60_000
 
@@ -253,8 +256,12 @@ defmodule LoopyardRunner.Link do
 
   def handle_info(:connect, state), do: {:noreply, state}
 
+  def handle_info(:promote, state), do: {:noreply, promote(state)}
+
   def handle_info(:look_for_updates, state) do
     Process.send_after(self(), :look_for_updates, @look_ms)
+    # On the same hourly look: what arrived for a move that is not going on.
+    Task.start(fn -> LoopyardRunner.Pack.sweep() end)
     link = self()
 
     cond do
@@ -792,6 +799,28 @@ defmodule LoopyardRunner.Link do
       else: send_term(state, {:gone, id})
   end
 
+  # A question about packing a folder or unpacking one here
+  # (`LoopyardRunner.Pack.ask/2`): answered when it is worked out, which
+  # for a big folder takes a while, so not in this process.
+  defp act({:pack, ref, op, params}, state) do
+    link = self()
+
+    Task.start(fn ->
+      answer =
+        try do
+          LoopyardRunner.Pack.ask(op, params)
+        rescue
+          error -> %{"ok" => false, "why" => Exception.message(error)}
+        catch
+          _, _ -> %{"ok" => false, "why" => "It could not be worked out."}
+        end
+
+      GenServer.cast(link, {:push, {:packed, ref, answer}})
+    end)
+
+    state
+  end
+
   # Files a person attached, kept for what runs here to open. Nothing is
   # said back: the mothership sends a file again with any message that
   # speaks of it, until that message is taken.
@@ -900,24 +929,14 @@ defmodule LoopyardRunner.Link do
 
   defp act({:restart, _build, _how}, state), do: state
 
-  # The server saw this build attach: if it is on trial, it is the program now.
+  # The server saw this build attach. It says so within a second, and a
+  # program that ends soon after is to be gone back from: on trial, it is
+  # the program once it has stayed up for a while. (The trial's own end is
+  # minutes away, `LoopyardRunner.Upgrade`.)
   defp act({:build_good, build}, %{build: build} = state) do
-    if upgradable?(state) and LoopyardRunner.Upgrade.on_trial?(state.exe, build) do
-      case LoopyardRunner.Upgrade.promote(state.exe) do
-        :ok ->
-          Logger.info(
-            "runner: the server acknowledged build #{build}; it is this machine's program now " <>
-              "(the one before is kept as #{LoopyardRunner.Upgrade.previous(state.exe)})"
-          )
-
-          send_term(state, {:update, %{}})
-
-        {:error, text} ->
-          Logger.warning("runner: build #{build} was acknowledged, but #{text}")
-          state
-      end
-    else
-      state
+    case Application.get_env(:loopyard_runner, :settle_ms, 30_000) do
+      0 -> promote(state)
+      ms -> Process.send_after(self(), :promote, ms) && state
     end
   end
 
@@ -947,7 +966,16 @@ defmodule LoopyardRunner.Link do
     # Its shells end with it; its agents' processes end as the program
     # stops (`LoopyardRunner.Program.gone/2`).
     LoopyardRunner.Shell.end_all()
-    if gone = state.gone, do: Task.start(fn -> gone.(server) end)
+    # What a move was writing here goes too: nobody is left to ask for it
+    # to be taken away, and nothing half-arrived stays on this disk.
+    # Waited for before the program stops: it does not start again to go on.
+    gone = state.gone
+
+    Task.start(fn ->
+      LoopyardRunner.Pack.sweep(wait: @tidy_ms)
+      if gone, do: gone.(server)
+    end)
+
     state |> stop() |> Map.merge(%{removed: true, on: nil, trial: nil})
   end
 
@@ -1099,14 +1127,21 @@ defmodule LoopyardRunner.Link do
   # (`Procs.waits_for/0`); else once those are done, or at once after
   # Update now.
   defp gate(%{upgrade: %{phase: :staged} = upgrade} = state) do
-    running = Procs.waits_for()
+    moves = LoopyardRunner.Pack.under_way()
+    running = Procs.waits_for() - moves
 
-    if upgrade.now or running == 0 do
+    if upgrade.now or running + moves == 0 do
       switch(state)
     else
       send_term(
         %{state | counted: now()},
-        {:update, %{"state" => "waiting", "build" => upgrade.build, "agents" => running}}
+        {:update,
+         %{
+           "state" => "waiting",
+           "build" => upgrade.build,
+           "agents" => running,
+           "moves" => moves
+         }}
       )
     end
   end
@@ -1126,9 +1161,10 @@ defmodule LoopyardRunner.Link do
 
   defp replace_gate(%{replacing: replacing} = state) do
     unkept = Procs.unkept()
-    asking = Procs.waits_for() - unkept
+    moves = LoopyardRunner.Pack.under_way()
+    asking = Procs.waits_for() - unkept - moves
 
-    if replacing.now or unkept + asking == 0 do
+    if replacing.now or unkept + asking + moves == 0 do
       kept = Procs.running() - unkept
 
       Logger.warning(
@@ -1150,7 +1186,8 @@ defmodule LoopyardRunner.Link do
            "state" => "waiting",
            "build" => replacing.build,
            "agents" => unkept,
-           "asking" => asking
+           "asking" => asking,
+           "moves" => moves
          }}
       )
     end
@@ -1166,7 +1203,8 @@ defmodule LoopyardRunner.Link do
            state.build,
            upgrade.build,
            upgrade.sha,
-           state.deadline_s
+           state.deadline_s,
+           LoopyardRunner.UnderKernel.linked?()
          ) do
       :ok ->
         if state.kept.() do
@@ -1329,4 +1367,40 @@ defmodule LoopyardRunner.Link do
   defp put_fact(facts, key, value), do: Map.put(facts, key, value)
 
   defp now, do: System.monotonic_time(:millisecond)
+
+  @again_ms 5_000
+
+  defp promote(%{build: build} = state) do
+    if upgradable?(state) and LoopyardRunner.Upgrade.on_trial?(state.exe, build) do
+      if LoopyardRunner.Upgrade.waits_for(state.exe) do
+        Process.send_after(self(), :promote, @again_ms)
+        state
+      else
+        promoted(state)
+      end
+    else
+      state
+    end
+  end
+
+  defp promoted(%{build: build} = state) do
+    case LoopyardRunner.Upgrade.promote(state.exe) do
+      :ok ->
+        Logger.info(
+          "runner: the server acknowledged build #{build}; it is this machine's program now " <>
+            "(the one before is kept as #{LoopyardRunner.Upgrade.previous(state.exe)})"
+        )
+
+        # Only now: what this machine would have gone back to until here
+        # was not touched.
+        exe = state.exe
+        Task.start(fn -> LoopyardRunner.Programs.clean(exe) end)
+
+        send_term(state, {:update, %{}})
+
+      {:error, text} ->
+        Logger.warning("runner: build #{build} was acknowledged, but #{text}")
+        state
+    end
+  end
 end

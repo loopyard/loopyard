@@ -30,6 +30,7 @@ defmodule Loopyard.Ports do
   runner from before ports says nothing, and its agents have none.
   """
   use GenServer
+  use Loopyard.StateVersion, version: 1, keys: [:ports, :removed]
   require Logger
 
   alias Loopyard.{Agent, Agents, Machines}
@@ -648,14 +649,15 @@ defmodule Loopyard.Ports do
     pid
   end
 
-  defp accept(socket, a) do
+  @doc false
+  def accept(socket, a) do
     case :gen_tcp.accept(socket, 1_000) do
       {:ok, client} ->
         a = reap(a)
 
         if Machines.runner(a.machine) == nil or MapSet.size(a.open) >= @max_conns do
           :gen_tcp.close(client)
-          accept(socket, a)
+          __MODULE__.accept(socket, a)
         else
           # Each visitor goes through the door in a process of its own: a
           # TLS handshake must not hold up the next one.
@@ -673,11 +675,11 @@ defmodule Loopyard.Ports do
 
           :gen_tcp.controlling_process(client, door)
           send(door, :go)
-          accept(socket, %{a | open: MapSet.put(a.open, door)})
+          __MODULE__.accept(socket, %{a | open: MapSet.put(a.open, door)})
         end
 
       {:error, :timeout} ->
-        accept(socket, reap(a))
+        __MODULE__.accept(socket, reap(a))
 
       {:error, _closed} ->
         exit(:shutdown)
@@ -719,13 +721,8 @@ defmodule Loopyard.Ports do
             carrier = self()
 
             spawn(fn ->
-              watch = Process.monitor(door)
-              mine = Process.monitor(carrier)
-
-              receive do
-                {:DOWN, ^watch, _, _, _} -> Tether.Stream.reset(stream, :closed)
-                {:DOWN, ^mine, _, _, _} -> :ok
-              end
+              Loopyard.Deploy.Loop.mark()
+              watch_over(stream, Process.monitor(door), Process.monitor(carrier))
             end)
 
             Forward.both(far, stream)
@@ -748,6 +745,15 @@ defmodule Loopyard.Ports do
         said(:failed, a)
     after
       @open_ms + 2_000 -> said(:timeout, a)
+    end
+  end
+
+  @doc false
+  def watch_over(stream, door, carrier) do
+    receive do
+      :new_code -> __MODULE__.watch_over(stream, door, carrier)
+      {:DOWN, ^door, _, _, _} -> Tether.Stream.reset(stream, :closed)
+      {:DOWN, ^carrier, _, _, _} -> :ok
     end
   end
 

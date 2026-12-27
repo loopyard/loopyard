@@ -225,6 +225,20 @@ defmodule Loopyard.MachineUpgradeTest do
     refute File.exists?(Upgrade.refused(ctx.exe))
   end
 
+  test "acknowledged, the new build is on trial until it has stayed up for a while", ctx do
+    Application.put_env(:loopyard_runner, :settle_ms, 2_000)
+    on_exit(fn -> Application.put_env(:loopyard_runner, :settle_ms, 0) end)
+    File.write!(Upgrade.next(ctx.exe), "the new program")
+    File.write!(Upgrade.trying(ctx.exe), "from=run-A\nto=srv-B\nclaim=1.1\n")
+    serve(ctx, "srv-B", 2 * @part)
+
+    runner(ctx, build: "srv-B")
+    Process.sleep(1_000)
+    # Ended here, the launcher would find its trial and go back.
+    assert File.exists?(Upgrade.trying(ctx.exe))
+    eventually(fn -> File.read!(ctx.exe) == "the new program" end, "the switch")
+  end
+
   test "the new build on trial is acknowledged when it attaches, and becomes the program",
        ctx do
     File.write!(Upgrade.next(ctx.exe), "the new program")

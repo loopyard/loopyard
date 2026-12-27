@@ -249,7 +249,6 @@ defmodule LoopyardRunner.Shell do
   defp typed(stream, conn, owner) do
     case Stream.recv(stream, :infinity) do
       {:ok, bytes} ->
-
         if Keeper.data(conn, bytes) == :ok,
           do: typed(stream, conn, owner),
           else: send(owner, {:ended, :closed})

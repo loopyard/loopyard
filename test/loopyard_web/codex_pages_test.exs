@@ -438,11 +438,12 @@ defmodule LoopyardWeb.CodexPagesTest do
     end
 
     confirm = %{"kind" => "confirm", "what" => "Deploy the build"}
-    propose.("short", Map.put(confirm, "approval_started_at", Loopyard.now() - 1_738_500))
+    # Four and a half seconds left: long enough to be seen on a busy machine.
+    propose.("short", Map.put(confirm, "approval_started_at", Loopyard.now() - 1_735_500))
     eventually(fn -> has_element?(chat, "#proposal-short", "Expires") end)
     [%{generation: generation}] = Agents.summary(id).proposals
     propose.("next", confirm)
-    eventually(fn -> has_element?(chat, "#proposal-next") end)
+    eventually(fn -> has_element?(chat, "#proposal-next") end, "the next", 600)
     assert {:error, _} = Agents.decide(id, "short", true, nil, generation)
     assert [%{ref: "next", generation: next}] = Agents.summary(id).proposals
     assert :ok = Agents.decide(id, "next", true, nil, next)

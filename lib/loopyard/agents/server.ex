@@ -22,6 +22,115 @@ defmodule Loopyard.Agents.Server do
   """
   use GenServer, restart: :transient
 
+  use Loopyard.StateVersion,
+    version: 1,
+    keys: [
+      :id,
+      :stamps,
+      :receipts,
+      :agent,
+      :log,
+      :n,
+      :at,
+      :reader,
+      :transcript,
+      :meter,
+      :proc,
+      :os_pid,
+      :seq,
+      :phase,
+      :online,
+      :away,
+      :requests,
+      :proposals,
+      :told,
+      :integration_down,
+      :tools_connected,
+      :repair,
+      :delayed,
+      :installing,
+      :ahead,
+      :kind,
+      :models,
+      :model_now,
+      :effort_now,
+      :dirty,
+      :flush,
+      :ack,
+      :move,
+      :pause,
+      :interrupt,
+      :stopping,
+      :status,
+      :going,
+      :steps,
+      :activity,
+      :doing,
+      :since,
+      :wait,
+      :trying,
+      :version_now,
+      :proven,
+      :link_dropped,
+      :awaiting,
+      :refetched,
+      :fell_back,
+      :moved_to,
+      :moving,
+      :last_move,
+      :move_wanted
+    ],
+    inner: [
+      move: [
+        :to,
+        :stage,
+        :continue,
+        :refused,
+        :drained,
+        :mid_turn,
+        :interrupted,
+        :background,
+        :ref,
+        :machine,
+        :task,
+        :progress,
+        :times,
+        :placing,
+        :cancelled,
+        :was_running,
+        :failed,
+        :arrival,
+        :settled
+      ],
+      pause: [
+        :why,
+        :resume,
+        :stage,
+        :how,
+        :continue,
+        :interrupted,
+        :background,
+        :can_note,
+        :release,
+        :ref
+      ],
+      last_move: [
+        :id,
+        :to,
+        :to_name,
+        :from_name,
+        :from_path,
+        :to_path,
+        :steps,
+        :outcome,
+        :cancel,
+        :cancelling,
+        :waiting,
+        :hurry
+      ],
+      move_wanted: [:plan, :mode]
+    ]
+
   alias Loopyard.{
     Accounts,
     Agent,
@@ -47,7 +156,7 @@ defmodule Loopyard.Agents.Server do
 
   require Logger
   alias Loopyard.Agents.{Log, Pause}
-  alias Loopyard.Inference.Reader
+  alias Loopyard.Inference.{Reader, Tasks}
 
   @ack_ms 150
   @flush_ms 50
@@ -139,6 +248,8 @@ defmodule Loopyard.Agents.Server do
       pause: Pause.load(agent.paused),
       interrupt: nil,
       stopping: nil,
+      # The first line that came ahead of its turn, and when (`ahead/3`).
+      ahead: nil,
       status: nil,
       # The sub-agents and background commands the screens were last told of.
       going: nil,
@@ -178,7 +289,13 @@ defmodule Loopyard.Agents.Server do
       # onto between turns, so it is moved once per version, never in a loop.
       moved_to: nil,
       # Started again for `moved_to`: says what it came up on once it does.
-      moving: false
+      moving: false,
+      # The last move to another machine, once it is over: what the page
+      # shows of it (its steps, and what happened) until it is put away.
+      last_move: nil,
+      # A move to another machine asked for while its machine was being
+      # updated: begun when the update is over (`%{plan, mode}`).
+      move_wanted: nil
     }
 
     schedule_minute()
@@ -193,13 +310,23 @@ defmodule Loopyard.Agents.Server do
     # Hibernated once loaded: the record read to build this (as much as
     # its whole conversation decoded) is garbage now, and an agent left idle
     # would otherwise keep it in its heap until something next woke it.
-    {:noreply, state |> away() |> reconcile() |> start_wait() |> arm_wait() |> publish(),
+    {:noreply,
+     state |> recover_move() |> away() |> reconcile() |> start_wait() |> arm_wait() |> publish(),
      :hibernate}
   end
 
   # The conversation, the meter and the model Claude last said it is, as the
   # record has them; and the steps of the last few minutes, each in the
   # minute it was taken, so a restart does not empty every row's bars.
+  @doc """
+  What an agent's record holds, as its conversation's items
+  (`Loopyard.Transcript`), read without a server: for an archived agent.
+  """
+  def record_items(id) do
+    {_reader, transcript, _meter, _model, _steps} = replay(Log.read(id))
+    Transcript.list(transcript)
+  end
+
   defp replay(entries) do
     cutoff = minute() - 11
 
@@ -234,6 +361,13 @@ defmodule Loopyard.Agents.Server do
 
   # Make what the runner holds agree with what the record says.
   defp reconcile(%{online: false} = state), do: state
+
+  # To be started after a move, once its machine is there (`stay/2`, `arrive/2`).
+  defp reconcile(%{proc: nil, move: %{stage: :starting, machine: %{}}} = state) do
+    state = start(state)
+    if state.proc == nil, do: %{state | move: nil}, else: state
+  end
+
   defp reconcile(%{proc: nil} = state), do: maybe_start(state)
 
   defp reconcile(%{phase: :starting} = state) do
@@ -276,7 +410,7 @@ defmodule Loopyard.Agents.Server do
 
     with true <- session.token == generation and alive?(state),
          %{task: %{id: id} = task} <- Transcript.get(state.transcript, "t:" <> tool),
-         true <- Loopyard.Inference.Tasks.stoppable?(task, session, state.agent.incarnation),
+         true <- Tasks.stoppable?(task, session, state.agent.incarnation),
          %{tool: ^tool} <- state.reader.open[id],
          {:cancel_task, ^id} = operation <- Session.integrations(state.kind).tasks.cancel(id) do
       {:reply, :ok, ask(state, operation, :stop_task)}
@@ -355,6 +489,13 @@ defmodule Loopyard.Agents.Server do
       when is_binary(note) do
     state = say(state, Protocol.user(note), %{"ly" => "rewound"})
     handle_call({:send, text, images, by}, from, save(state, %{state.agent | rewind_note: nil}))
+  end
+
+  def handle_call({:send, text, images, by}, from, %{agent: %{arrival_note: note}} = state)
+      when is_binary(note) do
+    # Said first, ahead of the message that starts it there.
+    state = say(state, Protocol.user(note), %{"ly" => "arrived"})
+    handle_call({:send, text, images, by}, from, save(state, %{state.agent | arrival_note: nil}))
   end
 
   def handle_call({:send, text, images, by}, _from, state) do
@@ -484,6 +625,25 @@ defmodule Loopyard.Agents.Server do
 
   def handle_call({:auto_approve, on?}, _from, state),
     do: {:reply, :ok, publish(save(state, %{state.agent | auto_approve: on?}), true)}
+
+  def handle_call({:never_ask, on?}, _from, state) do
+    state = save(state, %{state.agent | never_ask: on?})
+
+    # What waits for the person now is answered by it too, as their own
+    # answer: its card is on the page, and closes as one they allowed. (One
+    # the settings allow is never drawn: `Tasks.in_conversation?/1`.)
+    state =
+      if on? and alive?(state) and is_nil(state.move) do
+        for %{kind: :permission, status: :open} = item <- Transcript.list(state.transcript),
+            reduce: state do
+          state -> settled(state, item, %{})
+        end
+      else
+        state
+      end
+
+    {:reply, :ok, publish(state, true)}
+  end
 
   def handle_call({:every_step, on?}, _from, state),
     do: {:reply, :ok, publish(save(state, %{state.agent | every_step: on?}), true)}
@@ -723,6 +883,13 @@ defmodule Loopyard.Agents.Server do
 
   def handle_call(:archive, _from, state) do
     if state.proc, do: send_runner(state, {:stop, state.proc})
+
+    # A move it was on is given up, and leaves nothing.
+    with %{stage: :carrying, machine: %{"id" => id}, task: task} <- state.move do
+      send(task, {:cancel, id})
+      Loopyard.Moves.forget(state.id)
+    end
+
     save(state, %{state.agent | archived: true})
     Loopyard.broadcast("agents", {:agents, :changed})
     # Every page open on it leaves: none is left showing an agent that is gone.
@@ -744,9 +911,9 @@ defmodule Loopyard.Agents.Server do
   end
 
   # Its machine is being brought up to date (`Loopyard.Updates`): come to a
-  # stopping place and hold still (`{:pause, mode}`), then carry on
+  # stopping place and hold still (`{:pause, mode, why}`), then carry on
   # (`:pick_up`). All of it is `Loopyard.Agents.Pause`'s.
-  def handle_call({:pause, mode}, _from, state) do
+  def handle_call({:pause, mode, why}, _from, state) do
     cond do
       state.move != nil ->
         {:reply, {:error, :moving}, state}
@@ -756,7 +923,7 @@ defmodule Loopyard.Agents.Server do
         {:reply, {:ok, Pause.word(state.pause)}, state}
 
       true ->
-        case Pause.begin(pause_look(state), mode) do
+        case Pause.begin(pause_look(state), mode, why) do
           :busy ->
             {:reply, :busy, state}
 
@@ -774,12 +941,19 @@ defmodule Loopyard.Agents.Server do
   def handle_call(:pause_hurry, _from, state), do: {:reply, :ok, state}
 
   def handle_call(:pick_up, _from, %{pause: nil} = state), do: {:reply, :ok, state}
+  # Coming to a stop for a move to another machine: not the update's to pick up.
+  def handle_call(:pick_up, _from, %{pause: %{why: :move}} = state), do: {:reply, :ok, state}
 
   def handle_call(:pick_up, _from, state),
     do: {:reply, :ok, state |> pause_do(Pause.pick_up(state.pause)) |> publish(true)}
 
-  def handle_call({:move, _to, _mode}, _from, %{pause: %{stage: stage}} = state)
-      when stage != :starting,
+  def handle_call(
+        {:move, _to, _mode},
+        _from,
+        %{pause: %{stage: stage} = pause, move: nil} = state
+      )
+      when stage != :starting and not is_map_key(pause, :why)
+      when stage != :starting and :erlang.map_get(:why, pause) != :move,
       do: {:reply, {:error, "Its machine is being updated. Try again in a moment."}, state}
 
   def handle_call({:move, to, mode}, _from, state) do
@@ -792,6 +966,134 @@ defmodule Loopyard.Agents.Server do
       true -> {:reply, :ok, state |> begin_move(to, mode) |> publish(true)}
     end
   end
+
+  # What a move to another machine needs from the conversation: the paths
+  # this agent worked in, and what it has open.
+  def handle_call(:move_facts, _from, state) do
+    start = Agents.full_folder(state.agent)
+
+    ports =
+      for port <- Loopyard.Ports.for_agent(state.id),
+          do: "#{port[:name] || "a port"} (#{port[:port]})"
+
+    facts = %{
+      "touched" => Loopyard.Moves.touched(Transcript.list(state.transcript), start),
+      "ports" => ports
+    }
+
+    {:reply, facts, state}
+  end
+
+  def handle_call({:move_machine, plan, mode}, _from, state) do
+    cond do
+      state.move != nil ->
+        {:reply, {:error, "A move is already under way."}, state}
+
+      state.move_wanted != nil ->
+        {:reply, {:error, "A move is already waiting for its machine's update."}, state}
+
+      plan["agent"] != state.id or plan["from"] != state.agent.machine_id ->
+        {:reply, {:error, "The agent changed since this was worked out. Look again."}, state}
+
+      plan["ok"] != true ->
+        {:reply, {:error, "This move cannot be made as it stands."}, state}
+
+      # Held still while its machine is updated (`Loopyard.Agents.Pause`):
+      # the move waits for that, and begins when it is over.
+      state.pause != nil ->
+        state = %{state | move_wanted: %{plan: plan, mode: mode}, last_move: nil}
+        {:reply, :ok, publish(state, true)}
+
+      Loopyard.Moves.why_not(plan["to"]) != nil ->
+        {:reply,
+         {:error, "#{plan["to_name"]} cannot take it now. #{Loopyard.Moves.why_not(plan["to"])}"},
+         state}
+
+      true ->
+        Loopyard.Moves.keep(state.id, plan, "carrying")
+        state = begin_move(%{state | last_move: nil}, nil, mode, plan)
+        {:reply, :ok, publish(state, true)}
+    end
+  end
+
+  # Not waiting for its note any longer: stopped as it is.
+  def handle_call(
+        :move_hurry,
+        _from,
+        %{move: %{machine: %{}, stage: :finishing}, pause: %{why: :move}} = state
+      ),
+      do: {:reply, :ok, state |> stop_now(3) |> publish(true)}
+
+  def handle_call(:move_hurry, _from, state), do: {:reply, :ok, state}
+
+  # Waiting for its machine's update: it is simply not begun.
+  def handle_call(:move_cancel, _from, %{move: nil, move_wanted: %{plan: plan}} = state) do
+    state =
+      record(
+        %{state | move_wanted: nil},
+        note("move_failed", %{
+          "text" => "The move to #{plan["to_name"]} was cancelled. Nothing was changed."
+        })
+      )
+
+    {:reply, :ok, publish(state, true)}
+  end
+
+  def handle_call(:move_cancel, _from, %{move: %{machine: %{} = plan} = move} = state) do
+    case {move.stage, state.pause} do
+      # Its process is ending: it is started again where it was once that is over.
+      {:finishing, %{stage: :stopping}} ->
+        {:reply, :ok, publish(%{state | move: %{move | cancelled: true}}, true)}
+
+      # Still running where it was: it simply stays.
+      {:finishing, _pause} ->
+        Loopyard.Moves.forget(state.id)
+
+        state =
+          record(
+            %{state | move: nil, last_move: nil, pause: nil},
+            note("move_failed", %{
+              "text" => "The move to #{plan["to_name"]} was cancelled. Nothing was changed."
+            })
+          )
+
+        {:reply, :ok, publish(state, true)}
+
+      # Its process is ending: it is started again where it was once that is over.
+      {:stopping, _pause} ->
+        {:reply, :ok, publish(%{state | move: %{move | cancelled: true}}, true)}
+
+      {:carrying, _pause} ->
+        if move.placing,
+          do:
+            {:reply, {:error, "It is being put in place, which is not stopped half-way."}, state},
+          else:
+            (
+              send(move.task, {:cancel, plan["id"]})
+              {:reply, :ok, publish(%{state | move: %{move | cancelled: true}}, true)}
+            )
+
+      _ ->
+        {:reply, {:error, "It has arrived already."}, state}
+    end
+  end
+
+  def handle_call(:move_cancel, _from, state),
+    do: {:reply, {:error, "No move is under way."}, state}
+
+  # A move that waited for its machine's update could not be made after all.
+  def handle_call({:move_not_begun, to_name, line}, _from, state) do
+    state =
+      record(
+        state,
+        note("move_failed", %{"text" => "It was not moved to #{to_name}: #{line}"})
+      )
+
+    {:reply, :ok, publish(state, true)}
+  end
+
+  def handle_call(:move_seen, _from, state),
+    do: {:reply, :ok, publish(%{state | last_move: nil}, true)}
 
   # --- what the runner says ---
 
@@ -879,6 +1181,20 @@ defmodule Loopyard.Agents.Server do
   end
 
   def handle_cast({:install_failed, _kind, _line}, state), do: {:noreply, state}
+
+  # Ahead of what is here: printed after the link came back and before the
+  # runner heard what to send again. The lines between are on their way, in
+  # order, this one among them; taken now, they would come as old news and
+  # be lost.
+  def handle_cast({:runner, message}, %{proc: proc} = state)
+      when elem(message, 0) in [:output, :exited] and elem(message, 1) == proc and
+             elem(message, 2) > state.seq + 1,
+      do: ahead(message, elem(message, 2), state)
+
+  def handle_cast({:runner, message}, %{proc: proc, ahead: {_, _}} = state)
+      when elem(message, 0) in [:output, :exited] and elem(message, 1) == proc and
+             elem(message, 2) == state.seq + 1,
+      do: handle_cast({:runner, message}, %{state | ahead: nil})
 
   # Rewound while it was working: what it still says on its way out belongs
   # to the part that was taken back, so none of it is kept.
@@ -1372,6 +1688,31 @@ defmodule Loopyard.Agents.Server do
   def handle_info({:stop_timeout, proc}, %{proc: proc, phase: :stopping} = state),
     do: {:noreply, state |> gone() |> publish()}
 
+  # A move to another machine, as it is carried (`Loopyard.Moves.start/2`).
+  def handle_info(
+        {:move_event, id, event},
+        %{move: %{machine: %{"id" => id}, stage: :carrying}} = state
+      ) do
+    state =
+      case event do
+        {:progress, progress} -> carried(state, progress)
+        {:done, result} -> arrive(state, result)
+        {:failed, line} -> stay(state, line)
+      end
+
+    {:noreply, publish(state, true)}
+  end
+
+  # The process carrying it ended without a word: as if it had failed.
+  def handle_info(
+        {:DOWN, _ref, :process, pid, reason},
+        %{move: %{task: pid, stage: :carrying, machine: plan}} = state
+      )
+      when reason != :normal do
+    Loopyard.Moves.put_back(plan)
+    {:noreply, state |> stay("It stopped unexpectedly on the way.") |> publish(true)}
+  end
+
   def handle_info({:pause_timeout, ref}, %{pause: %{ref: ref, stage: :stopping}} = state),
     do: {:noreply, state |> gone() |> publish()}
 
@@ -1709,7 +2050,7 @@ defmodule Loopyard.Agents.Server do
           else:
             tell(state, Protocol.deny(rid, "This session cannot display questions. Ask in chat."))
 
-      %{kind: :permission, status: :open, messaging: nil, safety: false} = item ->
+      %{kind: :permission, status: :open} = item ->
         settled(state, item)
 
       _ ->
@@ -1729,10 +2070,33 @@ defmodule Loopyard.Agents.Server do
   # and measuring, and what the person said to always allow or refuse. Live
   # only (replay never calls this), and written into the record as the
   # settings' answer, so the conversation read again shows what happened then.
-  defp settled(state, item) do
-    case Loopyard.AgentSettings.decide(kind(state), item.tool, item.input) do
+  #
+  # A message to another agent is the person's to send, whatever is set.
+  # Claude Code's own safety check is too, unless this agent never asks: then
+  # it is answered as it is where the machine's settings bypass permissions
+  # (`Loopyard.Claude.Approvals`).
+  defp settled(state, item, by \\ %{"ly" => "settings"})
+
+  defp settled(state, %{messaging: module}, _by) when not is_nil(module), do: state
+
+  defp settled(state, item, by) do
+    never_ask? = never_ask?(state, item)
+
+    if item[:safety] == true and not never_ask?,
+      do: state,
+      else: by_settings(state, item, never_ask?, by)
+  end
+
+  # A session put in Plan mode keeps to it: leaving the plan is asked.
+  defp never_ask?(state, item),
+    do:
+      state.agent.never_ask == true and item.tool != "ExitPlanMode" and
+        state.reader.capabilities["permission"] != "plan"
+
+  defp by_settings(state, item, never_ask?, by) do
+    case Loopyard.AgentSettings.decide(kind(state), item.tool, item.input, never_ask?) do
       :allow ->
-        tell(state, Protocol.allow(item.request_id, item.input), %{"ly" => "settings"})
+        tell(state, Protocol.allow(item.request_id, item.input), by)
 
       :refuse ->
         tell(
@@ -2023,7 +2387,7 @@ defmodule Loopyard.Agents.Server do
   # What people said while no process was up (the reader's `pending`) goes to
   # the one that now is, oldest first.
   defp flush_queue(%{move: %{stage: stage}} = state)
-       when stage in [:draining, :interrupting, :stopping], do: state
+       when stage in [:draining, :interrupting, :finishing, :stopping, :carrying], do: state
 
   defp flush_queue(%{pause: %{stage: stage}} = state) when stage != :starting, do: state
 
@@ -2141,6 +2505,11 @@ defmodule Loopyard.Agents.Server do
         "Moving from #{name} #{running} to #{to}, the version every machine runs, between turns. " <>
           "The conversation carries on."
 
+      Logger.info(
+        "agents: #{state.id} moves between turns from #{name} #{running} to #{to}, " <>
+          "the version every machine runs"
+      )
+
       %{state | moved_to: to, moving: true}
       |> record(note("harness", %{"text" => text, "from" => running, "to" => to}))
       |> stop_process(:fleet)
@@ -2199,6 +2568,28 @@ defmodule Loopyard.Agents.Server do
     %{state | phase: :stopping, stopping: reason}
   end
 
+  # What the runner holds is asked for again from the last line here, and
+  # starts at or before the first that was ahead. If it does not follow the
+  # last one here even so, the runner let go of some itself (it holds only
+  # so much), and what is there is taken. Not come in a while: asked again.
+  @ahead_ms 5_000
+
+  defp ahead(message, seq, state) do
+    now = System.monotonic_time(:millisecond)
+
+    case state.ahead do
+      {first, _at} when seq <= first ->
+        handle_cast({:runner, message}, %{state | ahead: nil, seq: seq - 1})
+
+      {_first, at} when now - at < @ahead_ms ->
+        {:noreply, state}
+
+      _ ->
+        send_runner(state, {:resume, state.proc, state.seq})
+        {:noreply, %{state | ahead: {seq, now}}}
+    end
+  end
+
   defp maybe_start(%{proc: nil, phase: :idle, move: nil, pause: nil} = state),
     do: if(map_size(state.reader.pending) > 0, do: start(state), else: state)
 
@@ -2221,6 +2612,7 @@ defmodule Loopyard.Agents.Server do
             delayed: nil,
             installing: nil,
             seq: 0,
+            ahead: nil,
             os_pid: nil,
             phase: :starting,
             proven: false,
@@ -2641,7 +3033,7 @@ defmodule Loopyard.Agents.Server do
         start(save(state, %{state.agent | session_id: nil, resume_at: nil}))
 
       why == "move" ->
-        state |> record(note("exited", %{"why" => why, "status" => status})) |> switch_account()
+        state |> record(note("exited", %{"why" => why, "status" => status})) |> after_stop()
 
       true ->
         state =
@@ -2702,7 +3094,10 @@ defmodule Loopyard.Agents.Server do
 
   # --- moving to another account ---
 
-  defp begin_move(state, to, mode) do
+  # `plan` is given for a move to another machine (`Loopyard.Moves`): the
+  # same steps up to the stop, then its folder is carried instead of its
+  # account changed (`after_stop/2`).
+  defp begin_move(state, to, mode, plan \\ nil) do
     move = %{
       to: to,
       stage: nil,
@@ -2712,7 +3107,20 @@ defmodule Loopyard.Agents.Server do
       mid_turn: state.phase == :working,
       interrupted: [],
       background: [],
-      ref: make_ref()
+      ref: make_ref(),
+      machine: plan,
+      # For a move to another machine: the process carrying it, how far
+      # that has got, when each step began and ended, and what was asked
+      # of it meanwhile.
+      task: nil,
+      progress: nil,
+      times: %{},
+      placing: false,
+      cancelled: false,
+      was_running: state.proc != nil,
+      failed: false,
+      arrival: nil,
+      settled: false
     }
 
     out? = Accounts.out?(Accounts.get(state.agent.account_id))
@@ -2720,13 +3128,21 @@ defmodule Loopyard.Agents.Server do
     cond do
       state.proc == nil ->
         # Nothing is running: the next start simply uses the other account.
-        switch_account(%{state | move: %{move | stage: :stopping}}, false)
+        after_stop(%{state | move: %{move | stage: :stopping}}, false)
+
+      # To another machine: it comes to its stopping place the way it does
+      # for an update of its machine (`Loopyard.Agents.Pause`).
+      plan != nil ->
+        finish_for_move(%{state | move: move}, mode)
 
       state.phase == :working and mode == :drain and not out? and state.online ->
         # Interrupt, so Claude can be asked something now rather than whenever
         # the current turn would have ended.
         state
-        |> timed(%{move | stage: :interrupting, continue: true}, @interrupt_ms)
+        |> timed(
+          step(%{move | stage: :interrupting, continue: true}, "finish", :live),
+          @interrupt_ms
+        )
         |> ask(:interrupt, :interrupt)
 
       true ->
@@ -2741,11 +3157,54 @@ defmodule Loopyard.Agents.Server do
     end
   end
 
-  defp drain(state),
-    do:
-      state
-      |> timed(%{state.move | stage: :draining}, @drain_ms)
-      |> say(Protocol.user(Handoff.drain_prompt()), %{"ly" => "drain"})
+  # "Finishing up" of a move to another machine is the drain an update of
+  # the machine uses, and no other: the turn given a while to finish by
+  # itself (then nothing is cut and nothing said), what it left going
+  # given a while, and only then the interrupt and the note, each wait
+  # bounded, then the stop. The pause is marked as the move's (`why`), so
+  # what it says and keeps is the move's (`pause_effect/2`), and once the
+  # process has ended the move goes on (`pause_ended/2`).
+  defp finish_for_move(state, mode) do
+    look = %{pause_look(state) | proc?: true, waiting?: false}
+    # Stop now: it is not asked for a note, nor waited for.
+    look = if mode == :drain, do: look, else: %{look | can_note?: false, going?: false}
+    {pause, effects} = Pause.begin(look, :hand)
+    # A turn the account refused at its limit is still owed an answer.
+    refused? = state.reader.limited != nil
+
+    move = %{
+      state.move
+      | stage: :finishing,
+        continue: pause.continue or refused?,
+        refused: refused?
+    }
+
+    # Between turns with nothing going there is nothing to finish.
+    move = if pause.stage == :stopping, do: move, else: step(move, "finish", :live)
+    pause_do(%{state | move: move}, {Map.put(pause, :why, :move), effects})
+  end
+
+  # Whether it is coming to a stop for a move, not for an update.
+  defp move_pause?(state), do: match?(%{why: :move}, state.pause)
+
+  # "Stop now": each wait is treated as over until the stop is asked for.
+  defp stop_now(%{pause: %{stage: :stopping}} = state, _left), do: state
+  defp stop_now(state, 0), do: state
+
+  defp stop_now(%{pause: %{} = pause} = state, left),
+    do: state |> pause_do(Pause.timeout(pause)) |> stop_now(left - 1)
+
+  defp stop_now(state, _left), do: state
+
+  # The one place an agent is asked to come to a stopping place before a
+  # move to another account.
+  defp drain(state) do
+    to = if state.move.machine, do: :machine, else: :account
+
+    state
+    |> timed(%{state.move | stage: :draining}, @drain_ms)
+    |> say(Protocol.user(Handoff.drain_prompt(to)), %{"ly" => "drain"})
+  end
 
   defp stop_for_move(state) do
     send_runner(state, {:stop, state.proc})
@@ -2757,8 +3216,437 @@ defmodule Loopyard.Agents.Server do
         background: Reader.background(state.reader)
     }
 
+    move = move |> step("finish", :done) |> step("stop", :live)
     timed(%{state | phase: :stopping}, move, @stop_ms)
   end
+
+  # The old process is gone, or there was none: on to the other account,
+  # or the other machine.
+  defp after_stop(state, restart? \\ true)
+
+  defp after_stop(%{move: %{machine: nil}} = state, restart?), do: switch_account(state, restart?)
+
+  defp after_stop(%{move: %{machine: plan, cancelled: true}} = state, _restart?),
+    do: stay(state, "Cancelled before anything was sent to #{plan["to_name"]}.")
+
+  defp after_stop(%{move: %{machine: plan} = move} = state, _restart?) do
+    move = move |> step("stop", :done) |> step("pack", :live)
+    # From here a restart of this server goes on with it (`recover_move/1`).
+    Loopyard.Moves.keep(state.id, Map.put(plan, "stopped", stopped(move)), "carrying")
+    carry_on(%{state | move: move})
+  end
+
+  defp carry_on(%{move: move} = state) do
+    task = Loopyard.Moves.start(move.machine, self())
+    Process.monitor(task)
+    %{state | move: %{move | stage: :carrying, task: task}}
+  end
+
+  # What a move has to know, once its agent has ended, to start it again on
+  # either machine: kept with the plan, and read back by `resumed/1`.
+  @stopped ~w(was_running continue mid_turn drained refused interrupted background)a
+
+  defp stopped(move) do
+    move
+    |> Map.take(@stopped)
+    |> Map.put(:times, Map.new(move.times, fn {id, {from, to}} -> {id, [from, to]} end))
+  end
+
+  defp resumed(stopped) do
+    times = Map.new(stopped["times"], fn {id, [from, to]} -> {id, {from, to}} end)
+    kept = Map.new(@stopped, &{&1, stopped[Atom.to_string(&1)]})
+    blank_move() |> Map.merge(kept) |> Map.put(:times, times)
+  end
+
+  # When a step of a move to another machine began and ended.
+  defp step(%{machine: nil} = move, _id, _how), do: move
+
+  defp step(move, id, :live),
+    do: %{move | times: Map.put_new(move.times, id, {Loopyard.now(), nil})}
+
+  defp step(move, id, :done) do
+    case move.times[id] do
+      {from, nil} -> %{move | times: Map.put(move.times, id, {from, Loopyard.now()})}
+      _ -> move
+    end
+  end
+
+  # How far the carrying has got: each step is live or done as the two
+  # machines say, never by a clock.
+  defp carried(%{move: move} = state, progress) do
+    last? = progress["unit"] == progress["units"]
+    at = progress["at"]
+    sent? = progress["send"]["bytes"] > 0
+    done? = fn key -> last? and progress[key]["done"] == true end
+
+    marks = [
+      {"pack", :live, true},
+      {"send", :live, sent?},
+      {"unpack", :live, sent?},
+      {"pack", :done, done?.("pack")},
+      {"send", :done, done?.("send")},
+      {"unpack", :done, last? and at in ["checking", "placing", "placed"]},
+      {"check", :live, last? and at in ["checking", "placing", "placed"]},
+      {"check", :done, last? and at in ["placing", "placed"]},
+      {"place", :live, last? and at in ["placing", "placed"]},
+      {"place", :done, last? and at == "placed"}
+    ]
+
+    move =
+      Enum.reduce(marks, move, fn {id, how, on?}, m -> if on?, do: step(m, id, how), else: m end)
+
+    # Waiting for a machine that dropped, it may still be cancelled.
+    placing = last? and at in ["placing", "placed"] and not is_map_key(progress, "paused")
+    %{state | move: %{move | progress: progress, placing: placing}}
+  end
+
+  # Everything is on the new machine: the agent is that machine's now.
+  defp arrive(%{move: %{machine: plan} = move} = state, result) do
+    # From here a restart finishes the move, where before it put it back.
+    Loopyard.Moves.keep(state.id, Map.put(plan, "result", result), "placed")
+    restart? = move.was_running
+    agent = state.agent
+    resumed? = result["resumed"] == true and agent.session_id != nil
+
+    how =
+      cond do
+        move.drained -> :drained
+        move.mid_turn -> :cut
+        true -> :between
+      end
+
+    arrival = fn how ->
+      Handoff.arrival_prompt(
+        how,
+        plan["from_name"],
+        plan["to_name"],
+        agent.folder,
+        result["folder"],
+        move.interrupted,
+        move.background
+      )
+    end
+
+    agent = %{
+      agent
+      | machine_id: plan["to"],
+        folder: result["folder"],
+        session_id: if(resumed?, do: agent.session_id),
+        resume_at: if(resumed?, do: agent.resume_at),
+        # Nothing was running: it is told with the message that starts it there.
+        arrival_note: if(restart? and move.continue, do: nil, else: arrival.(:idle))
+    }
+
+    picked_up =
+      cond do
+        agent.session_id == nil and state.agent.session_id == nil ->
+          ""
+
+        resumed? ->
+          " Its session came along, so it picks up where it was."
+
+        true ->
+          " Its session's record was not found on #{plan["from_name"]}, so it starts fresh from its notes."
+      end
+
+    extra =
+      [
+        if(result["left"] != [], do: "Not carried: #{Enum.join(result["left"], ", ")}."),
+        for(
+          %{"kept" => kept, "arrived" => arrived} <- result["beside"],
+          do: "#{kept} was there already and differs: the one that came is #{arrived}."
+        )
+      ]
+      |> List.flatten()
+      |> Enum.reject(&is_nil/1)
+      |> Enum.map_join(&(" " <> &1))
+
+    detail =
+      "From #{plan["from_name"]}, #{plan["from_folder"]}, to #{result["folder"]}: " <>
+        "#{Loopyard.Moves.size(result["bytes"])} in #{result["files"]} files, checked as it arrived." <>
+        picked_up <>
+        extra <>
+        " The folder on #{plan["from_name"]} is still there, as it was."
+
+    state =
+      state
+      |> save(agent)
+      |> Map.put(:online, Machines.attached?(plan["to"]))
+      |> record(
+        note("moved_machine", %{
+          "from" => plan["from"],
+          "to" => plan["to"],
+          "to_name" => plan["to_name"],
+          "detail" => detail
+        })
+      )
+
+    Loopyard.Moves.forget(state.id)
+    Loopyard.Moves.settle(plan["to"], plan["id"])
+    Loopyard.broadcast("agents", {:agents, :changed})
+    move = step(move, "place", :done)
+
+    if restart? and move.continue do
+      move = step(move, "start", :live)
+      state = start(%{state | move: %{move | stage: :starting, arrival: arrival.(how)}})
+
+      if state.proc == nil and state.online,
+        do: %{state | move: nil, last_move: move_view(%{state | move: move}, :done)},
+        else: state
+    else
+      maybe_start(%{state | move: nil, last_move: move_view(%{state | move: move}, :done)})
+    end
+  end
+
+  # The move did not happen: said calmly, and the agent is where it was,
+  # running again if it was working when it was stopped for this.
+  defp stay(%{move: %{machine: plan} = move} = state, line) do
+    Loopyard.Moves.forget(state.id)
+    from = plan["from_name"]
+
+    text =
+      if move.cancelled or line == "Cancelled.",
+        do:
+          "The move to #{plan["to_name"]} was cancelled. Everything was put back: it is still on #{from}, as it was.",
+        else:
+          "It was not moved to #{plan["to_name"]}: #{line} Everything was put back: " <>
+            "it is still on #{from}, as it was." <>
+            Loopyard.Moves.kept_line(state.id, plan["to_name"])
+
+    view = move_view(state, {:failed, text})
+    state = record(%{state | last_move: view}, note("move_failed", %{"text" => text}))
+
+    if move.was_running and move.continue do
+      # Its machine may be the one that is away: started when it is back.
+      state = start(%{state | move: %{move | stage: :starting, failed: true, machine: plan}})
+      if state.proc == nil and state.online, do: %{state | move: nil}, else: state
+    else
+      maybe_start(%{state | move: nil})
+    end
+  end
+
+  # A move that was under way when this server last stopped: one that had
+  # put everything in place is finished, and one whose agent had ended for it
+  # goes on. One that had not come so far had changed nothing.
+  defp recover_move(state) do
+    case Loopyard.Moves.kept(state.id) do
+      {%{"result" => %{} = result, "from" => from} = plan, "placed"}
+      when from == state.agent.machine_id ->
+        move = %{blank_move() | machine: plan, was_running: false}
+        arrive(%{state | move: move}, result)
+
+      {%{"stopped" => %{} = stopped, "from" => from} = plan, "carrying"}
+      when from == state.agent.machine_id and state.proc == nil ->
+        move = %{resumed(stopped) | machine: Map.delete(plan, "stopped")}
+        carry_on(%{state | move: move})
+
+      {plan, _stage} ->
+        Loopyard.Moves.forget(state.id)
+
+        if plan["from"] == state.agent.machine_id do
+          text =
+            "The move to #{plan["to_name"]} stopped when Loopyard restarted. " <>
+              "Everything was put back: it is still on #{plan["from_name"]}, as it was."
+
+          # Its page says so too, where the steps were.
+          view = move_view(%{state | move: %{blank_move() | machine: plan}}, {:failed, text})
+          record(%{state | last_move: view}, note("move_failed", %{"text" => text}))
+        else
+          state
+        end
+
+      nil ->
+        state
+    end
+  end
+
+  defp blank_move,
+    do: %{
+      to: nil,
+      stage: :carrying,
+      continue: false,
+      refused: false,
+      drained: false,
+      mid_turn: false,
+      interrupted: [],
+      background: [],
+      ref: make_ref(),
+      machine: nil,
+      task: nil,
+      progress: nil,
+      times: %{},
+      placing: false,
+      cancelled: false,
+      was_running: false,
+      failed: false,
+      arrival: nil,
+      settled: false
+    }
+
+  @steps [
+    {"finish", "Finishing up"},
+    {"stop", "Stopped"},
+    {"pack", "Packing"},
+    {"send", "Sending"},
+    {"unpack", "Unpacking"},
+    {"check", "Checking"},
+    {"place", "Putting in place"},
+    {"start", "Starting"}
+  ]
+
+  # What a page shows of a move to another machine: its steps, each not
+  # yet reached, live, done (with how long it took), failed (the first one
+  # that did not finish) or stopped (under way when the move ended).
+  defp move_view(%{move: %{machine: %{} = plan} = move}, outcome) do
+    now = Loopyard.now()
+    live = for {id, {_from, nil}} <- move.times, do: id
+
+    failed =
+      if match?({:failed, _}, outcome),
+        do: Enum.find(Enum.map(@steps, &elem(&1, 0)), &(&1 in live))
+
+    steps =
+      for {{id, label}, n} <- Enum.with_index(@steps, 1) do
+        {state, took} =
+          case move.times[id] do
+            {from, to} when is_integer(to) -> {:done, to - from}
+            {_from, nil} when id == failed -> {:failed, nil}
+            {from, nil} when outcome == :going -> {:live, now - from}
+            {_from, nil} when outcome == :done -> {:done, nil}
+            # Under way when the move ended: it did not finish.
+            {_from, nil} -> {:stopped, nil}
+            nil -> {if(outcome == :going, do: :todo, else: :skipped), nil}
+          end
+
+        %{
+          id: id,
+          n: n,
+          label: step_label(id, label, plan),
+          state: state,
+          took: took,
+          # A move that ended early never got to starting anything.
+          detail:
+            if(id == "start" and state == :skipped and outcome != :done,
+              do: nil,
+              else: step_detail(id, move, plan, state)
+            )
+        }
+      end
+
+    %{
+      id: plan["id"],
+      to: plan["to"],
+      to_name: plan["to_name"],
+      from_name: plan["from_name"],
+      from_path: plan["from_path"],
+      to_path: plan["to_path"],
+      steps: steps,
+      outcome: outcome,
+      cancel:
+        outcome == :going and not move.placing and not move.cancelled and move.stage != :starting,
+      cancelling: move.cancelled,
+      waiting: nil,
+      hurry: outcome == :going and move.stage == :finishing and not move.settled
+    }
+  end
+
+  # A move that waits for its machine's update: nothing has begun.
+  defp waiting_view(%{plan: plan}) do
+    %{
+      id: plan["id"],
+      to: plan["to"],
+      to_name: plan["to_name"],
+      from_name: plan["from_name"],
+      from_path: plan["from_path"],
+      to_path: plan["to_path"],
+      steps:
+        for {{id, label}, n} <- Enum.with_index(@steps, 1) do
+          %{
+            id: id,
+            n: n,
+            label: step_label(id, label, plan),
+            state: :todo,
+            took: nil,
+            detail: nil
+          }
+        end,
+      outcome: :going,
+      waiting:
+        "#{plan["from_name"]} is being updated. The move begins by itself when that is done.",
+      cancel: true,
+      cancelling: false,
+      hurry: false
+    }
+  end
+
+  defp step_label("pack", label, plan), do: "#{label} on #{plan["from_name"]}"
+
+  defp step_label(id, label, plan) when id in ["unpack", "start"],
+    do: "#{label} on #{plan["to_name"]}"
+
+  defp step_label(_id, label, _plan), do: label
+
+  defp step_detail("finish", _move, _plan, :live),
+    do: "The agent is coming to a stopping place and noting where it is."
+
+  defp step_detail("finish", _move, _plan, :skipped), do: "It was not working."
+  defp step_detail("stop", %{was_running: false}, _plan, _state), do: "Nothing was running."
+
+  defp step_detail("stop", _move, plan, :done) do
+    case plan["ports"] do
+      [] -> "The agent ended."
+      ports -> "The agent and its dev servers ended: #{Enum.join(ports, ", ")}."
+    end
+  end
+
+  defp step_detail(id, %{progress: %{} = p}, _plan, state)
+       when state in [:live, :done, :failed, :stopped] do
+    size = &Loopyard.Moves.size/1
+    waits = if state == :live and id == waiting_step(p), do: waits_for(p["paused"])
+    part = if p["units"] > 1, do: " (part #{p["unit"]} of #{p["units"]})", else: ""
+
+    case id do
+      _ when is_binary(waits) ->
+        waits
+
+      "pack" ->
+        case p["pack"] do
+          %{"listed" => n} when is_integer(n) -> "#{n} files listed#{part}"
+          pack -> "#{size.(pack["bytes"])} of #{size.(p["of"])}, #{pack["files"]} files#{part}"
+        end
+
+      "send" ->
+        rate = p["send"]["rate"]
+
+        "#{size.(p["send"]["bytes"])} sent, compressed" <>
+          if(state == :live and rate > 0, do: ", #{size.(rate)} a second", else: "")
+
+      "unpack" ->
+        "#{size.(p["unpack"]["bytes"])} of #{size.(p["of"])}, #{p["unpack"]["files"]} files"
+
+      "check" ->
+        "Every file against the list made before it was sent."
+
+      _ ->
+        nil
+    end
+  end
+
+  defp step_detail("start", _move, _plan, :skipped), do: "It starts there with the next message."
+
+  defp step_detail(_id, _move, _plan, _state), do: nil
+
+  # Which step says that a machine is waited for: the one that cannot go on
+  # without it.
+  defp waiting_step(%{"at" => at}) when at in ["placing", "placed"], do: "place"
+  defp waiting_step(%{"send" => %{"done" => true}}), do: "unpack"
+  defp waiting_step(%{"send" => %{"bytes" => bytes}}) when bytes > 0, do: "send"
+  defp waiting_step(_progress), do: "pack"
+
+  defp waits_for([_ | _] = names),
+    do: "Waiting for #{Enum.join(names, " and ")}. It goes on from here by itself."
+
+  defp waits_for(_none), do: nil
 
   defp timed(state, move, ms) do
     move = %{move | ref: make_ref()}
@@ -2768,7 +3656,7 @@ defmodule Loopyard.Agents.Server do
 
   # The old process is gone (or there was none): change the account, say so in
   # the record, and start again on it.
-  defp switch_account(state, restart? \\ true) do
+  defp switch_account(state, restart?) do
     move = state.move
     from = state.agent.account_id
 
@@ -2814,6 +3702,22 @@ defmodule Loopyard.Agents.Server do
     end
   end
 
+  # Back up where it was, after a move to another machine did not happen.
+  defp moved_and_started(%{move: %{stage: :starting, failed: true, machine: plan} = move} = state) do
+    say(
+      %{state | move: nil},
+      Protocol.user(Handoff.stayed_prompt(plan["to_name"], move.drained)),
+      %{"ly" => "continue"}
+    )
+  end
+
+  # Up on the other machine: told where it is, and to check what it needs.
+  defp moved_and_started(%{move: %{stage: :starting, machine: %{}} = move} = state) do
+    move = step(move, "start", :done)
+    state = %{state | move: nil, last_move: move_view(%{state | move: move}, :done)}
+    say(state, Protocol.user(move.arrival), %{"ly" => "arrived"})
+  end
+
   defp moved_and_started(%{move: %{stage: :starting} = move} = state) do
     state = %{state | move: nil}
 
@@ -2857,20 +3761,62 @@ defmodule Loopyard.Agents.Server do
   # It waits on the person for something that stays when its machine's
   # runner stops (a question or an approval of its own, not a proposal the
   # runner holds): left as it is rather than interrupted.
+  # One being moved to another machine is never left: its process cannot
+  # go along.
   defp pause_leave?(state),
-    do: alive?(state) and MapSet.size(state.reader.asks) > 0 and state.proposals == %{}
+    do:
+      not move_pause?(state) and alive?(state) and MapSet.size(state.reader.asks) > 0 and
+        state.proposals == %{}
 
   # Carry out what `Pause` answered: the pause as it is now, and its effects.
   defp pause_do(state, {pause, effects}) do
-    Enum.reduce(effects, %{state | pause: pause}, &pause_effect/2)
+    effects |> Enum.reduce(%{state | pause: pause}, &pause_effect/2) |> move_wanted()
   end
 
-  defp pause_effect(:interrupt, state), do: ask(state, :interrupt, :interrupt)
+  # The update is over, and a move was asked for meanwhile: it is worked
+  # out again as things are now, and begun (`Loopyard.Agents.move_waited/3`).
+  defp move_wanted(%{pause: nil, move: nil, move_wanted: %{plan: plan, mode: mode}} = state) do
+    id = state.id
+    Task.start(fn -> Loopyard.Agents.move_waited(id, plan, mode) end)
+    %{state | move_wanted: nil}
+  end
+
+  defp move_wanted(state), do: state
+
+  # What the drain asks of an agent that is being moved to another
+  # machine: the same steps, in the move's words, and nothing kept with
+  # the agent (a server started again puts the move back).
+  defp pause_effect(:say_note, %{pause: %{why: :move}} = state),
+    do: say(state, Protocol.user(Handoff.drain_prompt(:machine)), %{"ly" => "drain"})
+
+  defp pause_effect({:note, _text}, %{pause: %{why: :move}} = state), do: state
+  defp pause_effect(:keep, %{pause: %{why: :move}} = state), do: state
+
+  defp pause_effect(:stop, %{pause: %{why: :move}, move: %{} = move} = state) do
+    pause =
+      Pause.running(
+        state.pause,
+        Map.values(state.reader.running),
+        Reader.background(state.reader)
+      )
+
+    send_runner(state, {:stop, state.proc})
+    move = %{move | settled: true} |> step("finish", :done) |> step("stop", :live)
+    %{state | phase: :stopping, pause: pause, move: move}
+  end
+
+  defp pause_effect(:interrupt, state),
+    do: state |> pause_sub_agents() |> ask(:interrupt, :interrupt)
 
   defp pause_effect(:say_note, state),
-    do: say(state, Protocol.user(Handoff.update_drain_prompt()), %{"ly" => "update_drain"})
+    do:
+      state
+      |> pause_sub_agents()
+      |> say(Protocol.user(Handoff.update_drain_prompt()), %{"ly" => "update_drain"})
 
   defp pause_effect(:stop, state) do
+    state = pause_sub_agents(state)
+
     pause =
       Pause.running(
         state.pause,
@@ -2910,16 +3856,64 @@ defmodule Loopyard.Agents.Server do
   defp pause_effect(:flush, state),
     do: if(alive?(state) and state.phase == :ready, do: flush_queue(state), else: state)
 
-  defp pause_effect({:say_continue, how, interrupted, background}, state) do
+  defp pause_effect({:say_continue, how, interrupted, background, resume}, state) do
+    # Only a session that is resumed still knows its sub-agents.
+    resume = if is_binary(state.agent.session_id), do: resume, else: []
+
+    words =
+      Tasks.resume_words(state.kind, Enum.map(resume, &%{id: &1["id"], name: &1["name"]}))
+
     say(
       state,
-      Protocol.user(Handoff.update_continue_prompt(how, interrupted, background)),
+      Protocol.user(Handoff.update_continue_prompt(how, interrupted, background, words)),
       %{"ly" => "update_continue"}
     )
   end
 
+  # The agent's own sub-agents that end with its process, seen before each
+  # thing that ends them (an interrupt, the note, the stop), without those
+  # that finished meanwhile. One a sub-agent started is that one's to ask.
+  defp pause_sub_agents(state) do
+    seen =
+      for %{agent: true, by: nil, tool: tool} = task when is_binary(tool) <-
+            Reader.work(state.reader),
+          do: %{"id" => task.id, "name" => task.name, "tool" => tool}
+
+    tasks =
+      (state.pause.resume ++ seen)
+      |> Enum.uniq_by(& &1["id"])
+      |> Enum.reject(fn %{"tool" => tool} ->
+        match?(
+          %{task: %{status: "completed"}},
+          Transcript.get(state.transcript, "t:" <> tool)
+        )
+      end)
+
+    %{state | pause: Pause.resumes(state.pause, tasks)}
+  end
+
   # The process of an agent being drained has ended: it is held (or, when
   # the update was given up on meanwhile, started again at once).
+  # Coming to a stop for a move to another machine: the move goes on
+  # with what the drain found out.
+  defp pause_ended(%{pause: %{why: :move} = pause, move: %{machine: %{}} = move} = state, status) do
+    {held, _effects} = Pause.ended(%{pause | release: false})
+
+    move = %{
+      move
+      | stage: :stopping,
+        drained: held.how == :noted,
+        continue: held.continue or move.refused,
+        interrupted: held.interrupted,
+        background: held.background
+    }
+
+    %{state | pause: nil, move: move}
+    |> retire_process()
+    |> record(note("exited", %{"why" => "move", "status" => status}))
+    |> after_stop()
+  end
+
   defp pause_ended(state, status) do
     pause = state.pause
 
@@ -3000,7 +3994,14 @@ defmodule Loopyard.Agents.Server do
       # What each finished turn cost, newest first (`Loopyard.Inference.Reader`).
       spent: spent_now(state),
       going: Reader.going(state.reader),
-      proposals: proposals(state)
+      proposals: proposals(state),
+      # A move to another machine: under way, or the last one, over.
+      move:
+        cond do
+          match?(%{machine: %{}, failed: false}, state.move) -> move_view(state, :going)
+          state.move == nil and state.move_wanted != nil -> waiting_view(state.move_wanted)
+          true -> state.last_move
+        end
     }
 
   defp expire_proposal(state, proc, ref) do
@@ -3060,12 +4061,14 @@ defmodule Loopyard.Agents.Server do
       online: state.online,
       settling: settling?(state),
       moving: state.move && state.move.to,
+      # The machine it is being carried to, while it is.
+      moving_machine: state.move && state.move.machine && state.move.machine["to"],
       # Held still for an update of its machine: `:draining`, `:held`,
       # `:starting`, or nil.
-      update: Pause.word(state.pause),
+      update: if(move_pause?(state), do: nil, else: Pause.word(state.pause)),
       # Its turn (or what it left going) is being let finish first: Stop
       # now would skip that.
-      finishing: Pause.waiting?(state.pause),
+      finishing: not move_pause?(state) and Pause.waiting?(state.pause),
       # The version its coding agent says it runs, once it has.
       version: state.version_now || state.reader.said_version,
       at: state.at,
@@ -3075,6 +4078,9 @@ defmodule Loopyard.Agents.Server do
       # What is going on now, counted: sub-agents and background commands.
       agents: Enum.count(Reader.going(state.reader), & &1.agent),
       commands: Enum.count(Reader.going(state.reader), &(not &1.agent)),
+      # The same by name, and since when: what a stop of it would cut
+      # (`Loopyard.Updates.Machine.plan/1`).
+      work: Reader.work(state.reader),
       activity: state.activity,
       interrupt: if(is_reference(state.interrupt), do: :pending, else: state.interrupt),
       doing: state.phase == :working && state.doing,

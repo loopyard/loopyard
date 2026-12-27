@@ -24,6 +24,7 @@ defmodule Loopyard.Harnesses do
   Machines page (`standing/2`).
   """
   use GenServer
+  use Loopyard.StateVersion, version: 1, keys: [:every, :checking]
   require Logger
 
   alias Loopyard.{AgentVersions, Installs, Machines}

@@ -20,7 +20,8 @@ defmodule Loopyard.Claude.Tasks do
            tool: r.tasks[id],
            description: task["description"] || "a background task",
            agent: task["task_type"] != "local_bash",
-           background: true
+           background: true,
+           at: r.at
          }}
       end
 
@@ -61,6 +62,15 @@ defmodule Loopyard.Claude.Tasks do
 
   def read(r, m), do: Tasks.lifecycle(r, m)
   def cancel(id) when is_binary(id), do: {:cancel_task, id}
+
+  # Claude Code keeps a sub-agent's own transcript with the session, so in a
+  # session resumed by a new process a message to its id has it go on.
+  def resume(tasks) do
+    "These sub-agents can go on from where they were: " <>
+      Enum.map_join(tasks, "; ", &"#{&1.name} (agent id #{&1.id})") <>
+      ". For each the work still needs, call SendMessage with its agent id as `to`, and ask it " <>
+      "to check where it was and carry on, rather than starting a new one."
+  end
 
   def related?(%{kind: :tool, input: %{} = input}, %{id: id}) when is_binary(id),
     do: id in [input["task_id"], input["bash_id"], input["shell_id"]]

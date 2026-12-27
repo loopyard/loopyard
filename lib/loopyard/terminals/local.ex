@@ -22,8 +22,10 @@ defmodule Loopyard.Terminals.Local do
       what to say.
   """
   use GenServer
+  use Loopyard.StateVersion, version: 1, keys: [:listener, :path]
   require Logger
 
+  alias Loopyard.Deploy.Loop
   alias Loopyard.{Machines, Terminals}
 
   def socket, do: Loopyard.path("shell.sock")
@@ -51,13 +53,17 @@ defmodule Loopyard.Terminals.Local do
   @impl true
   def terminate(_reason, state), do: File.rm(state.path)
 
-  defp accept(listener, owner) do
-    case :gen_tcp.accept(listener) do
+  @doc false
+  def accept(listener, owner) do
+    case :gen_tcp.accept(listener, Loop.wait_ms()) do
+      {:error, :timeout} ->
+        __MODULE__.accept(listener, owner)
+
       {:ok, caller} ->
         pid = spawn(fn -> receive(do: (:go -> serve(caller))) end)
         :gen_tcp.controlling_process(caller, pid)
         send(pid, :go)
-        accept(listener, owner)
+        __MODULE__.accept(listener, owner)
 
       {:error, _closed} ->
         :ok
@@ -66,7 +72,8 @@ defmodule Loopyard.Terminals.Local do
 
   defp serve(socket) do
     with true <-
-           same_user?(socket) || {:error, "Only the user Loopyard runs as can open a shell here."},
+           Loopyard.LocalPeer.same_user?(socket) ||
+             {:error, "Only the user Loopyard runs as can open a shell here."},
          {:ok, "o" <> ask} <- :gen_tcp.recv(socket, 0, 5_000),
          [text, rows, cols] <- String.split(ask, <<0>>),
          {rows, ""} <- Integer.parse(rows),
@@ -76,6 +83,7 @@ defmodule Loopyard.Terminals.Local do
         {:ok, id} ->
           :ok = :gen_tcp.send(socket, "k")
           :inet.setopts(socket, active: :once)
+          Loop.mark()
           pump(socket, id, machine.name)
 
         {:error, reason} ->
@@ -92,8 +100,12 @@ defmodule Loopyard.Terminals.Local do
     :gen_tcp.close(socket)
   end
 
-  defp pump(socket, id, name) do
+  @doc false
+  def pump(socket, id, name) do
     receive do
+      :new_code ->
+        __MODULE__.pump(socket, id, name)
+
       {:tcp, ^socket, "d" <> bytes} ->
         Terminals.input(id, bytes)
         :inet.setopts(socket, active: :once)
@@ -168,33 +180,4 @@ defmodule Loopyard.Terminals.Local do
     "The machines:\n" <>
       Enum.map_join(machines, "\n", fn m -> "  #{m.name}  (id #{m.id})" end)
   end
-
-  # The process at the other end runs as the user that owns the server's
-  # home: asked of the system (LOCAL_PEERCRED on macOS, SO_PEERCRED on
-  # Linux). Where it cannot be asked, the socket's own mode is the guard.
-  defp same_user?(socket) do
-    with {:ok, %File.Stat{uid: owner}} <- File.stat(Loopyard.home()),
-         {:ok, uid} <- peer_uid(socket, :os.type()) do
-      uid == owner
-    else
-      :unknown -> true
-      _ -> false
-    end
-  end
-
-  defp peer_uid(socket, {:unix, :darwin}) do
-    case :inet.getopts(socket, [{:raw, 0, 1, 76}]) do
-      {:ok, [{:raw, 0, 1, <<_version::native-32, uid::native-32, _::binary>>}]} -> {:ok, uid}
-      _ -> :error
-    end
-  end
-
-  defp peer_uid(socket, {:unix, :linux}) do
-    case :inet.getopts(socket, [{:raw, 1, 17, 12}]) do
-      {:ok, [{:raw, 1, 17, <<_pid::native-32, uid::native-32, _gid::native-32>>}]} -> {:ok, uid}
-      _ -> :error
-    end
-  end
-
-  defp peer_uid(_socket, _os), do: :unknown
 end

@@ -723,7 +723,9 @@ defmodule LoopyardWeb.UI.Frame do
           :if={!@fill}
           id="conversation"
           phx-hook={@follow && "Scroll"}
-          phx-mounted={@follow && Phoenix.LiveView.JS.ignore_attributes(["data-away", "data-fresh"])}
+          phx-mounted={
+            @follow && Phoenix.LiveView.JS.ignore_attributes(["data-away", "data-fresh", "style"])
+          }
           class={[
             "pt-bar isolate flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain",
             (@side != [] and @destination == []) && "xl:!pt-0"

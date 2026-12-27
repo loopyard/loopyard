@@ -122,7 +122,9 @@ defmodule Loopyard.Case do
           %{
             "folder" => System.tmp_dir!(),
             "machine_id" => ctx.machine.id,
-            "account_id" => ctx.a.id
+            "account_id" => ctx.a.id,
+            # Tests see what is asked; one made by a person never asks.
+            "never_ask" => false
           },
           attrs
         )
@@ -150,6 +152,18 @@ defmodule Loopyard.Case do
       tries == 0 -> ExUnit.Assertions.flunk("#{what} never became true")
       true -> Process.sleep(25) && eventually(fun, what, tries - 1)
     end
+  end
+
+  @doc """
+  `module` loaded again, as a deploy that changed it does; nothing may hold
+  the code from before, or that deploy could not be gone back from.
+  """
+  def taken_again(module) do
+    alias Loopyard.Deploy.Switch
+    ExUnit.Assertions.assert(Switch.free([module], 5_000) == :ok)
+    {^module, beam, file} = :code.get_object_code(module)
+    {:module, _} = :code.load_binary(module, file, beam)
+    ExUnit.Assertions.assert(Switch.free([module], 8_000) == :ok)
   end
 
   @doc "The texts Claude has said to an agent so far."

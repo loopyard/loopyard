@@ -43,6 +43,7 @@ defmodule Loopyard.Vitals do
   per report.
   """
   use GenServer
+  use Loopyard.StateVersion, version: 1, keys: [], tables: [__MODULE__]
 
   @topic "vitals"
   @table :loopyard_vitals

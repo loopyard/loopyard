@@ -6,7 +6,6 @@ defmodule Loopyard.TerminalsTest do
   use Loopyard.Case, async: false
 
   import ExUnit.CaptureLog
-  require Logger
 
   alias Loopyard.{People, RecordingProxy, Terminals, TestSession}
   alias Loopyard.Terminals.Local
@@ -284,6 +283,39 @@ defmodule Loopyard.TerminalsTest do
     assert {:error, :gone} = Terminals.attach(other, viewer)
     Terminals.close(id)
   end
+
+  test "one whose viewer has no room, or whose shell does not read, holds no old code", ctx do
+    {viewer, _, _} = owner_viewer()
+    {:ok, id} = Terminals.open(ctx.machine.id, viewer, @size)
+    type(id, "stty raw -echo; yes MANY | head -c 1500000; echo; echo ALL-OF-IT; sleep 60")
+    [{session, _}] = Registry.lookup(Loopyard.Terminals.Registry, id)
+    # Nothing of it is said to be taken.
+    eventually(fn -> :sys.get_state(session).held != nil end, "the output held")
+    send(:sys.get_state(session).writer, {:in, :binary.copy("x", 4_000_000)})
+    Process.sleep(500)
+
+    taken_again(Loopyard.Terminals.Session)
+    # It goes on from there, and nothing is lost.
+    out = all_of_it(id, [], "")
+    assert length(Regex.scan(~r{MANY\n}, out)) == 300_000
+    Terminals.close(id)
+    ended?(id)
+  end
+
+  # As `until/2`, looking only at the end of so much.
+  defp all_of_it(id, parts, last) do
+    if last =~ ~r/ALL-OF-IT\r?\n$/ do
+      IO.iodata_to_binary(Enum.reverse(parts))
+    else
+      assert_receive {:terminal, ^id, {:out, bytes}}, 20_000
+      Terminals.taken(id, byte_size(bytes))
+      tail = last <> bytes
+      all_of_it(id, [bytes | parts], binary_slice(tail, max(byte_size(tail) - 20, 0), 20))
+    end
+  end
+
+  defp ended?(id),
+    do: eventually(fn -> Enum.all?(Terminals.list(), &(&1.id != id)) end, "the terminal ending")
 
   test "no more than eight are open on a machine at once", ctx do
     {viewer, _, _} = owner_viewer()

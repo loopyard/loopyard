@@ -1,9 +1,10 @@
 defmodule Keel.Loader do
   @moduledoc """
-  Runs a bundle in this VM, and takes it out again.
+  Runs a layer in this VM, and takes it out again.
 
-  `mount/3` checks what the bundle would load against what the kernel
-  has (`allowed/2`), puts the bundle's `ebin` folders first on the code
+  `mount/4` checks what the layer would load against what is under it: the
+  boot layer (called the kernel here) and the layers mounted before it
+  (`allowed/2`), puts the layer's `ebin` folders first on the code
   path and loads every module in it at once (`:code.atomic_load/1`): all
   or none, and a beam this runtime cannot load refuses the whole bundle
   here instead of failing later, mid-call. Then the protocols
@@ -17,11 +18,11 @@ defmodule Keel.Loader do
   ## What a bundle may not replace
 
   A bundle adds code; it never replaces the kernel's. A module the kernel
-  has (loaded, or on its code path: its own, Tether, OTP's `:crypto` and
-  `:ssl`, Elixir) may not be in a bundle's apps, and an application the
-  kernel has may not be one of the bundle's. So the code that checks the
-  mothership's key, checks a bundle's hash and goes back from a bad one is
-  always the kernel's own. The one exception is consolidated protocols,
+  has (loaded, or on its code path: its own, a layer's under it, OTP's
+  `:crypto` and `:ssl`, Elixir) may not be in a bundle's apps, and an
+  application the kernel has may not be one of the bundle's. So the code
+  that checks a layer's files and goes back from a bad one is always the
+  boot layer's own. The one exception is consolidated protocols,
   which must cover the bundle's implementations: `consolidated/` may hold
   only protocols (modules exporting `__protocol__/1` and `impl_for/1`),
   each either one the kernel has or one the bundle defines.
@@ -99,17 +100,26 @@ defmodule Keel.Loader do
   end
 
   @doc """
-  Mount the bundle unpacked in `dir` and enter it with `context`
-  (`enter: false` in `opts` mounts and starts it without entering): `:ok`,
-  or `{:error, text}` with nothing of it left in the VM.
+  Mount the layer unpacked in `dir` and enter it with `context`: `:ok`, or
+  `{:error, text}` with nothing of it left in the VM. Options:
+
+    * `enter: false`: mount and start it without entering
+    * `runtime:` the runtime's own libraries a layer may ask for
+      (`"runtime"` in its manifest); one not listed refuses the layer
+    * `before_start:` called once its code is loaded and before any of it
+      starts, `:ok` or `{:error, text}` (its state is migrated there,
+      `Keel.State`)
   """
   def mount(dir, manifest, context, opts \\ []) do
     paths = Enum.map(names(manifest["apps"]), &ebin(dir, &1))
+    before_start = Keyword.get(opts, :before_start, fn -> :ok end)
 
-    with :ok <- allowed(dir, manifest) do
+    with :ok <- allowed(dir, manifest),
+         :ok <- lend(names(manifest["runtime"]), Keyword.get(opts, :runtime, [])) do
       with :ok <- :code.add_pathsa(Enum.map(paths, &String.to_charlist/1)),
            :ok <- load(modules(paths)),
            :ok <- load_consolidated(Path.join(dir, "consolidated")),
+           :ok <- before_start.(),
            :ok <- start(names(manifest["start"])),
            :ok <-
              if(Keyword.get(opts, :enter, true), do: enter(manifest["enter"], context), else: :ok) do
@@ -140,9 +150,12 @@ defmodule Keel.Loader do
     end
 
     Enum.each(paths, &:code.del_path(String.to_charlist(&1)))
+    :code.del_path(String.to_charlist(Path.join(dir, "consolidated")))
 
-    # Loaded over the bundle's, never deleted first (trap 2). One only the
-    # bundle had is no longer on the path, and simply goes.
+    # What is under this layer (the boot layer, or the layer below, whose
+    # own `consolidated/` is still on the path) is loaded over it, never
+    # deleted first (trap 2). One only this layer had is no longer on the
+    # path, and simply goes.
     for mod <- consolidated(Path.join(dir, "consolidated")) do
       case :code.get_object_code(mod) do
         {^mod, bin, file} ->
@@ -156,6 +169,41 @@ defmodule Keel.Loader do
     end
 
     :ok
+  end
+
+  # The runtime's libraries this layer asked for, put last on the code
+  # path. They stay there: they are the runtime's, and load only when used.
+  defp lend(apps, lent) do
+    Enum.find_value(apps, :ok, fn name ->
+      app = Enum.find(lent, &(Atom.to_string(&1) == name))
+      dir = app && runtime_dir(app)
+
+      cond do
+        app == nil -> {:error, "it asks for #{name}, which this node does not lend"}
+        dir == nil -> {:error, "it asks for #{name}, which is not here"}
+        true -> :code.add_pathz(String.to_charlist(dir)) && nil
+      end
+    end)
+  end
+
+  @doc "The `ebin` folder of one of the runtime's own libraries, on the code path or not; nil if it is not here."
+  def runtime_dir(app) do
+    on_path =
+      case :code.where_is_file(~c"#{app}.app") do
+        :non_existing -> nil
+        file -> file |> List.to_string() |> Path.dirname()
+      end
+
+    on_path || newest(List.to_string(:code.lib_dir()), app)
+  end
+
+  defp newest(lib, app) do
+    [lib, List.to_string(:code.root_dir()) |> Path.join("lib")]
+    |> Enum.uniq()
+    |> Enum.flat_map(&Path.wildcard(Path.join(&1, "#{app}-*/ebin")))
+    |> Enum.filter(&File.regular?(Path.join(&1, "#{app}.app")))
+    |> Enum.sort()
+    |> List.last()
   end
 
   @doc "The entry module a manifest names, or nil."
@@ -195,7 +243,10 @@ defmodule Keel.Loader do
     end
   end
 
+  # On the path too, so that a layer taken off this one puts these back.
   defp load_consolidated(dir) do
+    if File.dir?(dir), do: :code.add_patha(String.to_charlist(dir))
+
     Enum.find_value(consolidated(dir), :ok, fn mod ->
       beam = Path.join(dir, Atom.to_string(mod) <> ".beam")
       :code.purge(mod)

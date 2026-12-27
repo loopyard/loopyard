@@ -1,27 +1,20 @@
 defmodule Keel.MixProject do
   use Mix.Project
 
-  # Send code to a small kernel, boot something bigger on it, and tether
-  # back (`Keel`). Generic: it knows nothing of who uses it. Tether and the
-  # standard library are all it needs.
+  # The boot layer's own library: finds a stack of layers on disk, checks
+  # it, loads it, watches it prove itself and goes back from a bad one
+  # (`Keel`). Generic: it knows nothing of who uses it. It opens no
+  # connection and needs only the standard library; the link that fetches
+  # layers is a layer itself (`keel/link`), and the other end of it is
+  # `keel/mothership`.
   def project do
     [
       app: :keel,
-      version: "0.1.0",
+      version: "0.2.0",
       elixir: "~> 1.18",
-      elixirc_paths: if(Mix.env() == :test, do: ["lib", "test/support"], else: ["lib"]),
-      test_ignore_filters: [~r{test/fixtures/}],
-      deps: deps()
+      deps: []
     ]
   end
 
-  def application, do: [extra_applications: [:logger, :crypto, :ssl, :public_key]]
-
-  defp deps do
-    [
-      {:tether,
-       git: "https://github.com/loopyard/tether.git",
-       ref: "1529987295d349d705b9face6f74a5283f26f2e6"}
-    ]
-  end
+  def application, do: [extra_applications: [:logger, :crypto]]
 end

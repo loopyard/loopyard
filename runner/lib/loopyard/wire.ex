@@ -98,6 +98,16 @@ defmodule Loopyard.Wire do
       replaces that one only while it runs nothing
     * `{:build_good, build}` — a runner on trial with `build` attached:
       it is good, and becomes the program
+    * `{:pack, ref, op, params}` — a question about carrying a folder to
+      or from this machine (`LoopyardRunner.Pack.ask/2`), `params` a plain
+      map: `"measure"` (what an agent's start folder holds, project by
+      project, and how big each is), `"room"` (whether there is a free
+      place and room for what would arrive, and how much is here of a move
+      already), `"place"` (put every part of a move in place, together),
+      `"discard"` (take away everything a move has here: it is not going
+      on) and `"settle"` (a move finished: forget what it placed). Answered
+      with `packed`. Said only to a runner whose "services" fact has
+      `"pack"` as `"listed"`
 
   Runner to mothership:
 
@@ -139,6 +149,10 @@ defmodule Loopyard.Wire do
       map. Said again after every `hello` until it is answered, so the same
       `ref` may come more than once
 
+    * `{:packed, ref, answer}` — the answer to `pack` (a plain map with
+      `"ok"`), or, for the `ref` a pack stream was opened with, how far
+      packing has got (`%{"progress" => %{"files", "bytes"}}`)
+
     * `{:login, report}` — whether it starts at login now, as launchd says
       it (a plain map, the same as the "login" fact in `hello`): the answer
       to `set_login`
@@ -179,6 +193,24 @@ defmodule Loopyard.Wire do
       exiting resets the stream `{:exited, status}`; the stream ending
       any other way hangs the shell up.
 
+    * `{:service, "pack", id, %{"do" => "pack" | "unpack", "unit" => unit}}`
+      — a folder of this machine's as a compressed stream of bytes, or
+      such a stream written into a folder (`LoopyardRunner.Pack`,
+      `LoopyardRunner.Pack.Format`). `unit` names what: `"folder"` and
+      `"loose"` with a `"path"` inside the folders agents may start in,
+      `"session"` (a coding agent's record of a session, which the
+      runner finds itself) or `"files"` (an owner's attached files).
+      Unpacking also names the `"move"` and the `"part"` of it, the same for
+      each try, which is how what arrived before is found again; `id` is of
+      this try alone. Packing, the runner writes the list of what there is,
+      reads one line of JSON (what the other machine has of it), writes the
+      rest and closes; unpacking, it writes that line after the list, then
+      one for each step (`"at"`: `"looking"`, `"unpacking"`, `"checking"`)
+      and a last one with `"ok"`, and closes. Refused `:outside`, `:missing`,
+      `:exists` (unpacking over a folder that holds something),
+      `:unsupported` or `:not_understood`. The mothership carries one into
+      the other; a runner never opens a stream to another runner.
+
   A cast, mothership to runner, for an open service:
 
     * `{:resize, id, rows, cols}` — that shell's terminal is now this size
@@ -212,6 +244,13 @@ defmodule Loopyard.Wire do
   without a byte sent, and the door tells the visitor the machine needs
   its update (`Loopyard.Ports`). Moving the version would turn every
   joined machine away at once instead.
+
+  `pack`, `packed` and the `"pack"` service were added without moving the
+  version too: a runner from before them names no `"pack"` among its
+  services, and the server offers no move to or from its machine. So it was
+  when the pack came to begin with a list: the service is `"listed"` since,
+  where it was `"available"`, and each side takes the other word as a
+  machine that needs its update.
 
   The file messages were added the same way, and so were `propose`,
   `proposed`, `relay_at`, `link_at`, `refused` and `removed` (a runner from before

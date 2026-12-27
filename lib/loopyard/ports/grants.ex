@@ -32,6 +32,7 @@ defmodule Loopyard.Ports.Grants do
   network, each table capped and swept.
   """
   use GenServer
+  use Loopyard.StateVersion, version: 1, keys: [:ids]
 
   alias Loopyard.People
 

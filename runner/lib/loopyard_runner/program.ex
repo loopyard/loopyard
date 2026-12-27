@@ -40,6 +40,7 @@ defmodule LoopyardRunner.Program do
   @doc "Say `text` on standard error and stop with 1."
   def quit(text) do
     IO.puts(:stderr, text)
+    Keel.Stack.leaving()
     System.halt(1)
   end
 
@@ -73,6 +74,7 @@ defmodule LoopyardRunner.Program do
     LoopyardRunner.Procs.end_all()
     LoopyardRunner.Awake.let_go()
     if launchd?, do: Login.uninstall(:runner)
+    Keel.Stack.leaving()
     System.halt(status)
   end
 

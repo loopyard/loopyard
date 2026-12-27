@@ -1,0 +1,273 @@
+defmodule LoopyardRunner.Pack.Sender do
+  @moduledoc """
+  A folder packed into a stream (`LoopyardRunner.Pack.Format`).
+
+  Everything in it is listed first, each file with its size and hash, and
+  the other machine answers with what it has of that already: nothing, the
+  first time, and what arrived before the link dropped when a move goes on.
+  Only the rest is sent. So a move that goes on is the same thing done
+  again, and nothing has to be remembered here of how far it had got.
+
+  A file is read twice, once to list it and once to send it. One that is
+  not then what was listed stops the pack, saying which: the copy would be
+  of nothing that ever was.
+  """
+
+  alias LoopyardRunner.Pack
+  alias LoopyardRunner.Pack.Format
+
+  @chunk 262_144
+  @send 65_536
+  @tick_ms 300
+  @out {__MODULE__, :out}
+  @told {__MODULE__, :told}
+
+  @doc """
+  Pack `sources`, handing the bytes to `out` (`:ok`, or `{:error, _}` to
+  stop) and reading the answer from `input` (`{:ok, bytes}`, `:eof` or
+  `{:error, _}`). `note` hears how far it has got. `{:ok, %{files:, bytes:,
+  left:, sha:}}`, or `{:error, text}` after saying so in the pack itself,
+  so the other end knows why it is not whole.
+  """
+  def pack(driver, sources, out, input, note) do
+    z = :zlib.open()
+    :ok = :zlib.deflateInit(z, 1)
+    # Held by the process, so a pack that stops part-way still sends what
+    # came before the stop, in order.
+    Process.put(@out, {z, out, [], 0})
+    Process.put(@told, {note, now(), %{"listed" => 0}})
+
+    try do
+      # First, so that a stop is read as one however early it comes.
+      put(Format.magic())
+      {list, left} = list(driver, sources)
+      {files, bytes, sha} = say(list)
+      {have, parts} = answer(input, "")
+      send_files(driver, for({:file, _, _, _, _} = f <- list, do: f), have, parts)
+      put(Format.finish(), :finish)
+
+      note.(%{
+        "progress" => %{"files" => files, "bytes" => bytes, "listed" => nil, "done" => true}
+      })
+
+      {:ok, %{files: files, bytes: bytes, left: left, sha: sha}}
+    catch
+      {:stop, text} ->
+        try do
+          put(Format.stop(text), :finish)
+        catch
+          {:out, _} -> :ok
+        end
+
+        {:error, text}
+
+      {:out, _why} ->
+        {:error, "The link ended while it was being sent."}
+    after
+      Process.delete(@out)
+      Process.delete(@told)
+      :zlib.close(z)
+    end
+  end
+
+  # --- the list ---
+
+  defp list(driver, sources) do
+    {list, left, _n} =
+      Pack.walk(driver, sources, {[], [], 0}, fn
+        {:file, name, stat, from}, {list, left, n} ->
+          sha = hashed(driver, name, stat, from)
+          tell(&Map.put(&1, "listed", n + 1))
+          {[{:file, name, stat, from, sha} | list], left, n + 1}
+
+        {:left, name}, {list, left, n} ->
+          {list, [name | left], n}
+
+        entry, {list, left, n} ->
+          {[entry | list], left, n}
+      end)
+
+    {Enum.reverse(list), Enum.reverse(left)}
+  end
+
+  defp hashed(_driver, _name, _stat, {:bytes, bytes}), do: :crypto.hash(:sha256, bytes)
+
+  defp hashed(driver, name, stat, path) do
+    reading(path, name, fn io ->
+      sha = read(io, name, stat.size, :crypto.hash_init(:sha256), &heard/1)
+      as_it_was!(driver, name, stat, path)
+      :crypto.hash_final(sha)
+    end)
+  end
+
+  defp say(list) do
+    ctx = :crypto.hash_update(:crypto.hash_init(:sha256), Format.magic())
+
+    {ctx, files, bytes} =
+      Enum.reduce(list, {ctx, 0, 0}, fn entry, {ctx, files, bytes} ->
+        {data, n, size} =
+          case entry do
+            {:dir, name, s} ->
+              {Format.dir(name, s.mode, s.mtime), 0, 0}
+
+            {:link, name, target, s} ->
+              {Format.link(name, target, s.mtime), 1, 0}
+
+            {:file, name, s, _, sha} ->
+              {Format.file(name, s.mode, s.mtime, s.size, sha), 1, s.size}
+          end
+
+        put(data)
+        {:crypto.hash_update(ctx, data), files + n, bytes + size}
+      end)
+
+    sha = :crypto.hash_final(ctx)
+    # All of it out, for the other end to answer.
+    put(Format.listed(files, bytes, sha), :sync)
+    {files, bytes, sha}
+  end
+
+  # What the other end has: the files, as ranges of their places in the
+  # list, and the beginnings of files (`place => {size, hash}`).
+  defp answer(input, had) do
+    case String.split(had, "\n", parts: 2) do
+      [line, _] ->
+        with {:ok, %{"have" => have, "parts" => parts}} <- JSON.decode(line) do
+          {have,
+           Map.new(parts, fn [n, size, sha] -> {n, {size, Base.decode16!(sha, case: :lower)}} end)}
+        else
+          _ -> throw({:stop, "What it has already was not understood."})
+        end
+
+      [_] ->
+        case input.() do
+          {:ok, bytes} -> answer(input, had <> bytes)
+          ended -> throw({:out, ended})
+        end
+    end
+  end
+
+  # --- the files ---
+
+  defp send_files(driver, files, have, parts) do
+    tell(fn _listed -> %{"files" => 0, "bytes" => 0, "listed" => nil} end)
+
+    files
+    |> Enum.with_index()
+    |> Enum.reduce({have, 0, 0}, fn {{:file, name, stat, from, sha}, n}, {have, files, bytes} ->
+      {there?, have} = has(have, n)
+      if not there? and stat.size > 0, do: body(driver, n, name, stat, from, sha, parts[n])
+      {files, bytes} = {files + 1, bytes + stat.size}
+      tell(&%{&1 | "files" => files, "bytes" => bytes})
+      {have, files, bytes}
+    end)
+  end
+
+  defp has([[_, to] | rest], n) when to < n, do: has(rest, n)
+  defp has([[from, _] | _] = have, n), do: {from <= n, have}
+  defp has([], _n), do: {false, []}
+
+  defp body(_driver, n, _name, _stat, {:bytes, bytes}, _sha, _part) do
+    put(Format.start(n, 0))
+    put(Format.some(bytes))
+  end
+
+  defp body(driver, n, name, stat, path, sha, part) do
+    reading(path, name, fn io ->
+      {from, ctx} = begun(io, name, stat, part)
+      put(Format.start(n, from))
+      ctx = read(io, name, stat.size - from, ctx, &some/1)
+      if :crypto.hash_final(ctx) != sha, do: changed(name)
+      as_it_was!(driver, name, stat, path)
+    end)
+  end
+
+  defp some(bytes) do
+    put(Format.some(bytes))
+    tell(&Map.update!(&1, "bytes", fn had -> had + byte_size(bytes) end))
+  end
+
+  # Where to go on in a file the other end has the beginning of: after it,
+  # if that is how this one begins.
+  defp begun(io, name, stat, {size, sha}) when size <= stat.size do
+    ctx = read(io, name, size, :crypto.hash_init(:sha256), &heard/1)
+
+    if :crypto.hash_final(ctx) == sha do
+      {size, ctx}
+    else
+      {:ok, 0} = :file.position(io, 0)
+      begun(io, name, stat, nil)
+    end
+  end
+
+  defp begun(_io, _name, _stat, _none), do: {0, :crypto.hash_init(:sha256)}
+
+  defp reading(path, name, fun) do
+    case File.open(path, [:read, :raw, :binary]) do
+      {:ok, io} ->
+        try do
+          fun.(io)
+        after
+          File.close(io)
+        end
+
+      {:error, why} ->
+        throw({:stop, "#{name} could not be read (#{why})."})
+    end
+  end
+
+  defp read(_io, _name, 0, ctx, _fun), do: ctx
+
+  defp read(io, name, left, ctx, fun) do
+    case :file.read(io, min(left, @chunk)) do
+      {:ok, bytes} ->
+        fun.(bytes)
+        read(io, name, left - byte_size(bytes), :crypto.hash_update(ctx, bytes), fun)
+
+      _ ->
+        changed(name)
+    end
+  end
+
+  defp as_it_was!(driver, name, stat, path) do
+    case driver.lstat(path) do
+      {:ok, %{size: size, mtime: mtime}} when size == stat.size and mtime == stat.mtime -> :ok
+      _ -> changed(name)
+    end
+  end
+
+  defp changed(name), do: throw({:stop, "#{name} changed while it was being packed."})
+
+  # --- the stream ---
+
+  defp put(data, how \\ :none) do
+    {z, out, held, size} = Process.get(@out)
+    packed = :zlib.deflate(z, data, how)
+    held = [held, packed]
+    size = size + IO.iodata_length(packed)
+
+    if size >= @send or (how != :none and size > 0) do
+      Process.put(@out, {z, out, [], 0})
+
+      with {:error, why} <- out.(IO.iodata_to_binary(held)), do: throw({:out, why})
+    else
+      Process.put(@out, {z, out, held, size})
+    end
+
+    :ok
+  end
+
+  # A large file takes a while to read, and is not silence.
+  defp heard(_bytes), do: tell(& &1)
+
+  defp tell(fun) do
+    {note, at, progress} = Process.get(@told)
+    progress = fun.(progress)
+    due? = now() - at >= @tick_ms
+    if due?, do: note.(%{"progress" => progress})
+    Process.put(@told, {note, if(due?, do: now(), else: at), progress})
+    :ok
+  end
+
+  defp now, do: System.monotonic_time(:millisecond)
+end

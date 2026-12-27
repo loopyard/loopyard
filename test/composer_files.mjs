@@ -223,6 +223,13 @@ try {
       document.querySelector(selector).dispatchEvent(e)
       return {prevented: e.defaultPrevented, effect: dt.dropEffect}
     }, [selector, kind, names, png]), kind + " on " + selector)
+    // The dot that says something here is not sent: for files alone too
+    // (2026-12-26), whichever page they were dropped on.
+    const dot = agent => page.evaluate(agent => {
+      const mark = document.querySelector(`[data-draft-mark="${agent}"]`)
+      return !!mark && getComputedStyle(mark).display !== "none"
+    }, agent)
+    assert.equal(await dot(id), false)
     const rowA = `[data-drop-agent="${id}"]`, rowB = `[data-drop-agent="${other}"]`
 
     // One already in A's tray, from a visit before.
@@ -247,6 +254,9 @@ try {
     await page.waitForFunction(() => document.querySelectorAll("#composer [data-upload-entry]").length === 1)
     assert.deepEqual(await page.locator("#composer [data-drop-name]").evaluateAll(b => b.map(b => b.dataset.dropName)), names([1], "bee"))
     await until("B's tray", () => trayOf(other), names([1], "bee"))
+    await until("A's dot", () => dot(id), true)
+    await until("B's dot", () => dot(other), true)
+    await shot(page, "5-dots-" + tag)
     // A file let go anywhere else is nothing: not opened in the page's place.
     const off = await drag("body", "dragover", ["x.png"])
     assert.deepEqual(off, {prevented: true, effect: "none"})
@@ -290,6 +300,8 @@ try {
     await delivered("six " + tag)
     assert.equal(await tiles(), 0)
     assert.deepEqual(await trayOf(id), [])
+    await until("A's dot gone", () => dot(id), false)
+    assert.equal(await dot(other), true)
     // B's box still holds only its own.
     await page.goto(site + "/agents/" + other)
     await page.waitForSelector("[data-phx-main].phx-connected", {state: "attached"})
@@ -297,6 +309,7 @@ try {
     await send("seven " + tag)
     await delivered("seven " + tag)
     assert.deepEqual(await trayOf(other), [])
+    await until("B's dot gone", () => dot(other), false)
 
     await context.close()
   }

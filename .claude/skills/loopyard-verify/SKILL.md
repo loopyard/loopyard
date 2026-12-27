@@ -179,3 +179,24 @@ clientWidth on the document, navigation and list rows, then read the
 labels. Ellipses can hide a broken layout without creating overflow.
 When reusing one WebKit page across widths, let transitions settle after
 each resize or disable them for the measurement pass.
+
+## Two real runners and a link that misbehaves
+
+`test/chaos/run [words of case names]` starts a throwaway mothership and
+two runners as separate programs under `/private/tmp/lyc<port>` (port 5600
+unless `LOOPYARD_CHAOS_PORT` says otherwise), with a proxy between each
+runner and the machine link that can cut, stall, slow and corrupt. Use it
+for anything that crosses machines. What it cost to learn:
+
+- A fault only tests the middle of something if the thing is still in the
+  middle. Check the step is live and bytes are passing before you cut, and
+  make the payload larger than the kernel's socket buffers (tens of MB), or
+  a killed runner's whole pack still arrives.
+- `System.monotonic_time/1` is often below zero. "Never done yet" is a time
+  in the past, not 0.
+- `IO.binwrite/2` raises on a full disk; `:file.write/2` answers
+  `{:error, :enospc}`.
+- A function made in the script cannot be run on another node by `:rpc`:
+  send text to `Code.eval_string/1`, or the check quietly finds nothing.
+- The command line's `--join` needs https, which a test server has not: the
+  script starts each runner as a joined one starts, with its own key.

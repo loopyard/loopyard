@@ -104,6 +104,14 @@ defmodule LoopyardWeb.AgentAccountLive do
       >
         About this account
       </.link>
+      <.link
+        id="account-move-machine"
+        navigate={~p"/agents/#{@id}/move"}
+        data-shell="sheet"
+        class={["flex min-h-11 items-center px-mid text-meta", tone_class(:live)]}
+      >
+        Continue on another machine
+      </.link>
       <%!-- A restored main window has no sheet to dismiss and hides the web header. --%>
       <.link
         href={~p"/agents/#{@id}"}

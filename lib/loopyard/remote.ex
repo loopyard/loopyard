@@ -32,6 +32,10 @@ defmodule Loopyard.Remote do
   """
   use GenServer
 
+  use Loopyard.StateVersion,
+    version: 1,
+    keys: [:config, :listener, :link, :kernels, :client, :status, :asking, :failed]
+
   alias Loopyard.{ServerKey, Settings}
 
   # The gateway a server uses unless told another: where its tunnel port is,
@@ -311,7 +315,7 @@ defmodule Loopyard.Remote do
       protocols == [Loopyard.Wire.Shapes.protocol()] ->
         {{127, 0, 0, 1}, Tether.address(link)}
 
-      protocols == [LoopyardKernel.protocol()] ->
+      protocols == [LoopyardLink.protocol()] ->
         {{127, 0, 0, 1}, Tether.address(kernels)}
 
       protocols == ["acme-tls/1"] ->

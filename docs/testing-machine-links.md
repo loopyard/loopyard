@@ -171,7 +171,8 @@ Mac, in the foreground, with no login service:
 
 15. **Builds that differ.** `MIX_ENV=prod mix package`, then copies of
     `dist/loopyard-macos-arm64` that differ only in their launcher's
-    header: another `id="…"` (so it unpacks apart and says another build),
+    header (a script on Linux; on a Mac the file is signed native code since
+    2026-12-24: build each from a changed source instead, as in D2): another `id="…"` (so it unpacks apart and says another build),
     and for the broken ones one line in place of `set -eu` that changes
     only `runner`: `set -eu; [ "${1:-}" = runner ] && exit 3` (ends as it
     starts) or `... && exec sleep 100000` (runs, never attaches). The line
@@ -229,10 +230,10 @@ kernel link `PORT+3`; with `--lan` both listen on the network. As in C,
 everything runs in the foreground with scratch `HOME` and `XDG_DATA_HOME`,
 the shell loop of 16 standing in for launchd.
 
-On this Mac a shell cannot stand in for launchd's `XPC_SERVICE_NAME`:
-set by the loop, it reads `0` inside the program, so a runner never
-believes something restarts it and says "it is tried the next time this
-runner is started" instead of stopping itself. End the runner's VM
+Before 2026-12-24 a shell could not always stand in for launchd's
+`XPC_SERVICE_NAME`: it read `0` inside the program (macOS clears it in a
+forked child; Loopyard.app hands it on now), and a runner then says "it is
+tried the next time this runner is started" instead of stopping itself. End the runner's VM
 (`pkill -f 'beam.smp.*-home <scratch> '`): the loop starts it again,
 which is what launchd does after the runner stops itself.
 
@@ -270,6 +271,44 @@ which is what launchd does after the runner stops itself.
     moves the same way.
 27. **Before 5d83e59c.** The oldest packaged runner joins and its agent
     answers; nothing is offered to it.
+
+## D2. Layers, and a program under a working agent
+
+A throwaway server as in C, 16 (ports outside 40xx, `--home`, `HOME` and
+`XDG_DATA_HOME` under `/tmp`), a scratch machine in the shell loop, and
+between them a small proxy with two addresses for the machine link and,
+one port above each, two for the kernel link; each can be shut or go
+silent. A stand-in agent says one numbered line a second, so a line lost
+or doubled shows. Each program below is built from a copy of the tree with
+one thing changed, the change only for the scratch machine's `HOME` (the
+server's own runner runs the same program, and a program it cannot run is
+offered to no one). Start the server again on each.
+
+28a. **The program before to this one, mid-turn.** Join on main's program,
+     start a turn of 300 lines, start the server on this one. The runner
+     takes it, stops, comes back in about 5 s with the process from its
+     keeper; 30 s later it is the program and the one before
+     `loopyard.previous`. The record has lines 1 to 300, once each.
+28b. **Two broken programs.** One whose boot layer raises as it starts:
+     the next start is the old one. One that runs and starts nothing: ended
+     after 180 s, then the old one. The agent works through both.
+28c. **A program whose kernel never links** (its link layer has no ways):
+     its runner is seen, but it is not taken; after 180 s the old one is
+     back, and the page says "its kernel did not link to the server".
+28d. **A broken link layer**, in a stack for the same program: one raises
+     as it is entered (back at once), one has no ways (back after 60 s).
+28e. **A format changed.** A runner whose state is version 2 and rewrites a
+     file. Alone: changed and good after 30 s. With one that ends the VM
+     1.5 s after it starts and has written to the file, and one that ends
+     it half-way through rewriting: the next start puts the file back and
+     runs the old stack, which reads it.
+28f. **Good, then ending.** A stack that ends 1.5 s after each start once
+     it was called good: the fourth start runs the one before.
+28g. **Keepers both ways.** Start a process under the new program, put
+     `loopyard.previous` back by hand: the old runner takes it back.
+28h. **Two addresses and the relay**: shut the one in use, silence it, shut
+     both with `--relay` at a proxy to the kernel link, open one again; and
+     a third address that is a TLS server with another key.
 
 ## E. The kernel and ports together
 
@@ -615,12 +654,74 @@ the owner's `~/.claude` or `~/.codex`.
    name a version the machine does not have and press Update all
    machines: "Letting 1 agent finish its turn" with Stop now; pressed,
    the record has the interrupt, the note asked for, "Stopped for an
-   update of its machine. The agent left a note first.", a start with
+   update of Claude Code to <version>. The agent left a note first.", a start with
    `resume: true` on the new version in the same session, and "the
    update is done". 1 holds again.
 5. **The runner's own code.** I 5 with these agents on the server's own
    machine and on a joined one, one of them mid-turn: afterwards no new
    start in any record, and 1 holds for each.
+6. **Whom an update stops.** Two builds that differ in one line of the
+   runner, agents on both machines, one with a sub-agent in the
+   background (`use agent N`), one in a `slow` turn. Start the server on the other build, and again press
+   Update all machines (Machines, Software) before the roll begins:
+   "nobody stopped" in the log, the same process ids after.
+7. **An update by itself waits.** Name another version with the
+   machine's `since` in `updates.json` a day back: "Waiting for a
+   sub-agent of api, running for 2 min" on the list, the machine's page
+   and Home, nothing drained; once the sub-agent ends, the agent moves
+   between its turns.
+8. **By hand, with a sub-agent going.** The question names the agent and
+   its sub-agent; only that agent gets a new process; its record says
+   "Stopped in the background: …", and on the new version it calls
+   SendMessage, which answers "Resuming agent …".
+
+## K. A deploy taken as the server runs
+
+A throwaway server as in I, with a second runner joined, and `bin/live`
+itself with a scratch `HOME`, `LOOPYARD_LIVE_PORT` outside 40xx and a
+`launchctl` first on its `PATH` that only writes down what it is asked.
+`bin/live` gives no `--home`, so what it is given is a small script that
+passes its arguments to the packed build with one. Needed: a base build A
+and variants of it, each packed (`mix package`), whose Machines page shows
+which build its page, a function and a `handle_call` come from, and
+`:code.all_loaded` modules that still have old code; a terminal running
+`top` on each machine; an agent on each that says a numbered line twice a
+second.
+
+1. **Hot.** A 3 GB download through a port of the joined machine; six
+   seconds in, deploy B (a page, a context, a callback changed): "Taken by
+   the running server in … s". The same server pid, the same pid of both
+   `top`s, the download's SHA-256 equal, Wire on both machines "Reconnects:
+   none", neither runner's log with a new line, the agents' numbers without
+   a gap, and all three say B.
+2. **Ten in a row**, A and B in turn: processes, memory, atoms and code
+   level, no module with old code.
+3. **Gone back from.** One whose agents' callback raises, one whose link
+   handler raises, one whose `/welcome` raises: exit 1, "Gone back from by
+   the server itself: …", 1 holds with the build before.
+4. **State.** One with a new state version of a process and a migrate step
+   for a file, each with its conversion: "Its migrate step ran", `format`
+   one higher, the file changed. `rollback`: the file and `format` as
+   before. The same with a page that raises, and with a conversion that
+   raises: exit 1, the file byte for byte as before.
+5. **A restart.** One with another dependency and another child of the
+   supervisor: both named, then the restart as before this.
+6. **Not proven.** Start the one of 4 by hand, kill it within ten seconds
+   (a pid this run started), start the build before it: the file as it was,
+   and "What its migrate step changed is restored" on the page.
+
+Under launchd it is the owner's to run: the next deploy after the one that
+brings this is the first the server can be asked.
+7. **Another runner layer.** A build that changed the runner's code and no
+   more of what a machine runs than that: taken hot; the joined machine's
+   kernel link stays up, its machine link drops for a second as the one
+   layer is swapped.
+8. **A move under way.** An agent with a 3 GB folder moved to the other
+   machine; once bytes go, deploy: the same server, the bytes go on, the
+   folder arrives whole. With a build that also changed the moves' own code
+   and the runner layer: neither machine takes the new layer until the move
+   is over; a second deploy on top answers after half a minute that it
+   needs a restart, naming `Loopyard.Moves`.
 
 ## In the automated suite
 
@@ -640,6 +741,8 @@ loopback.
 | `port_streams_test.exs` | A forwarded port's connections as Tether streams on the machine link (TLS), end to end through the door: 300 MB through one port with the VM's binaries growing by under 64 MB (server and runner share the VM); a visitor that stops reading 200 MB holds up neither a WebSocket on another port nor the agent's messages; a WebSocket upgrade checked once, then 5 MB both ways and closed from either end; a visitor that resets mid-transfer cuts the dev server off and leaves no stream or carrier behind; a machine that goes mid-transfer, while the visitor is not reading, breaks the visitor's connection with a reset (never a close, never a hang); a stream cut mid-answer resets a TLS visitor's TCP beneath its TLS, and a clean end there arrives whole with its close_notify; 128 streams on a link (three ports, each under its 64) and the next visitor told "This port is busy" (503), room again when one goes; the server's handler takes no stream a runner opens; a runner whose Tether speaks revision 5 is let in, its agents run, and its port answers at once "<machine> needs its update" (502). |
 | `runner/test/ports_test.exs`, streams | Over the socket file (Tether's `:local`): a stream is taken only for a port the process registered, not another process's by the same number, never for an open naming an address or another shape (`:not_understood`), and dials loopback only; nothing listening is `:closed`; the process ending resets its connections; each direction half closes by itself both ways; a port takes 64 connections, the next is `:busy`. |
 | `machine_link_security_test.exs`, ports | The forwarded port in "no clear text" is a real one: a request, its answer and 4 KB both ways carried on a stream of the link, directly and to the relayed listener, none of it readable in the recorded bytes. |
+| `moves_cut_test.exs` | A move between two runners, each linked over TLS through a proxy that cuts (`test/support/cut_proxy.ex`): either link dropping while the folder is sent makes it wait, naming the machine, and go on with only what is missing; one that stays away ends the wait with nothing in place, and the same move made again has the same id and sends only the rest; one that drops at the same file each time does not go on for ever; cancelled while it waits, the machine that was away takes everything away when it is back; to another machine instead, what the first try left goes; cancelled while it is written and made again at once, it arrives whole. |
+| `runner/test/stream_end_test.exs` | What a stream's end leaves, its handler killed at any moment: an unpack reset with thousands of files written says no first and takes them away in a process of its own, and the same id can be sent again at once; what was being taken away when the runner stopped goes at its next start; a forwarded port's local reader, however slow, gets a reset and not an end when the transfer was cut short. |
 | `relay_client_test.exs` | The server's end of the relay hands on at most 32 visitors at once. |
 | `ports_test.exs`, "from another address the door speaks TLS" | A forwarded port reached from another address speaks TLS with the server's key first; plain http from there gets no answer. |
 | `runner/test/upgrade_test.exs` | A program taken a part at a time is checked against the hash before it is made runnable or run; one part at a time, none over 256 KB; a cut resumes from the last whole part, and a part file for another build is not; a link at the part file or where the new program goes is not written through; a part file another made, or open to others, is started afresh; nothing changes in a folder others can write or through a link at the program; the records are 0600, a link or a large or non-text one is no record, and only known keys are read; promotion keeps the old program; a refusal is remembered by hash. |
@@ -655,10 +758,13 @@ loopback.
 | `runner/test/fetch_test.exs` | Held to a key, the runner sends nothing over plain http (a fake listener receives zero bytes), for a fetch, a download and a join. |
 | `pages_test.exs` | A member cannot make a command, re-key or remove a machine, nor allow or turn away one asking (and sees it waiting for an owner); Add a machine shows its command as it opens, the same one on reload, in two tabs and for a reconnect, at Allow when reopened while its Mac asks, a new one once answered, and replaces one that ran out by itself; the request is one line of facts and one quiet key line, no tiles, and Allow moves it on to joined with Start an agent, which opens the form on that machine at `~/` with its box taken and the one line that the project must already be there; a machine asking is the column's row over a phone's Home and places; one name on Home, the column and Add a machine; a removed machine is said at the top of the list; a hostile Host is only ever text in the join script; the script cut short runs nothing. |
 | `machine_link_security_test.exs`, "a machine is allowed by hand" | An unallowed key is refused at the link, is no machine and learns only that it waits (and only with both its code and its key); Allow lets in the key that asked and no other; a second key with the same code is turned away; Not mine is heard and keeps nothing; a request runs out after an hour; a member cannot allow or refuse; at most ten ask at once; the wait is held, not hot, and ends at once on an answer; a line to set a machine up again asks too. The join over https through the recording proxy: asking, waiting and the Allow cross with nothing readable. |
-| `kernel_link_security_test.exs`, "no clear text on the wire" | The kernel as `LoopyardKernel` starts it (`Keel.Node`, a folder of its own) dials the kernel link through the recording proxy, directly and to the relayed listener, and fetches a bundle named with a marker: the marker is not in the recorded bytes, no 32-byte run of the bundle is, every connection offers TLS 1.3 alone, and nothing of the machine's private key is in the log. The bundle carries an application the server's VM has, and is declined. |
+| `kernel_link_security_test.exs`, "no clear text on the wire" | The kernel as `LoopyardKernel` starts it (`Keel.Stack` and `Keel.Link`, a folder of its own) dials the kernel link through the recording proxy, directly and to the relayed listener, and fetches a bundle named with a marker: the marker is not in the recorded bytes, no 32-byte run of the bundle is, every connection offers TLS 1.3 alone, and nothing of the machine's private key is in the log. The bundle carries an application the server's VM has, and is declined. |
 | same file, "doors that stay shut" | On the kernel link a TLS 1.2 client is refused, a client with no certificate is refused, plain bytes get no answer in kind, one address holds at most 16 connections, and a server with the wrong key is shown no client certificate and no application bytes by the real kernel. |
 | `kernel_link_test.exs` | A kernel is offered the server's bundle and its parts reassemble to the offered hash; `:keep` when it runs that bundle or the server has none; hellos, parts and steps out of the contract's bounds are not understood or dropped; steps reach `Loopyard.Kernels`; a bundle on trial is told good only once the runner says it runs it; a retry is offered once, when asked; a kernel gone shows as away; an unknown key is refused; through the relay it is served alike, and not at all while remote access is unpaid. |
-| `kernel_not_known_test.exs` | The real kernel through the recording proxy: a removed machine's key (removed while away, or removed while attached and started again with the key put back) is said once in the runner's words and not dialed again for the five minutes (none in 8 s; one when the wait is over, refused again, nothing more said); a known kernel is linked again within 7 s of the kernel link's listener being killed and started again. `keel/test/node_test.exs` holds the same generically, and that an unreachable mothership is never taken for one that does not know the node. |
+| `kernel_not_known_test.exs` | The real kernel through the recording proxy: a removed machine's key (removed while away, or removed while attached and started again with the key put back) is said once in the runner's words and not dialed again for the five minutes (none in 8 s; one when the wait is over, refused again, nothing more said); a known kernel is linked again within 7 s of the kernel link's listener being killed and started again. `keel/mothership/test/link_test.exs` holds the same generically, and that an unreachable mothership is never taken for one that does not know the node. |
+| `keel/mothership/test/stack_test.exs`, `link_layer_test.exs`, `ways_test.exs` | Only the layers that differ are fetched and swapped; a layer that crashes, hangs or dies on trial, and a link layer that crashes, hangs or never links (in a VM of its own, its mothership out of its reach), are gone back from; good counts only after the wait, and a good stack that ends start after start is gone back from; a format changed is kept, undone, and undone after a migration that fails, raises, or is cut short; what is kept on disk; two addresses and a relay with one shut, silent, and back. |
+| `macos_program_test.exs` | The Mac's native program around a stand-in for the runtime: signed whole, one identifier and the same Loopyard.app in two builds, a changed byte seen; Loopyard in the process list with the runtime under it; arguments, input, output, status and signals pass through; launchd's name reaches the runtime; killed, it leaves no runtime behind. |
+| `programs_test.exs` (runner) | Which unpacked programs go once one was called good, and that one still running, installed, before it or next never does. |
 | `bundle_test.exs` | Cut twice from one build, the same bytes; the manifest names the runner and its libraries less the kernel's, the entry, the wire version and the kernel build the beams on disk make (equal to the loaded kernel's); protocols consolidated; served parts are the bundle. |
 | `kernel_pages_test.exs` | Each state in one line on a machine's page and in the list, amber only for went back and did not take; waiting with Update, went back with Try again; live as it changes, "Waiting to hear from" when gone; the server's own bundle named; Up to date without a kernel. |
 | `keel/test` (`cd keel && mix test`) | Generic, with an example mothership and bundle: the contract's guards; the store (atomic installs, modes, links, a hostile manifest, a bundle too large refused before unpacking, a leftover trial rolled back, refusals kept, a file made only if absent); the transfer (hash mismatch, cut and resumed, links); the loader (the consolidation traps, no application, module or non-protocol the kernel has, the code path confined); the node (first boot, waiting for idle and Update now, a crash goes back and is not fetched again until a retry, the health gate, a bundle for another kernel not offered, runs from disk with no mothership, the seed, dialing only once the host gives a way); the mothership (keep, run, refused, parts in range, a progress flood thinned); one-shot commands from disk; no options in a dial's error. |
@@ -738,4 +844,24 @@ loopback.
 | 2026-12-23 | G 10 reloaded meanwhile | pass | the page reloaded 14 s after the server came back: "asked for again … from byte 0", the screen drawn again from the keeper's history, `top` (pid 20777 under the same shell) running on; a tab whose shell had ended opened a new one without a word |
 | 2026-12-23 | I 6, put right | found, fixed | started again on the good build: all three "up to date", but the machine that had gone back still said "Went back to 2.0.0-dev (069379d0)" in amber, of the software that was by then the right one (fixed in `SoftwareLine`: gone back to what the server offers now is at rest; by a test, not run again for real) |
 | 2026-12-23 | `server stop --agents` | found, fixed | it said "Loopyard and this machine's agents have stopped" while the three real agents ran on under their keepers (fixed: `LocalRunner.end_kept/1`; run against that same folder it ended the 3 keepers and all 11 processes under them) |
-
+| 2026-12-24 | J 6 whom an update stops | fail, fixed, pass | real Claude Code 2.1.346 and 2.1.357 and Codex 2.16.1, a throwaway server on 6950, its own machine (3 agents) and one with a kernel (2): four rolls and two presses with new runner code, all with the same process ids. The first press never finished on the machine with a kernel: it was told to switch to a bundle it had not been offered (fixed, `KernelLink.now/1`; the next took 1 s). With both the bundle and a version waiting there, only the agent on the old version stopped |
+| 2026-12-24 | J 7 an update by itself waits | pass | behind for 25 hours: waited on api's sub-agent and on site's turn; released, api moved from 2.1.346 to 2.1.357 between turns within the minute |
+| 2026-12-24 | J 8 by hand, with a sub-agent going | pass | named in the question; docs and web kept their processes; api left its note after 61 s, and on 2.1.357 its sub-agent was resumed in the same session |
+| 2026-12-24 | 28a program, mid-turn | pass | main at 301cd95b to this build: down 5.3 s (3 s of it the loop's), "took back 1 processes", 300 of 300 lines in order from one process; `codesign --verify --deep --strict` passes on the file as the machine wrote it and on Loopyard.app |
+| 2026-12-24 | 28a first try | fail, fixed, pass | the server was killed by macOS at its first coloured code (an entitlement); a runner behind Loopyard.app did not know launchd keeps it; 29 of 330 lines were lost in two of ten reconnects (a line said as the link came back was taken before the ones held; older than this work) |
+| 2026-12-24 | 28b broken programs | pass | raises: back 7 s after the switch; starts nothing: ended at 180 s and back; the agent's 200 lines all there |
+| 2026-12-24 | 28c kernel never links | fail, fixed, pass | first taken for good, as only its runner was asked; now back after 183 s, and the page says why |
+| 2026-12-24 | 28d broken link layer | pass | raises: back in 0.2 s; no ways: back after 60 s; both by themselves, linked again under 0.5 s later |
+| 2026-12-24 | 28e a format changed | fail, fixed, pass | the one that ended 1.5 s after its start had been called good in 0.1 s, and ended for ever; now good counts after 30 s; then all three as written |
+| 2026-12-24 | 28f good, then ending | pass | "went back … it ended 3 times in a row soon after it started" at the fourth start |
+| 2026-12-24 | 28g keepers both ways | pass | a process of the new program's taken back by main's, then by the new one again: 121 of 121 lines |
+| 2026-12-24 | 28h ways | pass | the times in `docs/loopyard-v2.md`, The link; the server with another key read nothing |
+| 2026-12-24 | K 1 hot | fail, fixed, pass | packed builds, a throwaway server on 47500, load 150 to 350: 3,000,000,000 bytes equal at 63 MB/s across it, taken in 10.7 s, 124 lines of each agent with none missing (longest wait 553 ms), no link made again. Found on the way: lines let go of when a runner links again (`Agents.Server`; the fix kept after the merge with 28 is the one there, `ahead/3`), and the server's own runner started again after every deploy (`LocalRunner.outdated?/1`, and a bundle whose hash changed with the order of atoms, `Keel.Bundle`) |
+| 2026-12-24 | K 2 ten in a row | pass | 10.5 to 10.9 s each; processes 1,224 to 1,229, memory 132 to 142 MB, code 27,333 to 27,336 kB, atoms 31,978 throughout, no old code; 275 lines each, none missing, longest wait 512 ms |
+| 2026-12-24 | K 3 gone back from | pass | "Loopyard.Agents.Server.handle_info/2: broken on purpose", "Loopyard.RunnerLink.handle_cast/2: link broken on purpose", "/welcome answers 500"; no line missing, longest wait 2.0 s over seven deploys |
+| 2026-12-24 | K 4 state | fail, fixed, pass | format 3 to 4 and back; found: `rollback` did not wait for a server that took 28 s to stop, so its migrate step was not undone and nothing came up (fixed in `bin/live`), and the page called an undone update "updated and restarted" (fixed, `Deploy.Record`) |
+| 2026-12-24 | K 5 a restart | pass | "jason changed; the server now also runs :hot_proof; Loopyard.Application changed, which is not replaced as it runs"; up in 17.8 s |
+| 2026-12-24 | K 6 not proven | pass | killed with the snapshot on trial; the build before restored `updates.json` and format 3 as it started |
+| 2026-12-24 | K 1 to 6 again, with moves, fewer drains and layers merged | fail, fixed, pass | load 90 to 480: 11.1 s under the 3 GB download, both links of the joined machine up throughout; ten in a row 10.5 to 26 s, 1,227 to 1,229 processes, 134 to 138 MB, atoms 32,553 throughout; five broken builds gone back from. Found: a terminal whose page had just gone held the old code for up to 30 s, so going back ended in "not well" and a restart (fixed, `Loop.hand/2`) |
+| 2026-12-24 | K 7 another runner layer | pass | taken in 11.7 s; the joined machine's kernel link up 10 min across it, its machine link down 1.2 s, the layer good 30 s later; no line missing |
+| 2026-12-24 | K 8 a move under way | fail, fixed, pass | 3.0 GB in 7 files, taken at 53 MB and again while the agent finished up: arrived in 73 s, equal bytes. With the moves and the runner changed: at first the server's own runner restarted for the new layer in mid-send and the move was put back (fixed, `Updates.Machine`, `Pack.under_way/0`), and a second deploy could not ask at all (fixed, `Deploy`); then arrived in 62 s, both machines switched 2 s after it |

@@ -21,11 +21,18 @@ defmodule Relay.Splice do
   def run(a, b, tap \\ nil, cut \\ nil) do
     once(a)
     once(b)
+    # Told when the program it runs in has new code (`Loopyard.Deploy.Loop`):
+    # a pipe can be up for days.
+    Process.put(:loopyard_loop, true)
     loop(a, b, {tap, cut})
   end
 
-  defp loop({_, sa} = a, {_, sb} = b, {tap, cut} = how) do
+  @doc false
+  def loop({_, sa} = a, {_, sb} = b, {tap, cut} = how) do
     receive do
+      :new_code ->
+        __MODULE__.loop(a, b, how)
+
       {kind, ^sa, data} when kind in [:tcp, :ssl] ->
         tap && tap.(:in, data)
         forward(b, data, a, a, b, how)

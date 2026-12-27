@@ -2,11 +2,11 @@ defmodule LoopyardRunner.MachineKey do
   @moduledoc """
   This machine's own key, which the server knows it by, as the runner knows
   the server by the server's (`Loopyard.Pin`), kept in the runner's folder.
-  The kernel owns it (`LoopyardKernel.MachineKey`): the runner and the
-  kernel are one machine, with one key.
+  The link layer owns it (`LoopyardLink.MachineKey`): the runner and the
+  link under it are one machine, with one key.
   """
 
-  alias LoopyardKernel.MachineKey, as: Key
+  alias LoopyardLink.MachineKey, as: Key
 
   @doc "Where the key is kept."
   def file, do: Key.file(LoopyardRunner.state_dir())

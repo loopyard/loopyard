@@ -29,6 +29,7 @@ defmodule LoopyardWeb.ScreenSocket do
       link dropped). The viewer closing the socket ends the screen.
   """
   @behaviour Phoenix.Socket.Transport
+  use Loopyard.StateVersion, version: 1, keys: [:machine, :viewer, :screen, :early], handler: true
 
   alias Loopyard.{Machines, People, Screens}
 

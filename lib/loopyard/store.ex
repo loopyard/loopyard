@@ -10,6 +10,7 @@ defmodule Loopyard.Store do
       machine_requests/<id>.json  (a machine asking to join, until it is answered and a while after)
   """
   use GenServer
+  use Loopyard.StateVersion, version: 1, keys: [], tables: [__MODULE__]
 
   alias Loopyard.{Account, Agent, Device, Machine, MachineRequest, Person}
 

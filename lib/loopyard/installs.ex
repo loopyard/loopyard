@@ -18,6 +18,7 @@ defmodule Loopyard.Installs do
   watches (`subscribe/0`): `%{phase: :running | :done | :failed, lines:}`.
   """
   use GenServer
+  use Loopyard.StateVersion, version: 1, keys: [:installs, :procs]
 
   alias Loopyard.Machines
 

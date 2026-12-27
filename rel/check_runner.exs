@@ -22,12 +22,12 @@ defmodule CheckRunner do
       expected = for id <- ids, do: %{"id" => id, "result" => %{}, "jsonrpc" => "2.0"}
       ^expected = replies
 
-      # It ran through the kernel: the runner bundle packed in the program
-      # was taken into the kernel's store, and run from there.
-      [_] = Path.wildcard(Path.join([home, "kernel", "bundles", "*"]))
+      # It ran on the boot layer: the two layers packed in the program were
+      # taken into its store, and run from there.
+      [_, _] = Path.wildcard(Path.join([home, "layers", "bundles", "*"]))
 
       # How long a tool starts and answers, as every agent's does: the
-      # bundle is on disk now, so this is the hot path.
+      # layers are on disk now, so this is the hot path.
       times =
         for _ <- 1..5 do
           {us, ^expected} =
@@ -130,5 +130,14 @@ defmodule CheckRunner do
   end
 end
 
-[exe] = System.argv()
+[exe, release] = System.argv()
 CheckRunner.run(exe)
+
+# The server's own part: colouring code compiles as it runs, and macOS kills
+# a signed runtime that may not (`rel/macos/runtime.entitlements`).
+code = ~S|{:ok, _} = Application.ensure_all_started(:lumis)
+{:safe, html} = Loopyard.Code.html("a = 1", "elixir")
+true = html =~ "l-number"|
+
+{_, 0} = System.cmd(Path.expand(release), ["eval", code])
+IO.puts("Packed server coloured code.")

@@ -210,7 +210,7 @@ runner whose key the server
 does not know (removed while away, a home restored from before it joined)
 says so once in plain words and asks again every five minutes, and one
 started with no key at all stops the same way instead of being restarted
-by launchd for ever. Its kernel does the same (2026-12-21): `Keel.Node`
+by launchd for ever. Its kernel does the same (2026-12-21): `Keel.Link`
 tells the key check's refusal (Tether's `dial_error` `{:refused,
 :not_allowed}`, said by the server in the handshake) from a dial that
 failed on the way (refused or cut connection, timeout, TLS alert), says
@@ -322,7 +322,9 @@ mothership with a new lease, a cable instead of Wi-Fi or a second card is
 found again directly, from the relay too. With more than three addresses
 the relay comes five seconds later for each; at most eight are tried (40 s).
 Each address is a hint: what answers is held to the pin before anything is
-said. The kernel's own link does not read them yet: it dials `--link` only.
+said. The kernel's own link reads the same file before each dial
+(`LoopyardLink.links/1`; The link, below, has its times). A program from
+before layers dials `--link` only.
 Told `refused`, it says why once,
 leaves the relay alone for a minute, and goes on trying directly. The
 WebSocket runners used to dial through the relay, and join tokens for any
@@ -456,7 +458,8 @@ the fixed path: the one known to run here, never the new one. At `runner
 start` it claims the trial (a rename to `.trial.trying`), starts a watch
 let go of from the shell, and execs `loopyard.next` named as the fixed path
 (`LOOPYARD_EXE_AS`). The new runner says "trying" in its hello; the server
-answers `{:build_good, build}` as it attaches; the runner renames the trial
+answers `{:build_good, build}` as it attaches; 30 s later, if it is still up and
+its kernel is linked (where the one before was), the runner renames the trial
 to `.trial.good` (a rename the watch can no longer win), hard-links the old
 program to `loopyard.previous`, and renames `loopyard.next` over
 `loopyard`: the switch is that one rename. If the new program ends before
@@ -590,102 +593,274 @@ Tether streams (branch `hermetic-runner`) in one build, and proven by hand
 in the foreground with the packed program (`docs/testing-machine-links.md`,
 D and E). Not deployed.
 
+### Layers (2026-12-24, #157, #149)
+
+The owner's direction: "the lowest level thing that boots is tiny with
+minimal updates. We can sign this and name it. On top of that we can
+start stacking." So a machine's software is a stack of layers. Only the
+lowest is a program to the operating system; the rest is data it loads.
+
+| layer | what it is | where its code is | how it changes |
+|---|---|---|---|
+| 0, boot | the launcher, the Erlang runtime, Elixir, `:keel`, `:loopyard_kernel` | the program | a new program: the runtime, or a fix to itself |
+| 1, link | Tether, `:keel_link`, `:loopyard_link` (the server's pin, this machine's key, the ways to the server) | a layer | with any other update |
+| 2, runner | `:loopyard_runner` and its helpers (keeper, pty) | a layer | nearly every build |
+
+**A layer** is what a bundle was: a tar of beams, `priv`, consolidated
+protocols and a manifest, named by the SHA-256 of its bytes
+(`Keel.Bundle`). **A stack** is a list of layers, lowest first, named by
+the SHA-256 of their names in order (`Keel.stack_id/1`). A layer says what
+it stands on (`needs`: OTP, Elixir, the boot layer's build, and the stack
+of layers under it) and runs on nothing else, since its protocols are
+consolidated over exactly that. "Good" is said of a stack, never of a
+layer.
+
+**What the boot layer does** (`Keel.Stack`, no product words): finds the
+stacks on disk, checks each file against its layer's manifest and each
+manifest against its own ledger, loads the layers in order, enters each,
+watches that the stack is called good in time, goes back by itself when it
+is not, and says what it is doing and why it waits. It opens no
+connection: Tether is not in it, no module of it calls `:ssl`,
+`:gen_tcp`, `:inet` or `:httpc` (a test reads its beams), and OTP's own
+TLS lies beside it as files of the runtime, on the code path only once a
+layer asks for it (`runtime` in its manifest).
+
+**What the link does** (`Keel.Link`): dials the server, says what runs,
+fetches layers the server offers, and hands them to the boot layer
+(`Keel.Stack.consider/2`, `take/3`). It passes on "good" and "now". It
+decides nothing about what runs. What it does beside itself (asking,
+fetching) ends with it, so the link after it is alone with the files.
+
+**The trap, and the way out.** A bad link layer cuts the machine off from
+what could fix it. So the boot layer trusts no layer to say it is well: a
+stack on trial is good only when the *server* says so, over the link that
+is itself on trial, once the runner above it has reached the server too. A
+link that crashes, hangs as it starts, or runs and never links is not
+called good within the gate (60 s), and the boot layer, whose timer it is,
+puts the last good stack back, link included. Nothing in the layers can
+stop that timer: a layer is entered in a process of its own that the boot
+layer ends, and one that cannot be taken out ends the VM, whose next start
+finds the trial written down and goes back.
+
+**Good is said early, and counts late.** The server says good within a
+second, so a stack that ended a moment later was good for ever, start after
+start (seen on a real machine, 2026-12-24). It now counts once the stack
+has run 30 s (`settle_ms:`), its fallback and the copy of its state kept
+until then. The same for a program: it takes the installed place 30 s after
+the server saw it, and only if its kernel is linked too, where the kernel
+before it was. A good stack that later ends three starts in a row before
+those 30 s is gone back from as well (`starts` in the store); a node
+stopped in order, or that says it is leaving (`Keel.Stack.leaving/0`), does
+not count.
+
+**Only what differs is swapped.** Two stacks share their lowest layers
+as far as those are the same; the rest is taken out from the top and put
+in from there. A build that changes only the runner leaves the link up.
+
+**Integrity, honestly.** A layer is taken only if it is what the server
+this machine joined offered: its hash came over TLS 1.3 held to that
+server's key. At every start each file is checked against the manifest and
+the manifest against the ledger (`state.json`). This stops a damaged or
+half-written file, a layer meant for another stack, and anyone but this
+user (the folder is 0700, and one that is not is refused). It does **not**
+stop a program running as this same user: that could rewrite the ledger
+with the files. A signature by the server's key, checked at start, would
+not either, since the pin it would be checked against lies in the same
+folder and could be rewritten with it. It would only be worth its weight
+with the pin kept where this user's programs cannot write. So there is no
+such signature, and nothing here claims one.
+
+**State** (`Keel.State`). A layer may keep files whose format changes. It
+says so in its manifest: `state: %{name, version, reads}`. The boot layer
+keeps one number per name (1 until said otherwise) and knows nothing else
+of any format. When a layer's version is newer than the number, before the
+layer starts:
+
+1. the layer's migration module names the files it will touch
+   (`touches/2`, paths in the machine's own folder);
+2. the boot layer copies them aside (`snapshot/`, at most 64 MB and 4,096
+   files, else the update is refused) and writes that down;
+3. the layer migrates them (`migrate/2`), and the number moves.
+
+The copy is kept until the server calls the stack good. Going back, for
+any reason, puts the copy back before the old stack starts, so old code
+never meets state written by new. A crash at any point is the same as
+going back: the next start finds the trial and the copy. A layer that does
+not read the number it finds is refused. There is no migrating down: an
+older build is taken only if it says it reads the newer format. What was
+written to a touched file during a trial that failed is lost with it.
+
+**State in running processes.** Only keepers outlive a switch. A keeper
+says its protocol version first, and `LoopyardRunner.Keeper` speaks a list
+of them (`versions/0`). The rule: a runner starts keepers only of a
+version that the build before it already reads (`starts/0`, held by a
+test), so a new version ships twice, first read, then started. Then an old
+keeper is adopted by the new runner, and one started during a trial is
+adopted by the old runner after it went back.
+
+### What makes a new program
+
+`Keel.build/1` names a boot layer: layers are cut for it and run on no
+other, and a machine whose program has another build is offered a program,
+not layers. It is a hash of:
+
+| in it | how | why |
+|---|---|---|
+| ERTS | version | beams and native libraries are made for it |
+| `:kernel`, `:stdlib`, `:compiler`, `:crypto`, `:elixir`, `:logger` | version | the boot layer runs on them, and a VM cannot swap them under itself |
+| `:keel` (6 modules), `:loopyard_kernel` (2) | MD5 of each beam | the boot layer's own code: no layer may carry it |
+| `:asn1`, `:public_key`, `:ssl`, `:inets`, `:sasl`, `:os_mon` | version | lent to layers from the runtime's folder, so a layer leans on that exact version; nothing in the boot layer uses them |
+
+Moved out of it, into layer 1: Tether (every module was in), Telemetry,
+Keel's link, the machine's key, the server's pin and the ways. Not in it on
+purpose: `rel/launcher.sh` and `rel/macos/loopyard.c`, which go along with
+the next program there is. A fix to them alone that must reach every
+machine needs a change in `:loopyard_kernel` to carry it.
+
+Measured with `elixir rel/program_history.exs` over main's last 60 commits
+(first parent): 2 were a new program for every machine as it was (a Tether
+bump; the kernel's words for a key that is not known), at most 1 would be
+now. That one changed `node.ex` and the kernel's own file in what is link
+code today, so by content it is none.
+
 ### One design for updating a machine
 
-1. **The installed program is the kernel.** `~/.local/bin/loopyard`
+1. **The installed program is the boot layer.** `~/.local/bin/loopyard`
    started as `runner start`, `runner acp`, `runner mcp` or `runner
-   install-agent` boots
-   only the kernel's applications (Keel, `:loopyard_kernel`, Tether and the
-   OTP and Elixir they need); the runner is never part of that boot.
-2. **The kernel is replaced rarely, as programs always were.** When a
-   machine's kernel is not this server's (its build fingerprint differs,
-   or it has none because it is a runner from before the kernel) the
-   server offers its program over the machine link (`{:run_build, …}`),
+   install-agent` boots only that; the link and the runner are never part
+   of that boot. The file is the whole of Loopyard (a server is the same
+   file), so a new one is 26 MB however little of it changed.
+2. **It is replaced rarely, as programs always were**: when its build is
+   not this server's, or it has none because it is from before the kernel.
+   The server offers its program over the machine link (`{:run_build, …}`),
    and `LoopyardRunner.Upgrade` with the launcher's trial replaces it and
    falls back by itself when the new one does not prove itself.
-3. **Bundles carry the runner, every build.** A kernel that is this
-   server's is never offered a program. It is offered this server's runner
-   bundle over the kernel link and swaps it in place, with no restart of
-   the program, going back by itself when the new one fails.
-4. **One way to move bytes.** Programs and bundles cross in the same 256 KB
-   parts, resumed the same way, written the same way (`Keel.Transfer`):
-   the runner's `build_part` and the kernel's `part` are two messages for
-   one transfer, not two transfers.
+3. **Layers carry the rest, every build.** A machine whose boot layer is
+   this server's is never offered a program. It is offered this server's
+   stack over the kernel link and swaps what differs in place, with no
+   restart of the program, going back by itself when the new one fails.
+4. **One way to move bytes.** Programs and layers cross in the same 256 KB
+   parts, resumed the same way, written the same way (`Keel.Transfer`).
 5. **One line on the page.** A machine's page and its row say one thing
-   about its software (`LoopyardWeb.SoftwareLine`): a program being
-   replaced comes first, else what its kernel is doing, with the kernel's
-   build and the bundle it runs in a quiet line under it.
+   about its software (`LoopyardWeb.SoftwareLine`), as the machine says it:
+   "2.0.9 (a1b2c3d4) is ready, waiting: 2 agents would be cut off",
+   "Waiting to hear from Studio (10.0.0.5:4043: no answer; …)", "Trying
+   2.0.9", "Went back from 2.0.9 to 2.0.8: it did not prove itself within
+   60 s". On its page the last few steps are under it, a change of format
+   on its disk and one put back among them.
 
-The kernel's build fingerprint (`Keel.build/1`) is a hash of the runtime
-(ERTS), each carried application's version, and the MD5 of every module of
-Keel, `:loopyard_kernel` and Tether. The kernel works it out from what it
-has loaded; `mix package` works it out from the beams it cuts the bundle
-from; a test proves they agree. A bundle names the build it needs and a
-kernel of another build never runs it, and is not offered it.
+**On disk** a machine keeps the program that runs, the one before it, one
+waiting, and one more (`LoopyardRunner.Programs`); and the stack that is
+good, the two before it, the program's own and one on its way
+(`Keel.Stack`). Nothing goes before the new one was called good, and
+nothing a process still runs from goes at all.
+
+### Signing and naming
+
+On a Mac the packed file is a native program (`rel/macos/`), because a
+script has no name and cannot be signed as one thing.
+
+- **The file** (`dist/loopyard-macos-arm64`, installed as `loopyard`)
+  carries the launcher script and the compressed release as sections of
+  itself, under its signature, and runs that script. Trying a new program
+  and going back from it stays written once, in `rel/launcher.sh`, for
+  every system.
+- **`Loopyard.app`**, in the unpacked copy, stays in front of the Erlang
+  runtime while it runs: it is the process launchd started, so Login Items,
+  Activity Monitor and the firewall's list have a program called Loopyard
+  to name, and the runtime and every helper are under it. It passes signals
+  on, ends as the runtime ends, and leaves no runtime behind if it is
+  killed. The runtime's own process is still called `beam.smp`.
+- **Signed**: every Mach-O file inside, inside out, hardened runtime, the
+  identifier `ai.loopyard.machine` (and `ai.loopyard.machine.<file>`),
+  whatever is in the build. The runtime may compile as it runs and load
+  libraries (`runtime.entitlements` says why for each); nothing else may.
+  The helpers in the layers are signed ad hoc: a timestamped signature
+  would make every build another layer.
+
+**What the owner does, once.** Without a setting the signature is ad hoc:
+whole, but naming no one, and macOS then knows a program by its exact bytes,
+so a permission given to one build is asked for again by the next. With a
+Developer ID certificate in the keychain, that name is what is remembered:
+
+    # once: the certificate "Developer ID Application" (Xcode, Settings,
+    # Accounts, Manage Certificates), and the credentials notarytool keeps
+    xcrun notarytool store-credentials loopyard --apple-id <id> --team-id <team>
+
+    # every release
+    export LOOPYARD_SIGN_AS="Developer ID Application: <name> (<team>)"
+    MIX_ENV=prod mix package
+    codesign --verify --deep --strict -vv dist/loopyard-macos-arm64
+    ditto -c -k dist/loopyard-macos-arm64 dist/loopyard-macos-arm64.zip
+    xcrun notarytool submit dist/loopyard-macos-arm64.zip \
+      --keychain-profile loopyard --wait
+
+`LOOPYARD_SIGN_AS` is the only setting. A ticket cannot be stapled to a
+bare executable (`stapler` takes apps, disk images and packages), so a Mac
+that downloads it in a browser asks Apple the first time it opens; `curl`
+and the machine link set no quarantine. Notarization looks inside the
+file's own code, not into its compressed payload, which `Loopyard.app` and
+the runtime are in; whether Apple's service asks more of it is not known
+until it is tried.
+
+**Other systems** have the same shape and are not built. Linux: the script
+in front of the release as it is, the runtime in front of the process list,
+named by its unit file; no signature is expected there. Windows: a
+`rel/windows/` like `rel/macos/`, a native `Loopyard.exe` in front of the
+runtime, signed with Authenticode, with the launcher's trial in it, since
+there is no `/bin/sh`.
 
 ### Keel, and Loopyard on it
 
-The kernel is two layers, so it can leave this repository as a move, not a
-rewrite.
+Keel can leave this repository as a move, not a rewrite. It is three
+projects, so that what needs a network library is not in the boot layer:
 
-- **Keel** (`keel/`, app `:keel`, depends on Tether and the standard
-  library only) is generic. It knows a *node* (`Keel.Node`, the kernel
-  side), a *mothership* (`Keel.Mothership`, its book `Keel.Mothership.Book`),
-  *bundles* (`Keel.Bundle.cut/3`, `mix keel.bundle`), a *store*
-  (`Keel.Store`), a *loader* (`Keel.Loader`), one *transfer*
-  (`Keel.Transfer`), a one-shot runner (`Keel.Local`) and the contract
-  (`Keel.Contract`). No word of Loopyard, machines, runners, agents or
-  relays is in its names, messages, paths, logs or docs. Its tests stand
-  alone with an example mothership and an example bundle
-  (`keel/test/support`).
-- **The host supplies**, as options: the protocol name (`protocol:`), the
-  store's folder (`store:`), identity (the TLS options in `ways:`, a
-  function asked before every dial), what it carries (`carried:`), the
-  first bundle (`seed:`), the entry's context (`context:`), the idle rule
-  (`idle?:`, default the entry's `idle?/0`), the environment variable that
-  names the running bundle to one-shot commands (`running_env:`), log and
-  peer names, and on the mothership side who may connect (`authenticate:`),
-  what to offer (`offer:`), the gate (`served?:`) and the health rule
-  (`healthy?:` on the book).
-- **Loopyard's layer** (`kernel/`, `LoopyardKernel`): protocol
-  `loopyard.kernel`, store `~/.loopyard-runner/kernel`, the machine's key
-  (`LoopyardKernel.MachineKey`) and the server's pin (`Loopyard.Pin`), the
-  ways (the kernel link beside the machine link, then the relay by ALPN),
-  the seed (`priv/runner.bundle`) and `LOOPYARD_KERNEL_RUNS`. On the
-  server, `Loopyard.KernelLink` (the listeners and the gate),
-  `Loopyard.Kernels` (the book, healthy when the runner the bundle started
-  attached and says it runs that bundle) and `Loopyard.Bundle` (the cut:
-  the runner, entered at `LoopyardRunner.UnderKernel`).
+- **`keel/`** (app `:keel`, depends on nothing): the boot layer.
+  `Keel.Stack` (which stack runs, trying one, going back), `Keel.Store`
+  (the disk), `Keel.Loader` (into and out of the VM), `Keel.State` (formats
+  and undoing), `Keel.Local` (one-shot commands).
+- **`keel/link/`** (app `:keel_link`, on Tether): `Keel.Link`, the
+  contract (`Keel.Contract`) and `Keel.Transfer`. A layer on a node, a
+  library on the mothership.
+- **`keel/mothership/`** (app `:keel_mothership`): `Keel.Mothership`, its
+  book, and `Keel.Bundle.cut/3` (`mix keel.bundle`). Every test of the
+  three is here, with an example link and an example application.
+
+No word of Loopyard, machines, runners, agents or relays is in their
+names, messages, paths, logs or docs. The host supplies the rest as
+options (`Keel.Stack`, `Keel.Link`, `Keel.Mothership` list them).
+
+**Loopyard's own**: `kernel/` (`LoopyardKernel`: the store
+`~/.loopyard-runner/layers`, the layers packed in the program,
+`LOOPYARD_KERNEL_RUNS`, what is lent), and `kernel/link/`
+(`LoopyardLink`: protocol `loopyard.kernel`, the machine's key
+`LoopyardLink.MachineKey`, the server's pin `Loopyard.Pin`, the ways). On
+the server, `Loopyard.KernelLink` (the listeners and the gate),
+`Loopyard.Kernels` (the book, healthy when the runner the stack started
+attached and says it runs that stack) and `Loopyard.Bundle` (the cut).
 
 ### What runs on a machine
 
 **`runner start`.** The launcher boots the kernel (`-boot …/kernel`, a boot
-script `mix package` writes holding only the kernel's applications).
+script `mix package` writes holding only the boot layer's applications).
 `Keel.Loader.confine/0` then takes every other library of the release off
-the code path, so nothing of the runner can load except from a bundle. The
-kernel runs the last good bundle from disk (else the previous, else the
-seed the program carries, taken as good), then dials. The runner the
-bundle starts opens its own machine link with the same command line, as it
-always has. Offered another bundle, the kernel fetches and checks it at
-once, then switches when no process runs there (the entry's `idle?/0`),
-counting every five seconds; Update now (`{:now, hash}`) switches at once.
+the code path, so nothing of the link or the runner can load except from a
+layer. It runs the last good stack from disk (else one of the two before,
+else the program's own, taken as good). Its link layer then dials, and its
+runner opens the machine link with the same command line, as it always has.
+Offered another stack, the link fetches the layers that are missing and the
+boot layer checks them, then switches once no layer says a switch would cut
+something off (`waits/0`), asking every five seconds; Update now (`{:now,
+hash}`) switches at once.
 
-**A fresh machine** runs its seed at once. The kernel makes no key and
+**A fresh machine** runs its own stack at once. The link makes no key and
 dials nothing until the machine is one: the runner makes the key and asks
-to join; once allowed the kernel dials at its next second. (The first real
-join found the kernel and the runner each making a key at the same moment,
-each holding its own; a key is now made only if absent, and the kernel
-only reads it.)
+to join; once allowed the link dials at its next second.
 
-**`runner acp`, `runner mcp`, `runner install-agent`** run the same
-bundle from disk
-and never connect (`Keel.Local`): the one the running kernel named in
-`LOOPYARD_KERNEL_RUNS`, else good, else previous, else the seed. Every
-file is checked against the manifest's hash first; the bundle is loaded
-without being entered, and its `run/1` is called. The tool is started,
-answers a ping and ends in 290 ms on a machine's own folder (the program
-before the kernel: 250 ms, measured alternately), and 310 to 380 ms in
-`mix package`'s check.
+**`runner acp`, `runner mcp`, `runner install-agent`** run the same stack
+from disk and never connect (`Keel.Local`): the one the running kernel
+named in `LOOPYARD_KERNEL_RUNS`, else good, else the one before, else the
+program's own. Every file is checked against the manifest's hash first.
 
 **The server's own machine** is the same path. `Loopyard.LocalRunner`
 starts `loopyard runner start --socket …`, which boots the kernel; with
@@ -713,24 +888,48 @@ from `--link`. Through the relay a kernel names `loopyard.kernel` by ALPN
 and is handed to a loopback listener, as runners are by `loopyard.wire`;
 the relay learns that name, the server's name, sizes and timing.
 
-**The contract** (`Keel.Contract`, version 1; every field bounded and
-checked on arrival). The kernel asks `{:hello, about, running, state}` and
-is answered `:keep`, `{:run, offer}`, `{:retry, offer}` or `{:refused,
-text}`; it asks `{:part, hash, n}` and is answered `{:part, n, bytes}` or
-`:no_such_part` (only of the bundle offered to it now, only while it is
-served); it tells `{:progress, event}` (fetching, verifying, loading,
-waiting, trial, good, rolled back, refused; a flood of counts is heard at
+**The contract** (`Keel.Contract`; every field bounded and checked on
+arrival). The link asks `{:hello, about, running, state}` and is answered
+`:keep`, `{:run, offer}`, `{:retry, offer}` or `{:refused, text}`, an offer
+being a stack's name and its layers, lowest first; it asks `{:part, hash,
+n}` and is answered `{:part, n, bytes}` or `:no_such_part` (only of a layer
+offered to it now, only while it is served); it tells `{:progress, event}`
+(fetching, verifying, loading, waiting and for what, trial, good, rolled
+back, refused, a format changed or put back; a flood of counts is heard at
 most every 200 ms). The mothership tells `{:good, hash}`, `{:now, hash}`
 and `:ask_again`.
 
-**The state machine.** Fetch, check, unpack (owner-only, exclusive,
-renamed into place), stage, wait for idle, mount as a trial, and wait for
-the host's health rule; a bundle whose start fails, or that is not called
-good within 60 s, goes back to the bundle before and is remembered as
-refused until Try again. A trial left by a crash is refused at the next
-start.
+**The state machine** is drawn at the top of `Keel.Stack`. A trial left by
+a crash is refused at the next start, its state put back first.
+
+**Its ways, and how long they take** (`LoopyardLink.ways/2`,
+`Keel.Link`). The kernel link beside each address the runner keeps, the
+one that last worked first, then beside `--link`, at most eight; the relay
+only after each of those was tried. Fifteen seconds are shared among them,
+five at least each.
+
+| what happens | worst case |
+|---|---|
+| the address in use closes or refuses | noticed at once |
+| it goes silent (a cable pulled) | noticed in 65 s: Tether's 45 s without a word, up to 15 s between its heartbeats, 5 s to close |
+| then, another direct way answers | 15 s with up to three addresses, 5 s more for each after that |
+| no direct way answers | the relay after that same time |
+| on the relay, a direct way answers again | 60 s, and the link moves to it |
+
+On a real machine (2026-12-24): 5.2 s and 5.6 s after the address in use
+closed (10.6 s with one between that held another key), 46 s after it went
+silent, the relay 16 s after both closed, and direct again 32 s after one
+came back. An address that does not hold the server's key gets a TLS hello
+and an alert: no certificate, no name, not a byte after.
 
 ### Moving machines over
+
+**To layers** (this build), from the program before: as from any program to
+the next. The old launcher tries it, its runner takes back what its keepers
+hold, and 30 s after the server saw it the old program is
+`loopyard.previous`. Its first start puts the packed layers in
+`~/.loopyard-runner/layers`; `~/.loopyard-runner/kernel`, the old store,
+goes when the program was called good.
 
 **From 5d83e59c** (the program that takes builds over its link): it has
 no kernel fact, so the server offers its program; the runner takes it,
@@ -792,25 +991,36 @@ alone. What the relay learns is above.
     after a deploy that changed only runner code, its runner started again
     ran the build before's (found putting the kernel and streams together);
     the seed runs first there (`seed_first:`).
+12. macOS sets `XPC_SERVICE_NAME` to `0` in a forked child, so behind
+    Loopyard.app no runner knew launchd kept it, and none would have
+    restarted into a new program. The launcher gives the runtime the name
+    it was started with.
+13. Under the hardened runtime, `allow-jit` is enough for Erlang and not
+    for the library that colours code on the server: macOS killed the
+    server at the first page with code on it. `mix package` runs it now.
+14. `codesign` of a bare file with an `Info.plist` beside it seals the
+    folder, and the file moved elsewhere no longer verifies.
+15. A consolidated protocol holds a chunk whose order changes from one VM
+    to the next, so the same source was another layer each time.
 
 ### Ports, on the kernel
 
 Forwarded ports ride Tether streams (below, under the decisions on ports).
 On a machine that splits two ways:
 
-- **The code that carries a port is the runner's**, in the bundle:
+- **The code that carries a port is the runner's**, in the runner's layer:
   `LoopyardRunner.Link.Handler.handle_stream/2`, `LoopyardRunner.Forward`,
   `LoopyardRunner.Ports` and `Loopyard.Wire.Shapes` (`max_streams/0`, 128).
   A change to any of them is a new bundle for the same kernel, taken when
   the machine is idle, never a new program: the kernel's build names only
-  Keel's, `:loopyard_kernel`'s and Tether's modules, and the runtime
+  Keel's and `:loopyard_kernel`'s modules, and the runtime
   (`bundle_test.exs` changes `Forward` alone and the build stays).
-- **Streams themselves are Tether's**, in the kernel: the runner's links
-  are made in the kernel's VM with the kernel's Tether (revision 6 since
-  this build). The server's three listeners (socket file, machine link,
+- **Streams themselves are Tether's**, in the link's layer under it: the
+  runner's links are made with that Tether, and a new one is a new layer. The server's three listeners (socket file, machine link,
   relayed) take 128 streams and hold 2 MB of each.
 
-So a machine whose kernel carries a Tether before streams has another
+A machine whose program is from before layers and whose kernel carries a
+Tether before streams has another
 kernel build: the server offers it this server's program over the machine
 link (`{:run_build, …}`, `Machines.program_differs?/1`), never a bundle, and
 until it has taken it, a port of it answers "<machine> needs its update"
@@ -916,8 +1126,9 @@ wait); the kernel link's figures at the machine between heartbeats; how
 long a connection sat in Tether's backoff before it came up; anything on
 the relay's own hops.
 
-**This Tether is a new program for every machine.** The kernel carries
-Tether, and its build fingerprint names Tether's modules
+**This Tether was a new program for every machine**, the last one that
+is: Tether is a layer since (Layers, above). The kernel carried
+Tether, and its build fingerprint named Tether's modules
 (`Keel.build/1`), so taking this Tether made the kernel's build
 `051e6176d00676ab` (main at 3018b1e5) `4fcf296bae10cdab`. Every joined machine is offered the
 server's program over its machine link (`{:run_build, …}`), never a
@@ -968,8 +1179,8 @@ ssh. The shell exiting ends the stream with its status.
 
 Because the helper is in the runner's `priv`, it travels in the runner
 bundle (a bundle's `lib/<app>/priv`), so this is **a bundle change, not a
-new program**: the kernel's build fingerprint names only Keel's,
-`:loopyard_kernel`'s and Tether's modules and the runtime. A bundle's files
+new program**: the kernel's build fingerprint names only Keel's and
+`:loopyard_kernel`'s modules and the runtime. A bundle's files
 are unpacked owner-only and not executable, so the runner runs a private
 copy (`~/.loopyard-runner/bin/loopyard-pty-<hash>`, 0700) made from the
 checked bytes. A machine's program built without a C compiler has no
@@ -1252,8 +1463,8 @@ a shell nobody opens again for two minutes, then ends it.
 
 **Switching.** A fetched and checked bundle or program is switched to at
 once when every process on the machine is held by a keeper and no
-proposal waits for an answer (`LoopyardRunner.Procs.waits_for/0`, which
-both the kernel's `idle?/0` and the program's gate ask); otherwise it waits
+proposal waits for an answer (`LoopyardRunner.Procs.waits/0`, which
+both the kernel's `waits/0` and the program's gate ask); otherwise it waits
 as before, with Update now, which stops only the processes no keeper
 holds. The machine's page says it in one line, "Updating to X, its 2
 agents kept running", and says the second half only while a switch goes on
@@ -1271,10 +1482,11 @@ agents never pause, and no way to say "bring everything up to date now".
 (`Loopyard.Pass`, a small pure state machine), one machine at a time, each
 taken through three steps (`Loopyard.Updates.Machine`).
 
-1. **Drain.** Every agent on the machine is held still
-   (`Loopyard.Agents.pause/2`, all of it in `Loopyard.Agents.Pause`, which
-   the agent's server only carries out). Nothing new starts, and what is
-   going is let finish before anything is cut. A working agent's turn is
+1. **Drain.** Only the agents that must start again are held still
+   (`Machine.plan/1`; "Whom it stops", below; `Loopyard.Agents.pause/3`,
+   all of it in `Loopyard.Agents.Pause`, which the agent's server only
+   carries out). Nothing new starts in them, and what is going is let
+   finish before anything is cut. A working agent's turn is
    given a while to finish by itself (`:update_finish_ms`, three minutes),
    sub-agents and all; a turn that ends in that time is never interrupted,
    and the agent is stopped between turns with nothing said to it. What a
@@ -1307,8 +1519,46 @@ taken through three steps (`Loopyard.Updates.Machine`).
    Bounded (`:update_switch_ms`, 10 min).
 3. **Pick up.** Each held agent starts again resuming its session, on the
    version every machine runs, is told in one line that the update is done
-   (`Handoff.update_continue_prompt/3`), and then gets what the person
-   wrote meanwhile, in order.
+   (`Handoff.update_continue_prompt/4`), with what was stopped in its
+   background and how to have it go on where its kind can, and then gets
+   what the person wrote meanwhile, in order.
+
+**Whom it stops (2026-12-24, #154).** An agent is stopped when its coding
+agent's version changes, or when the switch would end its process: the
+runner's software changes and no keeper holds the process, or the keeper
+holding it speaks a version the new runner does not. Every other agent
+goes on, in its turn, with its process. A vitals row says which keeper
+holds a process (`"keeper"`, its version; additive, runner code). So a
+new bundle or program stops nobody, and Update all machines on machines
+that are up to date does nothing. Before this a press stopped every agent
+on a machine that was behind on anything, and that is most likely what
+stopped an agent on 2026-12-23 some minutes after a roll that had cut
+nothing: nothing was recorded, so it could not be proved. The question
+asked before an update names each agent it stops and what goes with it
+("It stops api, with its sub-agent "Look around", running for 2 min. It
+carries on after. 2 others go on."), and so does the machine's page.
+
+**Work in the background.** An update that begins by itself waits for the
+sub-agents and commands of the agents it would stop, for up to
+`:update_work_ms` (30 min) since it first waited for that machine. By
+hand it does not wait that long: the question said what it stops. What
+was cut is told to the agent as it is picked up, and a kind that can have
+a sub-agent go on says how (`resume/1` of `Loopyard.Inference.Tasks`;
+Claude Code by SendMessage to the agent's id, Codex has no way).
+
+**What was done** (`Loopyard.Updates.History`, `updates-history.json`,
+the last 50 passes): who or what began each pass, and per machine each
+step with its times, its result and, of a drain, every agent, stopped or
+not, and why. One info line in the server's log per step. The last five
+are on the machine's page, under Updates. The line in a stopped agent's
+conversation says what for ("Stopped for an update of Claude Code to
+2.1.357.").
+
+**Behind** says since when and what it waits on ("Behind: Claude Code
+2.1.357, for 25 hours. Waiting for a sub-agent of api, running for 2
+min"). A machine behind for a day is said once in the log, and to owners
+on Home, a line that opens the machine, until it is up to date. There is
+no push notification for it: Loopyard has none of its own to send yet.
 
 The pass takes this server's own machine first, then the others as they
 joined. A machine already up to date is not touched. One not linked is
@@ -1322,7 +1572,7 @@ already moved stay, the rest are never drained, and the Machines page says
 where it stopped and why. Whatever happens, no agent is left held
 (`Machine.release/1` when a pass ends and when the server starts).
 
-**When.** By hand: Update all machines on the Machines page, and Update
+**When.** By hand: Update all machines on the Software page (from Machines), and Update
 (Try again after it went back) on a machine's own page: the one action,
 which replaced Update now. By itself: a machine behind for longer than
 `:update_after_ms` (a day) is taken at the next moment none of its agents
@@ -1391,6 +1641,256 @@ Codex has no version command of its own bridge beyond `--version`: a
 version counts as running when `codex-acp --version` and the `codex`
 beside it both answer (`LoopyardRunner.Tools.Codex.runs?/1`), which does
 not prove a turn works.
+
+### The server takes new code without dropping its links (2026-12-24, #156)
+
+Until now every deploy ended the server and started it again: every
+machine link, kernel link, terminal, screen, forwarded connection and page
+dropped and was made again, several times a day. Most deploys change
+ordinary modules, which a running VM can take in place.
+
+**Decided: load the changed modules into the running server** (a), not a
+kernel for the server (b). A machine's kernel can swap its whole bundle
+because it holds nothing the bundle needs: keepers hold the agents. The
+server's listeners, links and streams are Tether's and Bandit's processes,
+and what they hand to is ordinary Loopyard code; a kernel that owned them
+would have to own Tether, TLS, the identity rules and the streams' windows,
+and pass each message over a boundary that does not exist now. That is a
+rewrite of the server to avoid a restart that is needed only when those
+very parts change. The VM already swaps modules under processes that keep
+their connections. It lives in the server (`lib/loopyard/deploy/`) and not
+in Keel: any change to a Keel module is a new kernel for every machine.
+
+**A deploy finds out by itself which kind it is.** `mix package` writes
+`releases/<vsn>/deploy.json` (`Loopyard.Deploy.Manifest`) into every build:
+the runtime, each dependency, the config, the server's supervision tree,
+each of our modules (its code, how it starts, its struct's fields, its
+state version), and the home's format with its migrate steps. The running
+server compares its own with the new one's and with what is alive in it
+(`Loopyard.Deploy.Plan`, a pure function), and answers *hot*, or *restart*
+with the reasons in words. Anything it cannot tell is a restart.
+
+What **always restarts**, and how it is seen:
+
+| what changed | seen by |
+|---|---|
+| Erlang, Elixir, or a native library of theirs | versions, and the files' hashes |
+| a dependency (Tether, Bandit, Phoenix, Hyperkit...) | the hash of its source, with the toolchain and config |
+| config read at boot | `sys.config`, per application |
+| the supervision tree, or a socket of the endpoint | the child specs, worked out when packing |
+| the code that starts the server, or holds its ports (`Loopyard.Application`, `PortLock`), or that judges a deploy (`Loopyard.Deploy.*`), or the boot layer (`Keel`, `LoopyardKernel`) | those modules' code |
+| how the launcher starts the VM, or what macOS lets it do | that part of `rel/launcher.sh`, and the entitlements |
+| an application added, removed or declared otherwise | its `.app` |
+| a long-lived process that starts differently (`init/1` and what it calls), without a new state version | that code's hash |
+| a long-lived process with no state version | the process is alive and its module says none |
+| state that changed with no conversion | state versions; live terms holding a struct whose fields changed |
+| a home format older than the running one, a migrate step touching more than 64 MB, or files a process keeps in memory without a conversion there | the format and its steps |
+
+The link and runner layers are not in this list: to the server they are
+files it cuts and offers, and a few functions, so a build that changes only
+them is hot, and the machines take it in turns.
+
+Dependencies are compared by source, not by compiled code: compiling the
+same Jason, Mint, Plug or Phoenix twice gives different bytes (literal maps
+come out in another order), and deploys come from many worktrees. Our own
+modules are compared by their expanded code with line numbers and the
+build's folder taken out.
+
+**State.** A process that outlives a deploy has a **state version**:
+
+```elixir
+use Loopyard.StateVersion, version: 2, keys: [:relay, :links, :seen], converts: [1]
+
+# from state version 1, and back to it
+def code_change(1, state, _), do: {:ok, Map.put(state, :seen, %{})}
+def code_change({:down, 1}, state, _kept), do: {:ok, Map.delete(state, :seen)}
+```
+
+The module of a handler or a socket (`handler: true`: it keeps its things in
+Tether's or Phoenix's process) has a version too, and no conversion: a new
+version of it restarts.
+
+`keys` is the state's shape; a test holds every process of a running server
+to it, so a shape cannot change without the version. A map kept under a key
+only for a while (an agent's move, its pause) says its own keys too
+(`inner: [move: [...]]`), and the tests that move and pause agents look at
+the states while they do (`Loopyard.Shapes`). `code_change/3` is
+OTP's own: the process is suspended, the new code loaded, its state
+converted, and it is resumed. Going back converts what it holds *by then*
+to the old shape, so nothing that happened in between is lost; it is also
+given the copy kept from before (`kept`), for what the new shape dropped.
+Every conversion is first rehearsed on copies in the new program's own
+VM, beside the server, so one that raises is found before anything is
+loaded. One that raises only in the server finds every process still
+suspended: the kept copies go back in exactly, the old code is loaded, and
+nothing happened.
+
+**The home's files** keep their one way: `Loopyard.Format`, a number and
+its **migrate steps**. A step may now say which files it `touches/0`, how
+to `undo/1` itself, and which processes keep those files in memory
+(`kept_by/0`). Before the steps run, a **snapshot** of what they touch is
+taken (`<home>/snapshot`, one at a time, at most 2 GB). A deploy migrates
+in one way whichever path it takes: *the new program* runs the steps
+(`Loopyard.Format.upgrade/1`), at its own start when it restarts, or
+beside the running server, which holds its writes still meanwhile, when it
+is taken hot. Until the new code has proven itself the snapshot is on
+trial. Going back runs each step's `undo/1`, or, for a step without one,
+the snapshot is **restored** and what the new code had written is kept
+beside it. A step cut short (a crash) is restored and run again from the
+start. An older build that finds a snapshot on trial by a newer one
+restores it by itself, so the restart path goes back too.
+
+**Three places, the same words.** State version, migrate step, snapshot and
+restored mean the same everywhere, but there are three kinds of state, each
+with one owner, and none reads or writes another's:
+
+| state | whose | version | migrated by | going back |
+|---|---|---|---|---|
+| the server's running processes | `Loopyard.StateVersion` | the module's `version:` | the deploy, with `code_change/3` | converted down, or the kept copy |
+| the files in the server's home | `Loopyard.Format`, `Loopyard.Snapshot` | the home's one number | the new program | `undo/1`, or the snapshot restored |
+| a machine's files in its runner's folder | `Keel.State` | one per name, in a layer's manifest | the machine's boot layer | the snapshot restored |
+
+They stay apart because they are decided in different places at different
+times: a machine takes its layers when it can, often long after the server
+took the build, and goes back by itself with nobody to ask. The server's own
+machine keeps its files in the server's home, under `runner/`; no step of
+`Loopyard.Format` touches that folder (a test holds them to it), and a
+snapshot of the home never has it in. The order is fixed: machines are
+offered a build's layers only once the server called that build good, so a
+deploy gone back from never leaves a machine ahead. A rollback *later* can:
+a machine whose layers migrated a file refuses the older layers that do not
+read it (there is no migrating down there), keeps the stack it has, and says
+why on its line.
+
+**Taking it** (`Loopyard.Deploy`):
+
+1. *Ready.* Our applications are copied from the new build to
+   `<home>/taken/<build>` (the program's own unpacked folder is cleaned up
+   by later ones). Every one of our modules is loaded, so none is loaded
+   later from the wrong build. Old code left from the deploy before is
+   purged with `:code.soft_purge`; what still runs it is waited for (30 s),
+   never killed, and named if it does not let go: then it is a restart.
+2. *Switch.* The processes that convert are suspended, their states kept,
+   the migrate steps run, all changed modules replaced **at once**
+   (`:code.finish_loading`, all or none, so there is no order between them
+   to get wrong), states converted, everything resumed.
+3. *Trial*, ten seconds. The self-check asks the server over HTTP, looks
+   that every process of the tree is the one it was, that each answers, and
+   that no link dropped. Any crash in our code is a failure, and so is a
+   link's own handler that raised (Tether answers for it and the link goes
+   on; it is heard through Tether's telemetry). A long-lived
+   process whose callback raises does not crash: it is held where it is,
+   with its state and the message as they were, and once the old code is
+   back it handles that same message with it. (What the callback had
+   already sent or written before it raised happens twice.)
+4. *Good*: the new program takes the installed one's place, the server
+   says its new build, and the machines are offered the new runner code in
+   turns as after any deploy. *Not good*: the old code is loaded back, the
+   states and files with it, and the deploy says why. If going back does
+   not work either, the program on disk is still the old one, and the
+   deploy starts that.
+
+**Pages** hold templates and closures of the old code, so each is mounted
+again over the connection it has (a second; what was typed stays), and
+loaded again if the stylesheet or script changed (`LoopyardWeb.Fresh`), as
+after a restart. A terminal's and a screen's bytes are on sockets of their
+own and do not notice.
+
+**How it is asked.** `bin/live deploy` keeps the build as before, then runs
+the new program as `loopyard server take`. That connects to `deploy.sock`
+in the home (0600, and only the user Loopyard runs as is answered, asked of
+the system) and says where it is unpacked; the server does the rest, and
+the exit status says what became of it: 0 taken; 10 it needs a restart,
+with the reasons, and `bin/live` does today's restart; 11 gone back from,
+and nothing was cut; 12 the server is not well, and `bin/live` starts the
+build before; anything else, the server could not be asked (it is not
+running, or older than this), and it is a restart. A server with pages
+open can take half a minute to stop, and its home is in use until then:
+`bin/live` waits for its process to end before it goes on. Rollback is
+always a restart: with the server stopped, the newer program runs `server undo --to
+N` for the format the older one reads (`server format`).
+
+**Said on the page** (`LoopyardWeb.DeployLine`, on Home and Machines): one
+line for a day, "Loopyard was updated without a restart. Its migrate step
+ran.", or that it restarted and why, or that an update was undone (by
+itself or by a rollback) and why, and that what its migrate step changed is
+restored.
+An exception's own words are shown only when they were written for a
+person: a `KeyError` quotes the state it was raised over, and that is for
+the log.
+
+**The machine next to it.** The server's own runner is replaced only when
+its code, its kernel or its Erlang changed (`LocalRunner.outdated?/1`), not
+because the program has a new number, so a deploy of server code leaves
+that link alone too. For that the same runner must be the same layers
+whoever cuts them: `Keel.Bundle` (`keel/mothership`) writes what Elixir's compiler keeps in a
+consolidated protocol in a fixed order, where it came out in the order that
+VM had made its atoms.
+
+**Lines are never let go of unseen.** A runner that links again is asked to
+go on from the last line the server holds. A line printed before that
+question reached the process went ahead, and was acknowledged for the ones
+before it, which were then lost (five lines of a stand-in agent, found by
+the run below, and again by a program update on a real machine). Now the
+server does not take a line ahead of missing ones: it asks for them again
+and passes over what comes until they do, and takes a line alone only when
+the runner no longer has those before it (`ahead/3` in
+`Loopyard.Agents.Server`). It is the server's to do, so it is right with
+every runner there is, however old.
+
+**A move under way** (`Loopyard.Moves`) goes on across a hot deploy: its
+folder passes through two processes of the server that stay in the code they
+started with, on links that are not cut. A second deploy that changes that
+code while the same move still sends waits half a minute for it and then
+restarts, and a restart puts the move back, as it always did.
+
+New runner code would cut a move off as well, so a machine does not take it
+while an agent is on its way to or from it: the server does not give it its
+turn (`Loopyard.Updates.Machine`, "Waiting for the move of shop"), and a
+runner that was told already counts a pack it carries
+(`LoopyardRunner.Pack.under_way/0`) as something it would cut.
+
+**Copies on disk** are tidied ten minutes after a build was taken, hot or
+at a start (`LoopyardRunner.Programs`). The copy this VM was started from
+stays as long as it runs, though the server is another build by then.
+
+**What stays honest.** A shape nested inside a state that is neither a
+struct nor said with `inner:` is the author's to version. A
+migrate step's own effects outside the home are not undone. A page that is
+mounted again keeps what LiveView recovers (a form's fields), not what only
+its process held. Code that only runs at boot is taken at the next start.
+Our loops and forwarded connections move to the new code within two
+seconds, also while they wait for someone slow: a page that went away, a
+paused download, a shell that does not read (`Loop.hand/2`, `Loop.ask/3`).
+What still holds the code it began with is an upgraded connection (a
+WebSocket to a dev server) whose visitor does not read, someone listening
+to the sound, and an agent's move. One deploy goes through beside them. A
+second that changes the same modules waits half a minute, then restarts,
+and says so; and one that has to go back from those same modules restarts
+into the build before. A runner with new code is still offered it in
+turns, and its machine's link is made again as it switches. The launchd
+side of a restart is unchanged, and is run only by tests with a stand-in.
+
+**Run for real** (`docs/testing-machine-links.md`, K): packed builds given
+through `bin/live` to a throwaway server with two real runners, a terminal
+running `top` on each, and a stand-in agent mid-turn on each, saying a
+numbered line every half second.
+
+| deploy | what became of it | time |
+|---|---|---|
+| a page, a context, a callback and 16 more modules, under a 3 GB download over a machine's link | hot; the download whole, no link made again, no line missing, the longest wait for one 0.55 s | 10.7 s |
+| ten of those in a row | hot; 1,224 to 1,229 processes, 132 to 142 MB, no old code, the same atoms | 10.5 to 10.9 s each |
+| a process's state and a file's format, both with a conversion | hot; both converted; a rollback put both back | 10.7 to 11.2 s |
+| the same, and a page that answers 500 | gone back from; the file and the state as they were | 6.4 s in all |
+| the same, and a conversion that raises | found in rehearsal: nothing was loaded, the file restored | 4.3 s in all |
+| a callback of the agents that raises; a link's handler that raises; a page that answers 500 | gone back from, nothing lost | 6 s in all, 21 s at the highest load |
+| other runner code | hot; the machine swaps that one layer in its turn, its kernel link stays up | 11.7 s |
+| in the middle of an agent's move, 3 GB on its way | hot; the move goes on and arrives whole; machines take new runner code after it | 10.8 to 11.1 s |
+| a dependency and the supervision tree | restart, with both named | 17.8 s in all |
+| the migrate step at a restart, then killed before it was good | the older build restored the files as it started | |
+
+Ten seconds of each are the trial. On this Mac at a load over 300 a hot
+one took up to 30 s.
 
 ### Not built yet
 
@@ -1489,6 +1989,184 @@ else was the product as it is. The script is not in the repository.
 
 Not yet tested: the second account through its own token, long sessions, and
 Fable on both ends.
+
+### Continuing an agent on another machine
+
+An agent moves to another machine as one thing: its working folder, whole
+and as it is (`.git`, uncommitted work, ignored files, dependency and build
+folders), with its coding agent's session record and the files attached to
+it in Loopyard. Nothing goes through git or any server: the old machine's
+runner packs the folder into a stream, the mothership passes it on, the new
+machine's runner unpacks it (`LoopyardRunner.Pack`, `Loopyard.Moves`). Both
+streams are Tether streams on the machine links that are already there,
+opened by the mothership; the pack is never whole in memory or on the
+mothership's disk, and a slow reader slows the sender.
+
+The pack is Loopyard's own framed format, deflated
+(`LoopyardRunner.Pack.Format`). A list comes first: every folder, link and
+file with its mode, time, size and SHA-256. The new machine answers with
+what it has of that already, and the bytes of the other files follow. It
+keeps modes, times, links (as links, never followed; one that points
+outside the folder is not made and is named) and empty folders. It does not
+keep owners, extended attributes or hard links (each arrives as a file of
+its own); sockets and pipes are left out and named. The file system is
+reached through a small driver (`LoopyardRunner.Pack.Driver`): one for macOS
+and Linux, and one for Windows that says it cannot yet, with what differs
+there.
+
+It is all or nothing. The new machine writes into a folder beside where it
+will go (`.loopyard-arriving-<part>`). Each file is hashed as it is written
+and must be the listed one; then everything on the list is looked at where
+it lies (kind, size, mode) and there may be nothing else; and once more,
+right before it is renamed into place in one step, nothing may have changed
+since. It never writes over a folder that holds something: the summary says
+so first and offers another path. The folder on the old machine is never
+changed. A file that is not what was listed when its turn comes stops the
+move, naming it: the copy would be of something that never was.
+
+A move goes on by itself when a link drops, or a runner, a machine or this
+server stops. There is one way of doing that: the same thing again from the
+top. The old machine lists the folder afresh, the new one makes the
+arriving folder agree with the list (what is not on it goes, and every file
+there is read and hashed before it counts as had, whatever wrote it), and
+only the rest is sent. So nothing is kept of how far a move had got, a file
+half written as the power went is simply sent again, and what changed on
+the old machine meanwhile arrives as it is now. What is sent again is what
+was on its way, and the file it was in. Only a file of 8 MB or more is gone
+on with inside, from the bytes that lie there, if it still begins with
+them. Measured: a 100 MB file cut at 80 % took 183 MB to arrive with whole
+files only, and 101 MB this way; and with whole files only, one that takes
+longer than the link ever holds would never arrive.
+
+The rules of that:
+
+| | |
+|---|---|
+| How long it waits | Ten minutes from the drop, and again from the next one if more had arrived by then, so a runner that ends at the same file each time does not go on for ever. The step that waits says "Waiting for studio. It goes on from here by itself.", with Cancel. |
+| After that | It is put back: the agent goes on where it was (as soon as that machine is there, if that was the one away), nothing is in place, and what arrived stays for a day. The same move made again to that machine has the same id (`moves/left.json`), so it too sends only the rest; the summary says how much is there already, and counts it as room. |
+| Cancel | Takes everything away, what an earlier try left included. A machine that is away is told when it is back (`moves/owed.json`). |
+| Another machine chosen | What the first try left is taken away there. |
+| The disk fills | Everything of the move is taken away at once: a full disk is worse than sending again. So is all of it when nothing had arrived yet, or when someone took the arriving folder away. |
+| The new machine is removed | Its runner takes everything away before it stops. |
+| What is kept, and how long | A day after anything of the move last came. A runner looks as it starts and once an hour (`Pack.sweep/1`). |
+| This server restarts | A move whose agent had been stopped for it goes on. The plan is on disk already (`moves/<agent>.json`); with it goes what is needed to start the agent again (whether it was at work, what was cut short, its steps so far). One still finishing up had changed nothing, and is said not to have happened. |
+
+A runner keeps a small ledger of what a move has there (`moves/<move>.json`
+in its folder). What it takes away is first renamed to a name of its own
+(`.loopyard-leaving-<random>`, noted in `moves/leaving/`) and then removed,
+however long that takes (`LoopyardRunner.Pack.Away`). Writing and taking away
+are done by processes of the runner's own: Tether kills a stream's handler
+as its connection ends.
+
+A worktree joins its repository when the new machine has it
+(`LoopyardRunner.Pack.Git`). The new machine looks where the repository is
+on the old one first, then under the folders agents may use, for one that
+shares its history (it holds the first commit). The worktree's files come
+from the pack as always; with them come the git folder that is the
+worktree's alone (HEAD, index, logs), the commits the repository there
+lacks as a git bundle, and the objects the index names that no commit holds
+(what was staged). There, the bundle and objects are added to the
+repository, the worktree's git folder becomes `.git/worktrees/<name>`, and
+the folder gets its one-line `.git` file. Git is never run in the arrived
+folder, so nothing in it is rewritten: the index is the bytes that were
+sent, and staged and unstaged work is as it was. A branch that is checked
+out there already, or that has commits the worktree does not have, is said
+in the summary and stops the move before anything is sent; it is looked at
+again as it is put in place. A move that fails or is put back takes the
+registration and the branch away again. Objects that were added stay,
+unreferenced, until git clears them.
+
+When the repository is not there, the worktree arrives as a repository of
+its own with the whole history (its `.git` put together from the
+repository's git folder and the worktree's own), and worktrees of the same
+repository that move later join that one: the history travels once. A
+worktree in the middle of a merge or rebase, one without a commit, and
+either machine without git also travel that way.
+
+A move is several parts (each folder, the files beside them, the attached
+files, the session record), and they are one thing. Each part is written
+and checked on the new machine and then waits beside where it goes. When
+every part is there the mothership sends one list of what it saw arrive
+(each part's count, size and hash) and the runner puts them all in place, or
+none (`Pack.commit/2`, asked as `place`). It writes down what it is about to
+rename before it does, so a runner stopped in the middle takes it out of its
+place again as it starts. Asked twice, because the answer was lost with the
+link, it says the same again. A part that is missing or has changed on the
+disk is sent again; anything else that is wrong fails the move with every
+part back where it waited. The agent is marked moved only after that
+answer. So a move never ends "moved, but without its session".
+
+Claude Code keeps a session under `~/.claude/projects/<the folder's path,
+every character that is not a letter or digit made a dash>/`, so the record
+is put where the new path says, and a changed path is written into it. An
+agent whose record is not on the old machine at all is said so in the
+summary, before Move: it starts fresh from its notes there.
+
+Before Move, one summary: from, to (the path can be changed), what goes and
+its size against the room there, and what was looked at, a line each. A
+start folder that holds several projects lists them, the ones the agent
+worked in chosen (read from its steps). After Move the agent's page shows
+eight steps from what the machines say: finishing up, stopped, packing,
+sending, unpacking, checking, putting in place, starting. An agent at work
+comes to its stopping place the way it does for an update of its machine,
+through the same code (`Loopyard.Agents.Pause`, the pause marked as the
+move's): its turn is given a while to finish by itself, and one that does is
+never interrupted; what it left going is given a while; only then is it
+interrupted and asked for a note, each wait bounded, and "Stop now" ends the
+waiting. One at rest skips that. Cancel works until it is being put in
+place, and whenever a machine is waited for. A move asked for while the
+agent's machine is being updated waits, saying so on the agent's page, and
+is worked out again and begun when the update is over. On arrival the agent
+is told where it now runs and that tools, runtimes, services and paths may
+differ (`Loopyard.Inference.Handoff.arrival_prompt/7`).
+
+Agents that are stopped or never ran move without being started, and
+start on the new machine with the next message. Archived agents move too,
+from the Move agents page, which lists them marked: one has no server of
+its own, so the queue carries it (`Loopyard.Moves.move_archived/2`), its
+record says where it now is, and it stays archived. "Bring it back" in the
+list of what moved (`Loopyard.Agents.unarchive/1`) makes it an agent again,
+and it starts there with the next message, told that it moved.
+
+Several agents go as a queue of single moves kept on disk
+(`Loopyard.Moves.Queue`), one after another; agents that share a folder go
+together, the folder once; one that fails does not stop the rest.
+
+A machine is offered as somewhere to move to only when its runner says it
+packs the way this server does (its `pack` service is `"listed"`). One that
+packed before there were lists says `"available"`, and a server from then
+looks for that word: whichever of the two is behind, the move is not
+offered, the page says "It needs its update first.", and no agent is
+stopped.
+
+`test/chaos/run` proves this with a real mothership and two real runners
+on one computer, the runners reaching it through a proxy that cuts,
+stalls, slows, corrupts and counts. After each case it checks that the
+source is byte for byte as it was, that the target is whole or has nothing,
+that the agent answers on exactly one machine in its same session, that
+nothing is left running or half-written (or, where a move is put back, only
+what is kept for the next try), that the steps said what happened, and that
+the move then succeeds and leaves nothing. For a link cut half-way it counts
+the bytes on each leg. Three more cases carry what is not a move (turns, a
+terminal through a cut link, a port and the screen, at once) between this
+build and the one before it, whichever end is the older. What it found and what was fixed: progress was not
+shown until the end on a slow link (a monotonic time compared with zero);
+a full disk was reported as a pack that could not be read; a folder
+emptied under the arriving pack still passed the hash check, which is why
+the disk is looked at as well.
+
+Limits known: a file is read twice on the old machine, once to list it and
+once to send it, and the list is held in memory on both machines while
+it is packed (under 60 MB for 100,000 files, which take 16 s to list; 1.2 GB
+in three files takes 1 s); the new disk has to keep modes, so a folder does
+not move to one formatted ExFAT; messages from the sending machine no longer
+wait behind the pack on a slow link (another agent there answered in 0.26 s
+at 100 kB/s), except once when a fast link turns slow in the middle of a
+connection, until Tether has measured it again (12 s, right after 85 MB/s);
+the same path on both machines could not be run on one computer with two
+runners. The real Claude Code and Codex were seen to carry
+on their session in a moved folder against a stand-in for their services,
+not a real account (`move_real_cli_test.exs`).
 
 ### Provider terms
 
@@ -1600,11 +2278,12 @@ take the same words from a checkout.
 choice. Its repository was archived on 2026-12-01, the day before this was
 built; it needs one exact old version of Zig to build; and it deletes older
 unpacked copies when a new version first runs, which here would pull the
-program out from under a runner that is still working. `rel/launcher.sh` is 53
-lines of shell placed in front of a compressed `mix release`: the first run
+program out from under a runner that is still working. `rel/launcher.sh` is a
+short shell script placed in front of a compressed `mix release`: the first run
 unpacks to `~/.local/share/loopyard/<version>-<hash>` and every run after
-starts from there. A new build removes older copies except one that something
-is still running from. `MIX_ENV=prod mix package` builds it into `dist/`.
+starts from there. Older copies go once the new one was called good, all but
+a few (On disk, above). On a Mac the shell and the release are inside a
+native program (Signing and naming, above). `MIX_ENV=prod mix package` builds it into `dist/`.
 A build is published by pushing a tag that starts with `v`:
 `.github/workflows/release.yml` builds `dist/loopyard-macos-arm64` on a Mac
 runner and attaches it to a GitHub release of that name; `curl -fsSL https://loopyard.ai/install.sh | sh` (the script lives in
@@ -2083,21 +2762,22 @@ ending by itself: a half-closed connection stays half closed.
 **A transfer that breaks looks broken.** When a stream ends without its
 other end closing it (the machine's link gone, the stream reset), `Forward`
 cuts its socket rather than closing it, and the door passes that on: the
-visitor's connection is reset too (linger 0), from beneath the TLS for a
-TLS visitor, with no close_notify. So curl says 56 ("Connection reset by
-peer") for an answer with a Content-Length and for one that runs to the
-close alike, plain or TLS, where before a close-delimited download cut
-short ended with 0, as if whole. Only a reset does this for every client:
-curl over LibreSSL (macOS's own) takes a TLS end without close_notify as
-a whole answer. A reset is one packet, sent once, and a reader whose window
-is shut drops it and would wait for ever (seen on loopback, three times in
-eight), so the cut waits while the peer keeps taking what was already sent
-and resets only once it has (`Forward.cut/1`); a peer that takes nothing
-for 5 s is closed plainly instead: ended, not hung. A clean end (the dev
-server done, a WebSocket closed, a half-close) is a clean end as before.
-Through the relay the visitor still sees a plain close after the door's
-TLS stops short: curl over OpenSSL says 56, over LibreSSL 0, until the relay
-passes a reset on.
+visitor's connection is reset too (linger 0), from beneath the TLS for a TLS
+visitor, with no close_notify. So curl says 56 ("Connection reset by peer")
+for an answer with a Content-Length and for one that runs to the close
+alike, plain or TLS, where before a close-delimited download cut short ended
+with 0, as if whole. Only a reset does this for every client: curl over
+LibreSSL (macOS's own) takes a TLS end without close_notify as a whole
+answer. A reset is one packet, sent once, and a reader whose window is shut
+drops it and would wait for ever (seen on loopback, three times in eight),
+so the cut waits while the peer keeps taking what was already sent and
+resets only once it has (`Forward.cut/1`); a peer that takes nothing for 5 s
+is closed plainly instead (60 s at the runner, where a process of its own
+holds the socket for this: a stream's handler has 5 s after a reset and is
+then killed): ended, not hung. A clean end (the dev server done, a WebSocket
+closed, a half-close) is a clean end as before. Through the relay the
+visitor still sees a plain close after the door's TLS stops short: curl over
+OpenSSL says 56, over LibreSSL 0, until the relay passes a reset on.
 
 Tether holds each stream to a window that the reader opens as it reads
 (2 MB at the server, the way downloads come; Tether's 1 MB at a runner,

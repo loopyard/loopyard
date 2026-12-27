@@ -5,12 +5,21 @@
 # up. `rollback` does the same by hand.
 #
 #   bin/live deploy [FILE]   put FILE (default dist/loopyard-macos-arm64) on :4040
+#   bin/live deploy --restart [FILE]   the same, without asking the server to
+#                            take it as it runs: it is stopped and started
 #   bin/live rollback        put the build before this one back
 #   bin/live status          what is running, what keeps it, and the builds kept
 #
 # A deploy also installs this script as ~/.local/bin/loopyard-live, so
 # `loopyard-live rollback` works from any terminal, whatever state the
 # repository or Loopyard itself is in.
+#
+# A deploy first asks the running server to take the new build as it runs
+# (`loopyard server take`, `Loopyard.Deploy`): machine links, terminals and
+# agents go on, and it goes back by itself when the new code does not prove
+# itself. The server says when a build needs a restart, and why; then, and
+# for a server that cannot be asked, and always for a rollback, the server
+# is stopped and started as below.
 #
 # What keeps the server going, decided once below:
 #   agent      its login item, ~/Library/LaunchAgents/$job.plist, written by
@@ -53,12 +62,29 @@ came_up() {
   return 1
 }
 
+server() { lsof -tiTCP:"$PORT" -sTCP:LISTEN 2>/dev/null | head -1 || true; }
+
+# Wait up to $2 seconds for the process $1 to end.
+ended() {
+  n=0
+  while [ -n "$1" ] && kill -0 "$1" 2>/dev/null; do
+    [ $n -lt "$2" ] || return 1
+    sleep 1; n=$((n + 1))
+  done
+}
+
+# $1 is the server's process, when one was there. It lets go of the port
+# first and may wait half a minute for open pages after that; until it has
+# ended its home is in use, and no other server starts there.
 stop() {
   if [ -x "$BIN" ]; then "$BIN" server stop >/dev/null 2>&1 || true; fi
   sleep 2
   # A server that did not hear that is ended by its port.
-  pid=$(lsof -tiTCP:"$PORT" -sTCP:LISTEN 2>/dev/null | head -1 || true)
-  [ -z "$pid" ] || { kill "$pid" 2>/dev/null || true; sleep 2; }
+  pid=$(server)
+  [ -z "$pid" ] || ended "$pid" 10 || kill "$pid" 2>/dev/null || true
+  for pid in "$1" "$pid"; do
+    ended "$pid" 60 || say "The server before it (pid $pid) has still not ended."
+  done
 }
 
 start() {
@@ -117,7 +143,9 @@ through_agent() {
 
 # Put a kept build in place and start it. Agents are not touched: they live
 # under the runner and are there when the server is back.
+# With $2, the build that ran before it: its migrate steps are undone first.
 run() {
+  running=$(server)
   case "$keeper" in
     agent)
       # Started by loopyard-live before the agent was written: that job
@@ -132,9 +160,29 @@ run() {
       launchctl remove "$job" 2>/dev/null || true
       ;;
   esac
-  stop
+  stop "$running"
+  [ -z "${2:-}" ] || undo "$2" "$1"
   cp "$KEPT/$1" "$BIN.new" && chmod +x "$BIN.new" && mv "$BIN.new" "$BIN"
   start
+}
+
+# Ask the running server to take the kept build $1 as it runs. Answers as
+# `server take` does: 0 taken; 10 it needs a restart; 11 it went back by
+# itself and runs on; 12 it is not well. Anything else: it could not be
+# asked (nothing runs, or a build from before this).
+take() {
+  answers || return 1
+  "$KEPT/$1" server take
+}
+
+# The home as the build $2 reads it, by the build $1 that brought it on
+# (`Loopyard.Format`): only when $2 says it reads an older format, and with
+# the server stopped.
+undo() {
+  reads=$("$KEPT/$2" server format 2>/dev/null) || return 0
+  case "$reads" in '' | *[!0-9]*) return 0 ;; esac
+  [ -x "$KEPT/$1" ] || return 0
+  "$KEPT/$1" server undo --to "$reads" || true
 }
 
 current() { cat "$KEPT/current" 2>/dev/null || true; }
@@ -155,6 +203,8 @@ prune() {
 
 case "${1:-}" in
   deploy)
+    restart=no
+    if [ "${2:-}" = --restart ]; then restart=yes; shift; fi
     file="${2:-dist/loopyard-macos-arm64}"
     [ -f "$file" ] || fail "No build at $file. Make one: MIX_ENV=prod mix package"
     through_agent
@@ -174,7 +224,24 @@ case "${1:-}" in
     keep "$file" "$name"
     was=$(current)
     say "Deploying $name to :$PORT (now: ${was:-nothing})."
-    run "$name"
+    took=0
+    if [ "$restart" = yes ]; then took=10; else take "$name" || took=$?; fi
+
+    case "$took" in
+      0) ;;
+      11)
+        rm -f "$KEPT/$name"
+        fail "The new build was not kept running; :$PORT runs ${was:-what it ran}, and nothing was cut."
+        ;;
+      12)
+        [ -n "$was" ] || fail "There was no build before it to put back."
+        say "Starting $was again."
+        run "$was" "$name"
+        came_up && fail "Back on $was. The new build was not kept running." ||
+          fail "$was did not come up either. Start it by hand: $BIN --lan"
+        ;;
+      *) run "$name" ;;
+    esac
 
     if came_up; then
       [ -z "$was" ] || echo "$was" >"$KEPT/previous"
@@ -188,7 +255,7 @@ case "${1:-}" in
       tail -15 "$LOG" || true
       if [ -n "$was" ]; then
         say "Putting $was back."
-        run "$was"
+        run "$was" "$name"
         came_up && fail "Back on $was. The new build was not kept running." ||
           fail "$was did not come up either. Start it by hand: $BIN --lan"
       fi
@@ -202,7 +269,7 @@ case "${1:-}" in
     through_agent
     was=$(current)
     say "Going back from ${was:-?} to $to."
-    run "$to"
+    run "$to" "$was"
     if came_up; then
       echo "$to" >"$KEPT/current"
       [ -z "$was" ] || echo "$was" >"$KEPT/previous"
@@ -229,6 +296,6 @@ case "${1:-}" in
     ;;
 
   *)
-    fail "usage: $(basename "$0") deploy [FILE] | rollback | status"
+    fail "usage: $(basename "$0") deploy [--restart] [FILE] | rollback | status"
     ;;
 esac

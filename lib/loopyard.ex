@@ -43,6 +43,8 @@ defmodule Loopyard do
 
   @doc "Write a file so that a reader never sees half of it, readable by the owner only."
   def write_private!(path, data) do
+    # Not while a deploy's migrate steps change the home's files.
+    Loopyard.Held.wait()
     File.mkdir_p!(Path.dirname(path))
     tmp = path <> ".tmp-" <> new_id()
     # The owner's alone before anything is in it.

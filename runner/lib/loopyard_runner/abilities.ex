@@ -6,7 +6,9 @@ defmodule LoopyardRunner.Abilities do
   `"screen-viewer"` (another machine's screen shown here, in this
   system's own viewer: `LoopyardRunner.ScreenViewer`) and `"awake"`
   (this machine kept from sleeping while its runner runs:
-  `LoopyardRunner.Awake`).
+  `LoopyardRunner.Awake`) and `"pack"` (a folder packed into a stream,
+  or a stream unpacked into a folder, which is how an agent's work is
+  carried to another machine: `LoopyardRunner.Pack`).
 
   It is composed, not switched on: each operating system's profile
   (`LoopyardRunner.Systems`) lists the ways it has, by name. A way is a
@@ -19,6 +21,10 @@ defmodule LoopyardRunner.Abilities do
   started without:
 
     * `"available"`: it opens one when the server asks;
+    * `"listed"`: the same, for `"pack"`, which says how it packs
+      (`LoopyardRunner.Pack.Format`). A server and a runner that do not pack
+      alike each take the other as needing its update, so no move is begun
+      between them;
     * `"off"`: a named port nothing listens on now (Screen Sharing turned
       off in System Settings). A stream is still taken to it, which looks
       again and refuses `:off` if it still is;
@@ -39,7 +45,7 @@ defmodule LoopyardRunner.Abilities do
   alias LoopyardRunner.{MachinePort, ScreenViewer, Shell}
 
   # Every machine says these, offered or not.
-  @named ["awake", "screen", "screen-viewer", "shell"]
+  @named ["awake", "pack", "screen", "screen-viewer", "shell"]
 
   @doc "The services there are, by name: the named ones and any its profile adds."
   def names, do: Enum.sort(Enum.uniq(@named ++ Map.keys(ways())))
@@ -63,6 +69,9 @@ defmodule LoopyardRunner.Abilities do
       match?({:port, _}, way) ->
         MachinePort.state(name, elem(way, 1))
 
+      match?({:pack, _}, way) ->
+        if elem(way, 1).available?(), do: "listed", else: "unsupported"
+
       match?({:viewer, _}, way) or match?({:hold, _}, way) ->
         if elem(way, 1).available?(), do: "available", else: "unsupported"
 
@@ -78,12 +87,13 @@ defmodule LoopyardRunner.Abilities do
   A stream the server opened for service `name`: what Tether is to
   answer. Accepted only for a service this machine offers now.
   """
-  def accept(name, id, params) do
+  def accept(name, id, params, link \\ LoopyardRunner.Link) do
     case offered()[name] do
-      said when said in ["available", "off"] ->
+      said when said in ["available", "listed", "off"] ->
         case ways()[name] do
           # Held while the runner runs, not opened.
           {:hold, _} -> {:refuse, :unsupported}
+          {:pack, _} -> LoopyardRunner.Pack.accept(id, params, link)
           {:port, port} -> MachinePort.accept(name, port, id, params)
           {:viewer, opener} -> ScreenViewer.accept(opener, id, params)
           way -> Shell.accept(way, id, params)

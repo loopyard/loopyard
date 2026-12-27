@@ -11,8 +11,13 @@ last message:
     use confirm ...   call Loopyard's confirm tool (a card on the mothership)
     use ports ...     call Loopyard's list_ports tool
     use bash ...      call the shell with `sw_vers` (Claude Code asks first)
+    use agent N ...   start a sub-agent in the background that says nothing
+                      for N seconds, then answers (Claude Code only)
     slow N ...        say nothing for N seconds, then answer (a turn to interrupt)
     anything else     "echo: <the message>"
+
+Told after an update that a sub-agent can go on (Loopyard names its agent
+id and SendMessage), it calls SendMessage to that id, as a model would.
 
 After a tool's result it answers "tool said: <the result>". The tool is
 looked for by name in the request's own tool list, so nothing here depends
@@ -20,6 +25,7 @@ on how a client names an MCP tool. The log says one line a request and
 never a header: no token is written anywhere.
 """
 import json
+import re
 import sys
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -52,6 +58,19 @@ def decide(text, tools, find):
         name = find(tools, "Bash") or find(tools, "shell")
         if name:
             return ("tool", name, None)
+    if low.startswith("use agent"):
+        name = find(tools, "Agent") or find(tools, "Task")
+        parts = low.split()
+        n = parts[2] if len(parts) > 2 and parts[2].isdigit() else "600"
+        if name:
+            return ("tool", name, {"description": "Look around", "prompt": "slow " + n,
+                                   "subagent_type": "general-purpose", "run_in_background": True})
+    again = re.search(r"\(agent id ([^)\s]+)\)", words)
+    if again and "SendMessage" in words:
+        name = find(tools, "SendMessage")
+        if name:
+            return ("tool", name, {"to": again.group(1), "summary": "Carry on",
+                                   "message": "Check where you were and carry on."})
     if low.startswith("slow"):
         parts = low.split()
         n = int(parts[1]) if len(parts) > 1 and parts[1].isdigit() else 600

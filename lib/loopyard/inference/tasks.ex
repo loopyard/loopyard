@@ -25,6 +25,14 @@ defmodule Loopyard.Inference.Tasks do
   @callback related?(map(), map()) :: boolean()
   @callback cancel(binary()) :: {:cancel_task, binary()} | :unsupported
 
+  @doc """
+  How the agent has sub-agents (`%{id:, name:}`) that were stopped with its
+  process go on from where they were, in words said to it: only for a kind
+  that can, in a session it resumed.
+  """
+  @callback resume([%{id: binary(), name: binary()}]) :: binary()
+  @optional_callbacks resume: 1
+
   @doc "The page and the command handler must agree on the exact task that can be stopped."
   def stoppable?(
         %{cancel: true, provider: provider, incarnation: incarnation, status: "running", id: id},
@@ -55,6 +63,37 @@ defmodule Loopyard.Inference.Tasks do
         is_binary(tool),
         task.agent or task.background,
         do: Map.merge(%{by: nil}, Map.take(task, [:tool, :description, :agent, :by]))
+  end
+
+  @doc """
+  The sub-agents and background commands that end if the agent's process
+  does, longest running first: `%{id:, name:, agent:, at:, tool:, by:}`,
+  `at` when it started (unix ms, or nil when the record does not say).
+  """
+  def work(%{open: open}) do
+    open
+    |> Enum.filter(fn {_id, task} -> task.agent or task.background end)
+    |> Enum.map(fn {id, task} ->
+      %{
+        id: id,
+        name: String.slice(task[:description] || "a task", 0, 200),
+        agent: task.agent == true,
+        at: task[:at],
+        tool: task[:tool],
+        by: task[:by]
+      }
+    end)
+    |> Enum.sort_by(&{&1.at || 0, &1.id})
+  end
+
+  @doc "What to say of stopped sub-agents to an agent of `kind`, or nil when it cannot have them go on."
+  def resume_words(_kind, []), do: nil
+
+  def resume_words(kind, tasks) do
+    module = Providers.fetch(kind).tasks
+
+    if Code.ensure_loaded?(module) and function_exported?(module, :resume, 1),
+      do: apply(module, :resume, [tasks])
   end
 
   @doc """
@@ -102,6 +141,7 @@ defmodule Loopyard.Inference.Tasks do
         description: fields.description,
         agent: fields.agent,
         background: m["is_backgrounded"] == true,
+        at: r.at,
         by: Map.get(r.callers, tool)
       })
 
