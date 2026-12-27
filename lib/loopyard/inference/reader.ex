@@ -968,6 +968,14 @@ defmodule Loopyard.Inference.Reader do
       {r,
        [{:put, note_item("n:#{entry["n"]}", :info, entry["text"], blank(entry["detail"]), entry)}]}
 
+  # An approval that expired was recorded as an error, without what was
+  # asked, until 2026-12-27.
+  defp note(
+         r,
+         %{"e" => "error", "text" => "Approval expired. Nothing was authorized." <> _} = entry
+       ),
+       do: note(r, %{entry | "e" => "expired"})
+
   defp note(r, %{"e" => "error"} = entry),
     do:
       {r,
@@ -982,14 +990,16 @@ defmodule Loopyard.Inference.Reader do
           )}
        ]}
 
-  # A decision the person made on something Claude asked (`Loopyard.Actions`).
-  defp note(r, %{"e" => "decided"} = entry) do
+  # A decision the person made on something Claude asked (`Loopyard.Actions`),
+  # or one nobody made in time.
+  defp note(r, %{"e" => e} = entry) when e in ["decided", "expired"] do
     item = %{
       id: "n:#{entry["n"]}",
       kind: :decision,
-      title: entry["title"],
+      title: entry["title"] || "Approval request",
       rows: for([label, from, to] <- entry["rows"] || [], do: {label, from, to}),
       approved: entry["approved"] == true,
+      expired: e == "expired",
       by: entry["by"],
       auto: entry["auto"] == true,
       at: entry["t"]

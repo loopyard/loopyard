@@ -578,10 +578,10 @@ defmodule Loopyard.Agents.Server do
     now = Loopyard.now()
 
     case Map.pop(state.proposals, ref) do
-      {%{generation: ^generation, plan: %{expires_at: deadline}, proc: proc}, rest}
+      {%{generation: ^generation, plan: %{expires_at: deadline} = plan, proc: proc}, rest}
       when is_integer(deadline) and deadline <= now ->
         {:reply, {:error, "Approval expired."},
-         expire_proposal(%{state | proposals: rest}, proc, ref)}
+         expire_proposal(%{state | proposals: rest}, proc, ref, plan)}
 
       {%{proc: proc, plan: %{change: {:message, message}} = plan, generation: ^generation}, rest}
       when proc == state.proc ->
@@ -1302,8 +1302,9 @@ defmodule Loopyard.Agents.Server do
                request,
                Session.available_models(state.kind, offered(state))
              ) do
-          _ when is_integer(deadline) and deadline <= now ->
-            {:noreply, expire_proposal(state, proc, ref)}
+          planned when is_integer(deadline) and deadline <= now ->
+            plan = with {:ok, plan} <- planned, do: plan, else: (_ -> nil)
+            {:noreply, expire_proposal(state, proc, ref, plan)}
 
           {:error, why} ->
             send_runner(state, {:proposed, proc, ref, {:error, why}})
@@ -1544,8 +1545,8 @@ defmodule Loopyard.Agents.Server do
 
   def handle_info({:proposal_expired, ref, generation}, state) do
     case Map.pop(state.proposals, ref) do
-      {%{generation: ^generation, proc: proc}, rest} ->
-        {:noreply, expire_proposal(%{state | proposals: rest}, proc, ref)}
+      {%{generation: ^generation, proc: proc, plan: plan}, rest} ->
+        {:noreply, expire_proposal(%{state | proposals: rest}, proc, ref, plan)}
 
       _ ->
         {:noreply, state}
@@ -4004,10 +4005,17 @@ defmodule Loopyard.Agents.Server do
         end
     }
 
-  defp expire_proposal(state, proc, ref) do
+  # Nobody answered in time. The agent is told so; the conversation keeps
+  # what was asked as a decision that expired, which is not an error.
+  defp expire_proposal(state, proc, ref, plan) do
     text = "Approval expired. Nothing was authorized. Ask again if still needed."
     send_runner(state, {:proposed, proc, ref, {:error, text}})
-    state |> record(note("error", %{"text" => text})) |> publish(true)
+
+    rows = if plan, do: Enum.map(plan.rows, &Tuple.to_list/1), else: []
+
+    state
+    |> record(note("expired", %{"title" => plan && plan.title, "rows" => rows}))
+    |> publish(true)
   end
 
   # What waits on the person, oldest first, for the screens.

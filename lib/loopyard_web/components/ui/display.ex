@@ -1329,6 +1329,7 @@ defmodule LoopyardWeb.UI.Display do
       :back,
       :down,
       :cross,
+      :hands,
       :plus,
       :share,
       :browser,
@@ -1441,6 +1442,8 @@ defmodule LoopyardWeb.UI.Display do
 
   defp line(:up), do: "m6 15 6-6 6 6"
   defp line(:cross), do: "M6 6l12 12M18 6 6 18"
+  # A clock's hands, for a disc that is its face.
+  defp line(:hands), do: "M12 5v7.5l5 3"
   defp line(:plus), do: "M12 4.5v15M4.5 12h15"
 
   defp line(:folder),

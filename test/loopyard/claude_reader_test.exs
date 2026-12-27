@@ -599,4 +599,18 @@ defmodule Loopyard.Inference.ReaderTest do
 
     assert Enum.any?(ops, &match?({:put, %{kind: :note, tone: :error}}, &1))
   end
+
+  test "an approval that expired is a decision, also where it was kept as an error" do
+    text = "Approval expired. Nothing was authorized. Ask again if still needed."
+
+    for {entry, title} <- [
+          {%{"e" => "expired", "title" => "Deploy", "rows" => []}, "Deploy"},
+          {%{"e" => "error", "text" => text}, "Approval request"}
+        ] do
+      entry = Map.merge(entry, %{"k" => "note", "n" => 1, "t" => 1})
+
+      assert {_, [{:put, %{kind: :decision, expired: true, approved: false, title: ^title}}]} =
+               Reader.read(%Reader{}, entry)
+    end
+  end
 end

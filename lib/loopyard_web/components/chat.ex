@@ -866,18 +866,34 @@ defmodule LoopyardWeb.Chat do
   end
 
   # A decision the person made on something Claude asked: what, and who
-  # decided. Orange, the colour it was asked in, now settled.
+  # decided. Orange, the colour it was asked in, now settled. One nobody
+  # answered in time is the same line gone grey: over, and not an error.
   def item(%{item: %{kind: :decision}} = assigns) do
     ~H"""
-    <div class="flex items-start gap-mid text-body" data-decision>
-      <%!-- A filled flame disc with the answer drawn out of it: a check, or
-      the plus turned into a cross. --%>
+    <div
+      class="flex items-start gap-mid text-body"
+      data-decision={if @item.expired, do: "expired", else: "answered"}
+    >
+      <%!-- A filled disc with the answer drawn out of it: a check, or the
+      plus turned into a cross. Out of time, the disc is a clock's face. --%>
       <span
-        class="mt-minor flex h-5 w-5 flex-none items-center justify-center rounded-full bg-brand-flame text-white dark:bg-brand-flame-bright dark:text-brand-ink"
+        class={[
+          "mt-minor flex h-5 w-5 flex-none items-center justify-center rounded-full",
+          if(@item.expired,
+            do: "bg-neutral-500 text-white dark:bg-neutral-400 dark:text-brand-ink",
+            else: "bg-brand-flame text-white dark:bg-brand-flame-bright dark:text-brand-ink"
+          )
+        ]}
         aria-hidden="true"
       >
         <LoopyardWeb.UI.Display.line_icon
-          name={if @item.approved, do: :check, else: :cross}
+          name={
+            cond do
+              @item.expired -> :hands
+              @item.approved -> :check
+              true -> :cross
+            end
+          }
           class="h-3 w-3"
           weight="3"
         />
@@ -891,6 +907,7 @@ defmodule LoopyardWeb.Chat do
         </p>
         <p class={["text-meta", quiet_class()]}>
           {cond do
+            @item.expired -> "Expired unanswered. Nothing was approved."
             @item.auto -> "Made without asking"
             @item.approved -> "Approved" <> if(@item.by, do: " by #{author(@item.by)}", else: "")
             true -> "Declined" <> if(@item.by, do: " by #{author(@item.by)}", else: "")

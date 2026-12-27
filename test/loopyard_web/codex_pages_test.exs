@@ -456,7 +456,12 @@ defmodule LoopyardWeb.CodexPagesTest do
       "value" => "Too late"
     })
 
-    eventually(fn -> length(Regex.scan(~r/Approval expired/, render(chat))) >= 2 end)
+    # Each is kept as the decision it was, with what was asked, and is no error.
+    expired = ~s([data-decision="expired"])
+    eventually(fn -> has_element?(chat, expired, "Rename this agent") end, "the stale one")
+    assert has_element?(chat, expired, "Deploy the build")
+    assert has_element?(chat, expired, "Nothing was approved")
+    refute render(chat) =~ "Approval expired"
     refute Agents.get(id).name == "Too late"
     assert [] = Agents.summary(id).proposals
   end
