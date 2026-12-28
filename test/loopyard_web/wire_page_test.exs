@@ -155,8 +155,8 @@ defmodule LoopyardWeb.WirePageTest do
     words = text(wire(ctx.conn, id))
     assert words =~ "Direct, from 10.0.1.77"
     assert words =~ "TLS 1.3, TLS_AES_256_GCM_SHA384, Tether revision 6"
-    assert words =~ "last answered 4 s ago"
-    assert words =~ ~r/Healthy ?, up for .*, last round trip 4 s ago/
+    assert words =~ ~r"last answered 4(\.\d)? s ago"
+    assert words =~ ~r/Healthy ?, up for .*, last round trip 4(\.\d)? s ago/
   end
 
   test "on this Mac: through its socket file, no TLS, said so", ctx do

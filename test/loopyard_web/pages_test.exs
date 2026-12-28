@@ -1807,7 +1807,7 @@ defmodule LoopyardWeb.PagesTest do
     assert has_element?(view, "#asks button.relative.z-10[phx-value-answer=allow]")
     view |> element("#asks button[phx-value-answer=deny]") |> render_click()
     shows(view, "you said no")
-    assert render(view) =~ "Denied."
+    shows(view, "Denied.")
     refute has_element?(view, "#asks")
   end
 

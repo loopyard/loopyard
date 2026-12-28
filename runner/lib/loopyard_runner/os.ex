@@ -148,6 +148,7 @@ defmodule LoopyardRunner.OS do
       "arch" => to_string(:erlang.system_info(:system_architecture)),
       "cores" => :erlang.system_info(:logical_processors_available) |> cores(),
       "hostname" => hostname(),
+      "names" => names(),
       "user" => System.get_env("USER") || "",
       "home" => System.user_home() || "",
       "runner" => to_string(Application.spec(:loopyard_runner, :vsn) || "dev"),
@@ -426,6 +427,35 @@ defmodule LoopyardRunner.OS do
     case :inet.gethostname() do
       {:ok, name} -> to_string(name)
       _ -> ""
+    end
+  end
+
+  # What else this machine is called on its networks, for a link to it by
+  # name or address (`vnc://studio.local`) to be told from any other: its
+  # Bonjour name, which on a Mac need not be its hostname, and its addresses.
+  defp names do
+    addresses =
+      case :inet.getifaddrs() do
+        {:ok, ifs} ->
+          for {_name, opts} <- ifs,
+              {:addr, {a, b, _, _} = ip} <- opts,
+              a != 127 and {a, b} != {169, 254},
+              do: ip |> :inet.ntoa() |> to_string()
+
+        _ ->
+          []
+      end
+
+    Enum.uniq(bonjour() ++ addresses)
+  end
+
+  defp bonjour do
+    with {:unix, :darwin} <- :os.type(),
+         {:ok, {out, 0}} <- within(2_000, "/usr/sbin/scutil", ["--get", "LocalHostName"]),
+         name when name != "" <- String.trim(out) do
+      [name <> ".local"]
+    else
+      _ -> []
     end
   end
 

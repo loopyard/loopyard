@@ -13,7 +13,7 @@ defmodule LoopyardWeb.AgentLive do
 
   import LoopyardWeb.Chat
 
-  alias Loopyard.{Accounts, Agents, Ports}
+  alias Loopyard.{Accounts, Agents, People, Ports}
   alias LoopyardWeb.Chat.Window
   import LoopyardWeb.Models
 
@@ -309,10 +309,12 @@ defmodule LoopyardWeb.AgentLive do
 
   # Where the agent's `localhost` is for the reader of this page, for the links
   # in what Claude writes (`Markdown.to_html/2`). Read on the machine itself,
-  # `localhost` is already right.
-  defp there(origin, ports) do
+  # `localhost` is already right. An owner's `vnc://` and `ssh://` open the
+  # machine they name.
+  defp there(origin, ports, agent, person) do
     host = LoopyardWeb.PortsLive.host(origin)
-    if host in ["localhost", "127.0.0.1", "[::1]"], do: nil, else: {host, ports}
+    away = if host not in ["localhost", "127.0.0.1", "[::1]"], do: host
+    %{host: away, ports: ports, at: if(People.owner?(person), do: agent.machine_id)}
   end
 
   # The agent's choice of every step or a line a run changed, here or on
@@ -1278,7 +1280,7 @@ defmodule LoopyardWeb.AgentLive do
         link
         pictures={@pictures}
         accounts={@accounts}
-        there={there(@origin, @ports)}
+        there={there(@origin, @ports, @agent, @person)}
       >
         Nothing yet. {@agent.inference.name} starts in
         <span class="literal">{Agents.full_folder(@agent)}</span>

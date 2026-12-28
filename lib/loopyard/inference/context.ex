@@ -12,7 +12,9 @@ defmodule Loopyard.Inference.Context do
   @ports_brief " When delivering a generated document, spreadsheet, presentation, archive or media file, \
   use attach_file if available. Call it without arguments for the staging directory, \
   save the finished file there, then call it with the filename. If you start a dev server or anything else that listens on a port, \
-  register it with Loopyard's open_port tool so the person can open it. To change this \
+  register it with Loopyard's open_port tool so the person can open it. To give the person a machine's screen or a shell on it, write \
+  vnc://NAME or ssh://NAME with the machine's hostname or address: Loopyard opens it over its own encrypted \
+  link, from anywhere, with no VPN or password in the address. To change this \
   agent in Loopyard (its name, model, effort, group, account), use do_action (list_actions \
   lists them). To restart yourself, use do_action with action restart and value now. This always needs the person’s approval. Never change Loopyard's files or server another way. Before anything \
   outside Loopyard that reaches other people or cannot be undone (a deploy, a push, \

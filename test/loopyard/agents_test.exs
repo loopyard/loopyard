@@ -1391,13 +1391,102 @@ defmodule Loopyard.AgentsTest do
     assert LoopyardRunner.OS.alive([os_pid]) == []
   end
 
+  describe "a machine's vnc:// or ssh:// address in what Claude writes" do
+    setup do
+      {mac, _} = joined("Brad's Mac mini #{System.unique_integer([:positive])}")
+      on_exit(fn -> Machines.remove(mac.id) end)
+
+      facts = %{"hostname" => "minibox", "names" => ["Attic-Mini.local", "10.77.1.186"]}
+      :ok = Machines.attach(mac.id, self(), facts, [], :direct)
+      {:ok, mac: mac, there: %{at: mac.id}}
+    end
+
+    defp said(text, there),
+      do: text |> Loopyard.Markdown.to_html(there) |> Phoenix.HTML.safe_to_string()
+
+    test "opens that machine here, by any name or address it has", ctx do
+      slug =
+        ctx.mac.name |> String.downcase() |> String.replace("'", "") |> String.replace(" ", "-")
+
+      for host <- [
+            "Attic-Mini.local",
+            "attic-mini",
+            "10.77.1.186",
+            "minibox",
+            slug <> ".local",
+            "localhost"
+          ] do
+        out = said("Go to `vnc://#{host}` or ssh://brad@#{host}.", ctx.there)
+
+        assert out =~
+                 ~s(href="/machines/#{ctx.mac.id}/screen?in=viewer" data-shell="window">vnc://#{host}</a></code>)
+
+        assert out =~
+                 ~s(href="/machines/#{ctx.mac.id}/terminal" data-shell="window">ssh://brad@#{host}</a>.)
+      end
+
+      assert said("[the mini](vnc://attic-mini:5900)", ctx.there) =~
+               ~s(href="/machines/#{ctx.mac.id}/screen?in=viewer" data-shell="window">the mini</a>)
+    end
+
+    test "any other host is the system's to open, and an address two machines have is neither's",
+         ctx do
+      assert said("vnc://10.9.9.9", ctx.there) =~ ~s(href="vnc://10.9.9.9">vnc://10.9.9.9</a>)
+      assert said("vnc://attic-mini:5999", ctx.there) =~ ~s(href="vnc://attic-mini:5999")
+
+      {twin, _} = joined("Twin #{System.unique_integer([:positive])}")
+      on_exit(fn -> Machines.remove(twin.id) end)
+      :ok = Machines.attach(twin.id, self(), %{"names" => ["10.77.1.186"]}, [], :direct)
+      assert said("vnc://10.77.1.186", ctx.there) =~ ~s(href="vnc://10.77.1.186")
+    end
+
+    test "two machines named alike here are told apart by their own network names", ctx do
+      {twin, _} = joined(String.upcase(ctx.mac.name))
+      on_exit(fn -> Machines.remove(twin.id) end)
+
+      slug =
+        ctx.mac.name |> String.downcase() |> String.replace("'", "") |> String.replace(" ", "-")
+
+      assert Machines.named(slug) == nil
+
+      :ok = Machines.attach(twin.id, self(), %{"names" => [slug <> ".local"]}, [], :direct)
+      assert Machines.named(slug <> ".local") == {:ok, twin.id}
+      assert Machines.named("attic-mini.local") == {:ok, ctx.mac.id}
+    end
+
+    test "commands, Git remotes, passwords and other readers' pages stay as written", ctx do
+      block = said("```\nopen vnc://attic-mini\n```", ctx.there)
+      refute block =~ "<a "
+
+      for address <- [
+            "ssh://git@attic-mini/repo.git",
+            "vnc://brad:secret@attic-mini",
+            "vnc://localhost:50123",
+            "ssh://-oProxyCommand=x"
+          ] do
+        refute said("`#{address}`", ctx.there) =~ "<a ", address
+        refute said(address, ctx.there) =~ "/machines/", address
+      end
+
+      # Not an owner's page: nothing is said of the machines here.
+      for there <- [nil, %{host: "10.0.1.1", ports: [], at: nil}] do
+        refute said("vnc://attic-mini", there) =~ "/machines/"
+        refute said("`vnc://attic-mini`", there) =~ "<a "
+      end
+
+      refute said(~s(vnc://attic-mini"onclick="x <b>), ctx.there) =~ ~s("onclick)
+    end
+  end
+
   describe "a link to localhost in what Claude writes" do
     alias Loopyard.Markdown
 
     defp html(text, there), do: text |> Markdown.to_html(there) |> Phoenix.HTML.safe_to_string()
 
     test "goes to the host the page was reached at, words and all" do
-      out = html("Preview: http://localhost:4102/apps/email/vs/hey.", {"10.0.1.77", []})
+      out =
+        html("Preview: http://localhost:4102/apps/email/vs/hey.", %{host: "10.0.1.77", ports: []})
+
       assert out =~ ~s(href="https://10.0.1.77:4102/apps/email/vs/hey")
       assert out =~ ">https://10.0.1.77:4102/apps/email/vs/hey</a>"
       refute out =~ "localhost"
@@ -1408,7 +1497,7 @@ defmodule Loopyard.AgentsTest do
       # (or, the same way, over the relay at its name).
       case Loopyard.CLI.reachable() do
         [ip | _] ->
-          out = html("Open https://#{ip}:4114/home", {"localhost", []})
+          out = html("Open https://#{ip}:4114/home", %{host: "localhost", ports: []})
           assert out =~ ~s(href="http://localhost:4114/home")
           refute out =~ ip
 
@@ -1417,12 +1506,12 @@ defmodule Loopyard.AgentsTest do
       end
 
       # Another machine's address is not this one's to move.
-      assert html("Open https://192.0.2.9:4114/home", {"localhost", []}) =~
+      assert html("Open https://192.0.2.9:4114/home", %{host: "localhost", ports: []}) =~
                ~s(href="https://192.0.2.9:4114/home")
     end
 
     test "goes to Loopyard's port when Claude wrote the agent's own" do
-      there = {"10.0.1.77", [%{port: 3000, listen: 4102}]}
+      there = %{host: "10.0.1.77", ports: [%{port: 3000, listen: 4102}]}
 
       assert html("[the app](http://127.0.0.1:3000/x)", there) =~
                ~s(href="https://10.0.1.77:4102/x")
@@ -1431,7 +1520,7 @@ defmodule Loopyard.AgentsTest do
     end
 
     test "leaves a command, another site and a reader on the machine alone" do
-      there = {"10.0.1.77", []}
+      there = %{host: "10.0.1.77", ports: []}
       assert html("`curl http://localhost:3000`", there) =~ "curl http://localhost:3000"
       assert html("https://example.com:8080/a", there) =~ ~s(href="https://example.com:8080/a")
       assert html("http://localhost:3000", nil) =~ ~s(href="http://localhost:3000")
