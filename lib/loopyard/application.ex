@@ -219,12 +219,15 @@ defmodule Loopyard.Application do
 
       {:stop, opts} ->
         put_home(opts)
+        # The server first: it starts a runner whenever it sees none, so one
+        # stopped before it was replaced on its way down, and ran on alone.
+        server = Single.stop(server_socket())
         runner = opts[:agents] && Single.stop(Loopyard.path(["runner", "runner.sock"]))
         # Its agents' processes are held by keepers, which outlive the
         # runner by design: asked to stop the agents too, they are ended.
         if opts[:agents], do: Loopyard.LocalRunner.end_kept()
 
-        case {Single.stop(server_socket()), runner} do
+        case {server, runner} do
           {:ok, :ok} ->
             say("Loopyard and this machine's agents have stopped.")
 
