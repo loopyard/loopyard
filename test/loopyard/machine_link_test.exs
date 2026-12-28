@@ -5,7 +5,7 @@ defmodule Loopyard.MachineLinkTest do
   use Loopyard.Case, async: false
 
   alias Loopyard.{RunnerLink, ServerKey, Settings}
-  alias Loopyard.Remote.Paid
+  alias Loopyard.Remote.Shop
 
   @day 86_400_000
 
@@ -486,11 +486,9 @@ defmodule Loopyard.MachineLinkTest do
     setup ctx do
       on_exit(fn ->
         Settings.put("remote_place", nil)
-        Settings.put("remote_paid", nil)
       end)
 
       Settings.put("remote_place", nil)
-      Settings.put("remote_paid", nil)
 
       start_supervised!(%{
         id: :relayed,
@@ -537,14 +535,10 @@ defmodule Loopyard.MachineLinkTest do
     end
 
     test "only while remote access is paid for; directly, always", ctx do
-      # The shop said this server's place is a subscriber's, and no owner pays.
-      Settings.put("remote_place", %{
-        "product" => nil,
-        "until" => now() + @day,
-        "for" => "subscriber"
-      })
+      # The shop said this server has no place.
+      Settings.put("remote_place", false)
 
-      refute Paid.machines?()
+      refute Shop.covered?()
 
       log =
         ExUnit.CaptureLog.capture_log(fn ->
@@ -571,10 +565,13 @@ defmodule Loopyard.MachineLinkTest do
       stop_supervised!(:direct_runner)
       eventually(fn -> not Machines.attached?(ctx.machine.id) end, "the machine going offline")
 
-      # An owner pays: through the relay again, by itself.
-      {owner, _device, _secret} = Loopyard.TestSession.device("Owner #{ctx.machine.id}", "owner")
-      Paid.put(owner.id, "ai.loopyard.app.remote.monthly", now() + @day)
-      assert Paid.machines?()
+      # Someone subscribes: through the relay again, by itself.
+      Settings.put("remote_place", %{
+        "product" => "ai.loopyard.app.remote.monthly",
+        "until" => now() + @day
+      })
+
+      assert Shop.covered?()
       relayed_runner(ctx, return_ms: 300)
       eventually(fn -> m(ctx).via == :relayed end, "the machine attaching through the relay")
     end
@@ -611,9 +608,9 @@ defmodule Loopyard.MachineLinkTest do
 
       ExUnit.CaptureLog.capture_log(fn ->
         assert {:ok, %{place: nil}} =
-                 Loopyard.Remote.Shop.subscribed([String.duplicate("r", 300)], "p")
+                 Shop.subscribed([String.duplicate("r", 300)])
 
-        refute Paid.machines?()
+        refute Shop.covered?()
 
         # Let go at once, and turned away as it links back.
         eventually(
@@ -965,45 +962,24 @@ defmodule Loopyard.MachineLinkTest do
     setup do
       on_exit(fn ->
         Settings.put("remote_place", nil)
-        Settings.put("remote_paid", nil)
       end)
 
-      Settings.put("remote_paid", nil)
       :ok
     end
 
-    test "machines are covered as the owners are" do
+    test "machines are covered as people are: by the server's place, whoever pays" do
       # Never heard from the shop: open.
-      Settings.put("remote_place", nil)
-      assert Paid.machines?()
+      assert Shop.covered?()
 
-      # A place for everyone.
-      Settings.put("remote_place", %{
-        "product" => nil,
-        "until" => now() + @day,
-        "for" => "everyone"
-      })
+      for product <- [nil, "ai.loopyard.app.remote.monthly"] do
+        Settings.put("remote_place", %{"product" => product, "until" => now() + @day})
+        assert Shop.covered?()
+        Settings.put("remote_place", %{"product" => product, "until" => now() - 1})
+        refute Shop.covered?()
+      end
 
-      assert Paid.machines?()
-
-      # A subscriber's place: an owner's own subscription, with three days' grace.
-      Settings.put("remote_place", %{
-        "product" => nil,
-        "until" => now() + @day,
-        "for" => "subscriber"
-      })
-
-      refute Paid.machines?()
-
-      {member, _, _} = Loopyard.TestSession.device("Member #{now()}", "member")
-      Paid.put(member.id, "ai.loopyard.app.remote.monthly", now() + @day)
-      refute Paid.machines?()
-
-      {owner, _, _} = Loopyard.TestSession.device("Owner #{now()}", "owner")
-      Paid.put(owner.id, "ai.loopyard.app.remote.monthly", now() - 2 * @day)
-      assert Paid.machines?()
-      Paid.put(owner.id, "ai.loopyard.app.remote.monthly", now() - 4 * @day)
-      refute Paid.machines?()
+      Settings.put("remote_place", false)
+      refute Shop.covered?()
     end
   end
 

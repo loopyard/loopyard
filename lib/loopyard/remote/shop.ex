@@ -1,28 +1,34 @@
 defmodule Loopyard.Remote.Shop do
   @moduledoc """
   The client of Loopyard's shop (loopyard.ai, `/commerce/apple/*`), which
-  decides everything about paying for remote access. This server hands it
-  the receipts a person's app gave (what Apple signed), with this server's
-  pin, and keeps what it said:
+  decides everything about paying for remote access. What is sold is
+  Loopyard Pro, and it belongs to this server: whoever buys it, everyone
+  who uses this Loopyard is covered, and so are its machines. This server
+  hands the shop the receipts a person's app gave (what Apple signed), with
+  its own pin, and keeps what it said:
 
       POST <shop>/commerce/apple/receipts  {"pin": pin, "receipts": [JWS, …]}
-      200 {"place": {"product": id | null, "until": ms, "for": "everyone" | "subscriber"} | null,
+      200 {"place": {"product": id | null, "until": ms} | null,
            "reason": sentence | null}
       422, 429 {"error": sentence}
 
-  A place `for: everyone` is one the operator gave this server: everyone
-  on it is covered. A place `for: subscriber` is the person's own
-  subscription covering them here (`Loopyard.Remote.Paid`). The server's
-  half of the last answer is kept in settings (`remote_place`); receipts
-  are never kept.
+  With no receipts it is only a question, which this server asks by itself
+  to hear of a renewal (`look/0`, `Loopyard.Remote.Renewal`). A place with
+  no product is one the operator gave. The last answer is kept in settings
+  (`remote_place`); receipts are never kept.
+
+  What is let in through the relay, people and machines, is one rule
+  (`covered?/0`): the shop gave this server a place that has not run out
+  (`until` has the shop's days of grace in it), or this server has never
+  heard from the shop at all. That is the one case it fails open: a server
+  whose last answer was no place gates.
   """
   alias Loopyard.{Remote, ServerKey, Settings}
-  alias Loopyard.Remote.Paid
 
   @products ["ai.loopyard.app.remote.monthly", "ai.loopyard.app.remote.yearly"]
 
   @doc """
-  What remote access is sold as in the App Store: one subscription,
+  What Loopyard Pro is sold as in the App Store: one subscription,
   monthly or yearly (one group, so a customer has one or the other).
   """
   def products, do: @products
@@ -31,82 +37,86 @@ defmodule Loopyard.Remote.Shop do
   def product?(id), do: id in @products
 
   @doc """
-  Hand the receipts `person_id`'s app gave to the shop and say what it
-  answered: `{:ok, %{place: %{product:, until:, for: :everyone |
-  :subscriber} | nil, reason: text | nil}}` (milliseconds), or `{:error,
-  text}`, the shop's own sentence or that it could not be reached.
+  Hand the receipts a person's app gave to the shop and say what it
+  answered: `{:ok, %{place: %{product:, until:} | nil, reason: text | nil}}`
+  (milliseconds), or `{:error, text}`, the shop's own sentence or that it
+  could not be reached.
 
-  What it said is kept: the server's place, and, for the person whose
-  receipts these are, until when they are paid (none when the shop gave
-  their receipts no place, or they have none). Given a place, the relay is
-  tried again at once. Left with nothing that covers machines
-  (`Loopyard.Remote.Paid.machines?/0`), the machines linked through the
-  relay are let go at once, to meet the door again: it was asked only as
-  each linked. Machines linked directly are not touched.
+  What it said of this server is kept. Given a place, the relay is tried
+  again at once. Left with none, the machines linked through the relay are
+  let go at once, to meet the door again: it was asked only as each linked.
+  Machines linked directly are not touched.
   """
-  def subscribed(receipts, person_id \\ nil)
-
-  def subscribed(receipts, person_id) when is_list(receipts) and length(receipts) <= 4 do
+  def subscribed(receipts) when is_list(receipts) and length(receipts) <= 4 do
     if Enum.all?(receipts, &(is_binary(&1) and byte_size(&1) in 100..20_000)) do
-      with %{shop: shop} when is_binary(shop) <- Remote.gateway(),
-           {:ok, said} <- claim(shop, receipts) do
-        keep(said, person_id)
+      with {:ok, said} <- ask(receipts) do
         if said.place, do: Remote.again()
         {:ok, said}
-      else
-        {:error, text} -> {:error, text}
-        _ -> {:error, "This relay is not one a subscription is for."}
       end
     else
       {:error, "That is not a receipt."}
     end
   end
 
-  def subscribed(_receipts, _person), do: {:error, "That is not a receipt."}
-
-  defp keep(said, person_id) do
-    Settings.put("remote_place", (said.place && kept(said.place)) || false)
-
-    if is_binary(person_id) do
-      case said.place do
-        %{for: :subscriber} = place -> Paid.put(person_id, place.product, place.until)
-        # Given to everyone: what the person pays is not this server's to know.
-        %{for: :everyone} -> :ok
-        nil -> Paid.clear(person_id)
-      end
-    end
-
-    unless Paid.machines?(), do: Loopyard.Machines.cut(:relayed)
-  end
-
-  defp kept(place),
-    do: %{"product" => place.product, "until" => place.until, "for" => to_string(place.for)}
+  def subscribed(_receipts), do: {:error, "That is not a receipt."}
 
   @doc """
-  This server's place as the shop last said it, `%{product:, until:,
-  for:}`, or nil: none, or never heard. For showing only: the relay is
-  what lets it in.
+  Ask whether this server has a place, with no receipts, and keep the
+  answer. The relay is tried again only when there was no place before: one
+  that will not have this server yet is not asked over and over.
+  """
+  def look do
+    had? = runs?()
+
+    with {:ok, said} <- ask([]) do
+      if said.place && not had?, do: Remote.again()
+      {:ok, said}
+    end
+  end
+
+  defp ask(receipts) do
+    case Remote.gateway() do
+      %{shop: shop} when is_binary(shop) ->
+        with {:ok, said} <- claim(shop, receipts) do
+          Settings.put("remote_place", (said.place && kept(said.place)) || false)
+          unless covered?(), do: Loopyard.Machines.cut(:relayed)
+          {:ok, said}
+        end
+
+      _ ->
+        {:error, "This relay is not one a subscription is for."}
+    end
+  end
+
+  defp kept(place), do: %{"product" => place.product, "until" => place.until}
+
+  @doc """
+  This server's place as the shop last said it, `%{product:, until:}` (run
+  out or not), or nil: none, or never heard.
   """
   def place do
     case Settings.get("remote_place") do
-      %{"until" => until} = map when is_integer(until) ->
-        %{product: map["product"], until: until, for: whom(map["for"])}
-
-      _ ->
-        nil
+      %{"until" => until} = map when is_integer(until) -> %{product: map["product"], until: until}
+      _ -> nil
     end
   end
 
   @doc "Whether this server has heard from the shop at all."
   def heard?, do: Settings.get("remote_place") != nil
 
-  @doc "Whether the shop last said everyone on this server is covered, and it has not run out."
-  def everyone? do
+  @doc "Whether the shop's last answer gave this server a place that has not run out."
+  def runs? do
     case place() do
-      %{for: :everyone, until: until} -> until > System.os_time(:millisecond)
-      _ -> false
+      %{until: until} -> until > System.os_time(:millisecond)
+      nil -> false
     end
   end
+
+  @doc """
+  Whether this Loopyard may be used through the relay, by its people and by
+  its machines. Direct access is never asked.
+  """
+  def covered?, do: runs?() or not heard?()
 
   @again "It is tried again when this page is opened."
 
@@ -156,22 +166,8 @@ defmodule Loopyard.Remote.Shop do
 
   defp placed(%{"until" => until} = place) when is_integer(until) do
     product = place["product"]
-    given = whom(place["for"])
-
-    cond do
-      given == :everyone and (product == nil or product?(product)) ->
-        %{product: product, until: until, for: :everyone}
-
-      product?(product) ->
-        %{product: product, until: until, for: :subscriber}
-
-      true ->
-        nil
-    end
+    if product == nil or product?(product), do: %{product: product, until: until}
   end
 
   defp placed(_), do: nil
-
-  defp whom("everyone"), do: :everyone
-  defp whom(_), do: :subscriber
 end

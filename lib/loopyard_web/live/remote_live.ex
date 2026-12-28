@@ -12,7 +12,7 @@ defmodule LoopyardWeb.RemoteLive do
   then. Devices are added on their own page (`LoopyardWeb.AddDeviceLive`).
   A browser cannot check this Loopyard's key, so the relay carries none.
 
-  On Loopyard's own relay it is a subscription. Turned on with none, the
+  On Loopyard's own relay it is part of Loopyard Pro, a subscription. Turned on with none, the
   relay does not let this Loopyard in, and the page goes on to its own page
   that says what a subscription gets and buys one
   (`LoopyardWeb.RemoteSubscriptionLive`); nothing is sold here.
@@ -20,6 +20,7 @@ defmodule LoopyardWeb.RemoteLive do
   use LoopyardWeb, :live_view
 
   alias Loopyard.{People, Remote}
+  alias Loopyard.Remote.Shop
   alias LoopyardWeb.RemoteStore
   alias LoopyardWeb.UI.Devices
 
@@ -178,14 +179,12 @@ defmodule LoopyardWeb.RemoteLive do
   # On Loopyard's relay, which has no place for this Loopyard: not on yet,
   # for want of a subscription. One paid for that the relay has not heard
   # of yet is only waiting.
-  defp unpaid?(assigns), do: refused?(assigns) and not paid?(assigns)
+  defp unpaid?(assigns), do: refused?(assigns) and not Shop.runs?()
 
   defp refused?(assigns) do
     stage(assigns.config, assigns.status) == :trouble and
       match?({:subscribe, _, _}, why(assigns.status.error, Remote.gateway?(assigns.config)))
   end
-
-  defp paid?(assigns), do: RemoteStore.yours?(assigns[:person])
 
   @word "disconnect"
   defp sure_word, do: @word
@@ -210,10 +209,10 @@ defmodule LoopyardWeb.RemoteLive do
         {:subscribe, "Remote access is not on yet",
          case Regex.run(~r/; its place here ended on (\d{4}-\d{2}-\d{2})/, text) do
            [_, day] ->
-             "Its subscription ended on #{day}."
+             "Its Loopyard Pro ended on #{day}."
 
            _ ->
-             "Each person who uses it away from its network subscribes for themselves, in the Loopyard app."
+             "It needs Loopyard Pro. One subscription, in the Loopyard app, covers everyone who uses it."
          end}
 
       text =~ "not let in" ->
@@ -263,8 +262,8 @@ defmodule LoopyardWeb.RemoteLive do
         gateway?: Remote.gateway?(assigns.config),
         refused?: refused?(assigns),
         unpaid?: unpaid?(assigns),
-        paid?: paid?(assigns),
-        yours: RemoteStore.yours(assigns[:person]),
+        paid?: Shop.runs?(),
+        pro: RemoteStore.pro(),
         name: Flow.name(),
         own_relay?: String.trim(assigns.form["relay"] || "") != ""
       )
@@ -315,7 +314,7 @@ defmodule LoopyardWeb.RemoteLive do
         >
           <div id="remote-off" class="space-y-mid">
             <.note>
-              Nothing is opened on your router, and what you do stays sealed between your device and {@name}. Each person who uses it away from its network subscribes for themselves, in the Loopyard app.
+              Nothing is opened on your router, and what you do stays sealed between your device and {@name}. It needs Loopyard Pro: one subscription, in the Loopyard app, covers everyone who uses it.
             </.note>
             <.alert :if={@error}>{@error}</.alert>
             <.button type="submit" kind={:primary} id="remote-on">Turn on remote access</.button>
@@ -443,31 +442,34 @@ defmodule LoopyardWeb.RemoteLive do
           </p>
         </section>
 
-        <%!-- Each person's own: given to everyone here, paid until when
-        with the system's page to change it, or the way to subscribe. --%>
+        <%!-- What pays for it, for everyone here: the system's page to
+        change it for whoever bought it, or the way to subscribe. --%>
         <.ruled
           :if={@gateway? and @stage != :off and !@unpaid?}
           id="remote-paid"
-          title="Your remote access"
+          title="Loopyard Pro"
         >
           <p class={["pt-minor text-meta", quiet_class()]}>
-            {case @yours do
-              {:everyone, _} ->
+            {case @pro do
+              :given ->
                 "Given to everyone who uses #{@name}: nothing to pay."
 
-              {:paid, %{until: until}} ->
-                if(RemoteStore.future?(until),
-                  do: "Paid until #{RemoteStore.date(until)}.",
-                  else: "Your subscription ended on #{RemoteStore.date(until)}."
-                ) <>
-                  if(@store == false, do: " Change or cancel it in the Loopyard app.", else: "")
+              :on ->
+                "On for everyone who uses #{@name}." <>
+                  if(@store == false,
+                    do: " Whoever subscribed can change or cancel it in the Loopyard app.",
+                    else: ""
+                  )
+
+              {:ended, until} ->
+                "Ended on #{RemoteStore.date(until)}. Away from its network, #{@name} needs it again."
 
               nil ->
-                "Away from #{@name}'s network, each person subscribes for themselves, in the Loopyard app."
+                "Away from its network, #{@name} needs Loopyard Pro. One subscription covers everyone who uses it."
             end}
           </p>
           <.button
-            :if={match?({:paid, _}, @yours) and @store == true}
+            :if={@pro == :on and @store == true and @receipts != []}
             id="remote-manage"
             class="mt-mid"
             phx-click="manage"
@@ -475,12 +477,12 @@ defmodule LoopyardWeb.RemoteLive do
             Manage subscription
           </.button>
           <.link
-            :if={@yours == nil or (match?({:paid, _}, @yours) and !RemoteStore.yours?(@person))}
+            :if={@pro not in [:given, :on]}
             navigate={~p"/remote/subscription"}
             id="remote-subscribe"
             class={[button_class(:plain), "mt-mid"]}
           >
-            Subscribe
+            Get Loopyard Pro
           </.link>
         </.ruled>
 

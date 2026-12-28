@@ -159,7 +159,7 @@ over:
   mothership, so both keys are proven exactly as on the machine link, and the
   relay sees the name, the protocol's label and the sizes, never what is said.
   Nothing in the relay changed for it. A machine is let in this way only while
-  remote access is paid for (`Loopyard.Remote.Paid.machines?/0`, below); one
+  remote access is paid for (`Loopyard.Remote.Shop.covered?/0`, below); one
   that is not is told `refused` at its hello and let go. When the shop's
   answer leaves machines uncovered, the machines linked this way are let go
   at once (`Loopyard.Remote.Shop`, `Machines.cut/1`) and meet the gate as
@@ -330,14 +330,12 @@ leaves the relay alone for a minute, and goes on trying directly. The
 WebSocket runners used to dial through the relay, and join tokens for any
 machine but the mothership's own, are gone.
 
-**Who remote access covers, for machines.** A machine has nobody signed in on
-it, and machines are the owners': so a machine may link through the relay by
-the same rule and the same code as people (`Loopyard.Remote.Paid`), as an
-owner would. Covered when the shop was never heard from (it fails open), when
-the shop gave the server a place for everyone, or when any owner's own
-subscription is paid until less than three days ago. A member's subscription
-covers that member's own way in, not the server's machines. It is asked at
-each hello, so paying lets the next one in.
+**Who remote access covers, for machines.** Loopyard Pro belongs to the
+server, so a machine may link through the relay by the same rule as people
+(`Loopyard.Remote.Shop.covered?/0`): the shop's last answer gave this server a
+place that has not run out, or the shop was never heard from (it fails open).
+It does not matter who subscribed. It is asked at each hello, so paying lets
+the next one in.
 
 | Direction | Message | Meaning |
 |---|---|---|

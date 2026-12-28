@@ -436,10 +436,9 @@ Pairing  one-time code hash, kind (device | machine | person),
   minute while on the relay, moving over once that is up. A line made
   through the relay works from anywhere.
 - **The gate.** Through the relay, a machine is let in only while remote
-  access is paid for, by the people rule (`Loopyard.Remote.Paid`): never
-  heard from the shop, a place for everyone, or any owner's own subscription
-  within its three days' grace. Machines are the owners', so a member's does
-  not count. Asked at each hello; refused, the runner is told
+  access is paid for, by the same rule as people
+  (`Loopyard.Remote.Shop.covered?/0`): never heard from the shop, or a place
+  that has not run out. Asked at each hello; refused, the runner is told
   `{:refused, :needs_remote_access}` (Tether's own refusal would reach it
   only as `:not_allowed`), says so once and tries again every minute, and the
   Machines page says "Through the relay needs remote access", linking to the

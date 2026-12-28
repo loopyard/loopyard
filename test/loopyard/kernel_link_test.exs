@@ -9,8 +9,6 @@ defmodule Loopyard.KernelLinkTest do
   alias Loopyard.{Bundle, FakeKernel, KernelLink, Kernels, ServerKey, Settings}
   alias Keel.Contract
 
-  @day 86_400_000
-
   # A bundle of more than one part, cut as the server's is, from libraries
   # this build has: castore carries a quarter of a megabyte of certificates.
   setup_all do
@@ -245,11 +243,9 @@ defmodule Loopyard.KernelLinkTest do
     setup do
       on_exit(fn ->
         Settings.put("remote_place", nil)
-        Settings.put("remote_paid", nil)
       end)
 
       Settings.put("remote_place", nil)
-      Settings.put("remote_paid", nil)
 
       start_supervised!(%{
         id: :relayed_kernels,
@@ -276,13 +272,9 @@ defmodule Loopyard.KernelLinkTest do
     end
 
     test "only while remote access is paid for", ctx do
-      Settings.put("remote_place", %{
-        "product" => nil,
-        "until" => Loopyard.now() + @day,
-        "for" => "subscriber"
-      })
+      Settings.put("remote_place", false)
 
-      refute Loopyard.Remote.Paid.machines?()
+      refute Loopyard.Remote.Shop.covered?()
       peer = relayed(ctx)
       assert FakeKernel.up?(peer)
       assert {:ok, {:refused, "remote access is off"}} = FakeKernel.hello(peer)

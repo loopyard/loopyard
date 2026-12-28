@@ -10,12 +10,11 @@ defmodule LoopyardWeb.RemoteBuyTest do
   import Phoenix.LiveViewTest
 
   alias Loopyard.{Remote, Settings, TestSession}
-  alias Loopyard.Remote.Paid
+  alias Loopyard.Remote.Shop
 
   @endpoint LoopyardWeb.Endpoint
   @shop 4997
   @until 1_800_000_000_000
-  @shown "15 Jan 2027"
   @monthly "ai.loopyard.app.remote.monthly"
   @yearly "ai.loopyard.app.remote.yearly"
 
@@ -49,7 +48,6 @@ defmodule LoopyardWeb.RemoteBuyTest do
       :sys.replace_state(Remote, &%{&1 | config: nil, status: nil})
       Application.delete_env(:loopyard, :gateway)
       Settings.put("remote_place", nil)
-      Settings.put("remote_paid", nil)
     end)
 
     :ok
@@ -59,7 +57,7 @@ defmodule LoopyardWeb.RemoteBuyTest do
     case receipts do
       # Bought, and it covers this server.
       ["h" <> _ | _] ->
-        {200, %{place: %{product: @monthly, until: @until, for: "subscriber"}, reason: nil}}
+        {200, %{place: %{product: @monthly, until: @until, for: "everyone"}, reason: nil}}
 
       # A subscription the shop will not let cover this one.
       ["n" <> _ | _] ->
@@ -68,8 +66,9 @@ defmodule LoopyardWeb.RemoteBuyTest do
       ["s" <> _ | _] ->
         {429, %{error: "Too many tries at once."}}
 
+      # Nothing shown: the server's own place, whoever bought it.
       _ ->
-        {200, %{place: nil, reason: nil}}
+        {200, %{place: if(Shop.runs?(), do: Shop.place()), reason: nil}}
     end
   end
 
@@ -82,7 +81,7 @@ defmodule LoopyardWeb.RemoteBuyTest do
     [
       %{
         "id" => @monthly,
-        "name" => "Server Pack",
+        "name" => "Loopyard Pro (monthly)",
         "price" => "1 ¤",
         "period" => %{"unit" => "month", "count" => 1},
         "intro" =>
@@ -96,7 +95,7 @@ defmodule LoopyardWeb.RemoteBuyTest do
       },
       %{
         "id" => @yearly,
-        "name" => "Server Pack, yearly",
+        "name" => "Loopyard Pro (yearly)",
         "price" => "10 ¤",
         "period" => %{"unit" => "year", "count" => 1},
         "intro" => nil
@@ -189,9 +188,9 @@ defmodule LoopyardWeb.RemoteBuyTest do
     html = render(view)
     name = LoopyardWeb.Flow.name()
     assert has_element?(view, "#subscribe-head", "Code with your agents from anywhere")
-    assert html =~ "the Loopyard app connects to #{name} from any network"
+    assert html =~ "connects the Loopyard app to #{name} from any network"
     assert has_element?(view, "#remote-way")
-    assert has_element?(view, "#subscribe-what", "Everyone else on #{name} subscribes")
+    assert has_element?(view, "#subscribe-what", "covers everyone who uses #{name}")
     # Not brought here by the gate: no word about being away.
     refute has_element?(view, "#subscribe-away")
 
@@ -238,7 +237,7 @@ defmodule LoopyardWeb.RemoteBuyTest do
 
     monthly = "#subscribe-plan-ai\\.loopyard\\.app\\.remote\\.monthly"
     yearly = "#subscribe-plan-ai\\.loopyard\\.app\\.remote\\.yearly"
-    assert has_element?(view, monthly, "Server Pack")
+    assert has_element?(view, monthly, "Loopyard Pro (monthly)")
     assert has_element?(view, monthly, "Free for a week, then 1 ¤ a month")
     assert has_element?(view, yearly, "10 ¤ a year")
     refute has_element?(view, yearly, "Free")
@@ -301,8 +300,8 @@ defmodule LoopyardWeb.RemoteBuyTest do
     refute has_element?(view, "#subscribe-buy")
   end
 
-  test "bought: back on Remote access, on, with the address and until when" do
-    {person, conn} = person("owner", @app)
+  test "bought: back on Remote access, on, with the address, for everyone here" do
+    conn = signed_in("owner", @app)
     view = sell(conn)
     store(view, [])
     eventually(fn -> has_element?(view, "#subscribe-plans") end)
@@ -316,8 +315,8 @@ defmodule LoopyardWeb.RemoteBuyTest do
 
     assert_receive {:shop, %{"receipts" => [_]}}, 5_000
     assert_redirect(view, "/remote", 5_000)
-    # Kept on the person who bought it.
-    assert Paid.get(person.id) == %{product: @monthly, until: @until}
+    # Kept as the server's.
+    assert Shop.place() == %{product: @monthly, until: @until}
     # Turned on, if it was not already: this is an owner.
     assert Remote.gateway?(Remote.config())
 
@@ -326,7 +325,7 @@ defmodule LoopyardWeb.RemoteBuyTest do
     relay_says(%{up: true, origin: "https://studio.loopyard.link", error: nil})
     view = open(conn)
     assert has_element?(view, "#remote-address", "studio.loopyard.link")
-    assert has_element?(view, "#remote-paid", "Paid until #{@shown}")
+    assert has_element?(view, "#remote-paid", "On for everyone who uses")
     refute has_element?(view, "#remote-on")
     refute has_element?(view, "#remote-subscribe")
     store(view, [entry(@monthly, "h")])
@@ -337,18 +336,23 @@ defmodule LoopyardWeb.RemoteBuyTest do
     # Already paid: the subscription page goes back.
     assert {:error, {:live_redirect, %{to: "/remote"}}} = live(conn, "/remote/subscription")
 
-    # Someone else on the same Loopyard is not covered by it.
-    view = open(signed_in("member", @app))
-    assert has_element?(view, "#remote-paid", "each person subscribes for themselves")
-    assert has_element?(view, ~s(a#remote-subscribe[href="/remote/subscription"]))
+    # Someone else on the same Loopyard is covered by it: nothing to buy,
+    # and nothing of theirs to manage.
+    member = signed_in("member", @app)
+    view = open(member)
+    store(view, [])
+    assert has_element?(view, "#remote-paid", "On for everyone who uses")
+    refute has_element?(view, "#remote-subscribe")
+    refute has_element?(view, "#remote-manage")
+    assert {:error, {:live_redirect, %{to: "/remote"}}} = live(member, "/remote/subscription")
   end
 
-  test "a member subscribes for themselves, and turns nothing on" do
-    {person, conn} = person("member", @app)
+  test "a member may subscribe for the server, and turns nothing on" do
+    conn = signed_in("member", @app)
     view = sell(conn)
     store(view, [entry(@monthly, "h")])
     assert_redirect(view, "/remote", 5_000)
-    assert Paid.now?(person.id)
+    assert Shop.runs?()
     assert Remote.config() == nil
   end
 
@@ -380,8 +384,21 @@ defmodule LoopyardWeb.RemoteBuyTest do
     eventually(fn -> has_element?(view, "#subscribe-said", "could not be reached") end)
   end
 
-  test "a place for everyone: nothing to buy for anyone" do
-    Settings.put("remote_place", %{"product" => nil, "until" => @until, "for" => "everyone"})
+  test "one that ended says when, and the way to get it again" do
+    Settings.put("remote_place", %{"product" => @monthly, "until" => 1_700_000_000_000})
+    relay_says(%{up: true, origin: "https://studio.loopyard.link", error: nil})
+    view = open(signed_in("member", @app))
+    assert has_element?(view, "#remote-paid", "Ended on 14 Nov 2023")
+
+    assert has_element?(
+             view,
+             ~s(a#remote-subscribe[href="/remote/subscription"]),
+             "Get Loopyard Pro"
+           )
+  end
+
+  test "a place the operator gave: nothing to buy for anyone" do
+    Settings.put("remote_place", %{"product" => nil, "until" => @until})
 
     assert {:error, {:live_redirect, %{to: "/remote"}}} =
              live(signed_in("member"), "/remote/subscription")

@@ -299,14 +299,13 @@ defmodule Loopyard.Ports.Door do
 
   @doc """
   Whether what let a request in (`who/2`) may go on to the port: through
-  the relay (`here.relayed`), a signed-in person must be covered
-  (`Loopyard.Remote.Paid.covered?/1`). A grant or the port being open to
+  the relay (`here.relayed`), a signed-in device needs this Loopyard covered
+  (`Loopyard.Remote.Shop.covered?/0`). A grant or the port being open to
   anyone was given by a person who was let in to give it.
   """
   def admit?(who, here), do: here[:relayed] != true or covered?(who)
 
-  defp covered?({:device, device}),
-    do: Loopyard.Remote.Paid.covered?(People.get(device.person_id))
+  defp covered?({:device, _device}), do: Loopyard.Remote.Shop.covered?()
 
   defp covered?(_grant_or_probe), do: true
 
@@ -326,7 +325,8 @@ defmodule Loopyard.Ports.Door do
       visitor,
       "402 Payment Required",
       "You are away from #{name}'s network",
-      "Reaching #{name} from anywhere is a subscription of your own, in the Loopyard app." <> to
+      "Reaching #{name} from anywhere needs Loopyard Pro. One subscription, in the Loopyard app, covers everyone who uses it." <>
+        to
     )
 
     close(visitor)

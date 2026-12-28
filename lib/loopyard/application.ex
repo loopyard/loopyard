@@ -463,6 +463,10 @@ defmodule Loopyard.Application do
       if(at.link, do: [{Loopyard.RunnerLink, at.link}], else: []) ++
       if(at.kernels, do: [{Loopyard.KernelLink, at.kernels}], else: []) ++
       [{Loopyard.Remote, at.remote}] ++
+      if(Application.get_env(:loopyard, :remote_renewal, true),
+        do: [{Loopyard.Remote.Renewal, name: Loopyard.Remote.Renewal}],
+        else: []
+      ) ++
       if(at.local?, do: [Loopyard.RunnerLink, Loopyard.LocalRunner], else: []) ++
       [Loopyard.Moves.Queue, Loopyard.Updates]
   end

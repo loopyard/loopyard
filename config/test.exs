@@ -18,7 +18,9 @@ config :loopyard,
   ports: test_ports..(test_ports + 19),
   claude_cmd: Path.expand("../test/support/fake_claude", __DIR__),
   # Tests do not ask Claude whether their made-up tokens work.
-  check_accounts: false
+  check_accounts: false,
+  # Nor ask the shop by themselves whether this server has a place.
+  remote_renewal: false
 
 config :logger, level: :warning
 

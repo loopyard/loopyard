@@ -32,7 +32,7 @@ defmodule Loopyard.RunnerLink do
       between the runner and this listener, so each end proves its key
       exactly as on the machine link, and the relay can read none of it. A
       machine is let in this way only while remote access is paid for
-      (`Loopyard.Remote.Paid.machines?/0`): asked at its hello, it is told
+      (`Loopyard.Remote.Shop.covered?/0`): asked at its hello, it is told
       `{:refused, :needs_remote_access}` and let go, which its runner says,
       and the Machines page shows. (A refusal in `authenticate:` would reach
       the runner only as Tether's `:not_allowed`.) Direct links are never
@@ -500,7 +500,7 @@ defmodule Loopyard.RunnerLink do
       # Through the relay while remote access is not paid for: told why,
       # as plainly as a runner of another version is, and let go. Asked at
       # each hello, so paying lets the next one in.
-      peer.assigns.via == :relayed and not Loopyard.Remote.Paid.machines?() ->
+      peer.assigns.via == :relayed and not Loopyard.Remote.Shop.covered?() ->
         Machines.refused(machine, :needs_remote_access)
         _ = Tether.cast(peer.pid, {:refused, :needs_remote_access})
         close(peer.pid)
