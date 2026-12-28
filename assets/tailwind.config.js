@@ -75,6 +75,11 @@ module.exports = {
       // only because a full-bleed bar across an ultrawide monitor looks silly.
       screens: {
         wide: '1920px',
+        // Below a width. Written out because Tailwind makes no max-* of its
+        // own once any screen is `raw` (`coarse`, below): it drops every
+        // max-md: class without a word.
+        'max-sm': { raw: '(max-width: 639.98px)' },
+        'max-md': { raw: '(max-width: 767.98px)' },
         // A touch screen: a control is a finger's height there, and the
         // height of the text beside it under a pointer. Height follows the
         // pointer, never the width (a narrow pane on a Mac is still a Mac).

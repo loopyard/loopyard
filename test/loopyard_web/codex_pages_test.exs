@@ -57,7 +57,7 @@ defmodule LoopyardWeb.CodexPagesTest do
 
     # Its own page says it is Codex, and signs it in again with OpenAI's
     # steps, not Claude's.
-    {:ok, page, html} = live(conn, ~p"/accounts/#{account.id}")
+    {:ok, page, html} = live(conn, ~p"/accounts/#{account.id}/settings")
     assert html =~ "Codex login"
     render_click(page, "edit", %{"row" => "sign_in"})
     assert has_element?(page, ~s|#codex-sign-in-again[href="/accounts/#{account.id}/codex"]|)
@@ -1254,7 +1254,7 @@ defmodule LoopyardWeb.CodexPagesTest do
   end
 
   test "a machine says which coding agents it has, and installs one it lacks", ctx do
-    {:ok, machine, _html} = live(ctx.conn, ~p"/machines/#{ctx.machine.id}")
+    {:ok, machine, _html} = live(ctx.conn, ~p"/machines/#{ctx.machine.id}/software")
     assert has_element?(machine, "#machine-coding-agents #coding-agent-claude")
     assert has_element?(machine, "#machine-coding-agents #coding-agent-codex")
     # With what they need beside them: Loopyard's own runner, and Node.
@@ -1283,7 +1283,7 @@ defmodule LoopyardWeb.CodexPagesTest do
 
     eventually(fn -> Machines.facts(ctx.machine.id)["needs"] end)
 
-    {:ok, machine, html} = live(ctx.conn, ~p"/machines/#{ctx.machine.id}")
+    {:ok, machine, html} = live(ctx.conn, ~p"/machines/#{ctx.machine.id}/software")
 
     assert has_element?(
              machine,
@@ -1304,7 +1304,7 @@ defmodule LoopyardWeb.CodexPagesTest do
     )
 
     eventually(fn -> Machines.facts(ctx.machine.id)["needs"]["git"] == "here" end)
-    {:ok, _machine, html} = live(ctx.conn, ~p"/machines/#{ctx.machine.id}")
+    {:ok, _machine, html} = live(ctx.conn, ~p"/machines/#{ctx.machine.id}/software")
     refute html =~ "command line tools"
   end
 
@@ -1325,7 +1325,7 @@ defmodule LoopyardWeb.CodexPagesTest do
     end)
 
     eventually(fn -> Machines.facts(ctx.machine.id)["claude"] == "Claude Code" end)
-    {:ok, machine, _html} = live(ctx.conn, ~p"/machines/#{ctx.machine.id}")
+    {:ok, machine, _html} = live(ctx.conn, ~p"/machines/#{ctx.machine.id}/software")
     assert has_element?(machine, "#coding-agent-claude", "Installed, version not read")
     refute has_element?(machine, "#coding-agent-claude button", "Install")
 
@@ -1337,7 +1337,7 @@ defmodule LoopyardWeb.CodexPagesTest do
     end)
 
     eventually(fn -> Machines.facts(ctx.machine.id)["claude"] == nil end)
-    {:ok, machine, _html} = live(ctx.conn, ~p"/machines/#{ctx.machine.id}")
+    {:ok, machine, _html} = live(ctx.conn, ~p"/machines/#{ctx.machine.id}/software")
     assert has_element?(machine, "#coding-agent-claude", "2.1.346")
   end
 

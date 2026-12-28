@@ -23,7 +23,7 @@ defmodule LoopyardWeb.StayAwakePageTest do
   end
 
   defp page(conn, ctx) do
-    {:ok, view, _html} = live(conn, "/machines/#{ctx.mac.id}")
+    {:ok, view, _html} = live(conn, "/machines/#{ctx.mac.id}/settings")
     view
   end
 
@@ -40,9 +40,6 @@ defmodule LoopyardWeb.StayAwakePageTest do
 
     view = page(ctx.conn, ctx)
     assert row(view) =~ "Stay awake On"
-    # Under "This machine", not under Get in.
-    refute view |> element("#machine-get-in") |> render() =~ "Stay awake"
-
     view |> element("#setting-awake-page") |> render_click()
     assert render(view) =~ "Its display can still sleep."
     assert view |> element("#awake-change") |> render() =~ "Turn off"

@@ -29,8 +29,8 @@ defmodule LoopyardWeb.MachineUpdatePageTest do
     :ok = Machines.attach(ctx.mac.id, self(), facts, [], :direct)
   end
 
-  defp page(conn, ctx) do
-    {:ok, view, _html} = live(conn, "/machines/#{ctx.mac.id}")
+  defp page(conn, ctx, part \\ "/software") do
+    {:ok, view, _html} = live(conn, "/machines/#{ctx.mac.id}#{part}")
     view
   end
 
@@ -47,7 +47,7 @@ defmodule LoopyardWeb.MachineUpdatePageTest do
   test "its build is in what it is, and it is behind on this server's", ctx do
     attach(ctx, nil)
     view = page(ctx.conn, ctx)
-    assert render(view) =~ "run-A"
+    assert render(page(ctx.conn, ctx, "/settings")) =~ "run-A"
     assert line(view) == "Behind: Loopyard srv-B. Waiting to hear what it runs"
   end
 
@@ -147,7 +147,7 @@ defmodule LoopyardWeb.MachineUpdatePageTest do
       "the machine remembered as switching while away"
     )
 
-    view = page(ctx.conn, ctx)
+    view = page(ctx.conn, ctx, "")
 
     assert view |> element("#machine-switching") |> render() |> text() ==
              "Updating to srv-B, its 3 agents kept running."
@@ -155,7 +155,7 @@ defmodule LoopyardWeb.MachineUpdatePageTest do
     refute render(view) =~ "No runner is attached"
 
     attach(ctx, nil)
-    refute has_element?(page(ctx.conn, ctx), "#machine-switching")
+    refute has_element?(page(ctx.conn, ctx, ""), "#machine-switching")
   end
 
   test "failed and gone back: said in the warning tone, with Try again", ctx do

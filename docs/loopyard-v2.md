@@ -1034,7 +1034,7 @@ own runner from before streams is replaced as it attaches, once
 
 ### The wire
 
-A machine's page has a Wire section (`LoopyardWeb.MachineWireLive`, a
+A machine's Connection page (`/machines/:id/connection`) is its wire (`LoopyardWeb.MachineWireLive`, a
 LiveView of its own inside the page): one line on how its links are
 doing (when healthy, how long up and when a round trip last finished),
 then for the machine link and the kernel link each whether it is up and

@@ -77,7 +77,7 @@ defmodule LoopyardWeb.RollbackOnMachineTest do
     assert html =~ "Claude Code 1.1.0 did not start."
     assert html =~ "every machine went back to 1.0.0, the last version that worked"
 
-    {:ok, machine, _} = live(conn, ~p"/machines/#{ctx.machine.id}")
+    {:ok, machine, _} = live(conn, ~p"/machines/#{ctx.machine.id}/software")
     row = machine |> element("#coding-agent-claude") |> render()
     assert row =~ "Claude Code 1.1.0 did not work, so every machine went back to 1.0.0"
     # The versions are every machine's: looked for on the one page for them.
@@ -136,7 +136,7 @@ defmodule LoopyardWeb.RollbackOnMachineTest do
     eventually(fn -> render(index) =~ "Looked for new versions" end)
     assert index |> element("#harness-claude") |> render() =~ "1.2.0"
 
-    {:ok, machine, _} = live(conn, ~p"/machines/#{ctx.machine.id}")
+    {:ok, machine, _} = live(conn, ~p"/machines/#{ctx.machine.id}/software")
 
     # It said what it has before the fetch: it lags, and is said to.
     Machines.tools(ctx.machine.id, Tools.report())
@@ -186,7 +186,7 @@ defmodule LoopyardWeb.RollbackOnMachineTest do
       html =~ "0 of 1" and html =~ "cannot run it"
     end)
 
-    {:ok, machine, _} = live(conn, ~p"/machines/#{ctx.machine.id}")
+    {:ok, machine, _} = live(conn, ~p"/machines/#{ctx.machine.id}/software")
 
     assert machine |> element("#coding-agent-claude") |> render() =~
              "Has #{fleet}, which every machine runs, but it does not run here"
@@ -210,7 +210,7 @@ defmodule LoopyardWeb.RollbackOnMachineTest do
         "1.3.0"
     end)
 
-    {:ok, machine, _} = live(conn, ~p"/machines/#{ctx.machine.id}")
+    {:ok, machine, _} = live(conn, ~p"/machines/#{ctx.machine.id}/software")
     assert render(machine) =~ "Could not fetch 1.3.0: Claude Code 1.3.0 could not be fetched"
 
     {:ok, index, _} = live(conn, ~p"/machines/software")

@@ -13,7 +13,7 @@ defmodule LoopyardWeb.WirePageTest do
   @endpoint LoopyardWeb.Endpoint
 
   defp wire(conn, id) do
-    {:ok, view, _html} = live(conn, "/machines/#{id}")
+    {:ok, view, _html} = live(conn, "/machines/#{id}/connection")
     child = find_live_child(view, "machine-wire-" <> id)
     assert child, "the Wire section's own view"
     render(child)

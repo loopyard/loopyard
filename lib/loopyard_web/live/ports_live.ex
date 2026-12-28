@@ -9,20 +9,27 @@ defmodule LoopyardWeb.PortsLive do
   An owner also sees each machine's own named ports there, a machine's
   screen (`Loopyard.Screens`): "Screen sharing" on that machine, opening
   its Screen page.
+
+  The same page is one machine's ports (`/machines/:id/ports`): only those,
+  said in the title, with the way to them all.
   """
   use LoopyardWeb, :live_view
 
   alias Loopyard.{Agents, Machines, People, Ports, Screens}
 
   @impl true
-  def mount(_params, _session, socket) do
+  def mount(params, _session, socket) do
     if connected?(socket) do
       Ports.subscribe()
       Machines.subscribe()
       Agents.subscribe()
     end
 
-    {:ok, socket |> assign(page_title: "Ports", host: "localhost") |> load() |> tick()}
+    {:ok,
+     socket
+     |> assign(page_title: "Ports", host: "localhost", of: params["id"])
+     |> load()
+     |> tick()}
   end
 
   # The ports' links carry a ticket good for a few minutes: made again
@@ -47,16 +54,33 @@ defmodule LoopyardWeb.PortsLive do
   end
 
   defp load(socket) do
+    of = socket.assigns.of
+    scope = of && Machines.get(of)
+
+    # Removed, or never there: the list it would be in.
+    if of && !scope,
+      do: push_navigate(socket, to: ~p"/machines"),
+      else: load(socket, of, scope)
+  end
+
+  defp load(socket, of, scope) do
     agents = Map.new(Agents.list(), &{&1.id, &1})
+    ports = Ports.list()
 
     assign(socket,
-      ports: Ports.list(),
+      page_title: titled(scope),
+      scope: scope,
+      ports: if(of, do: Enum.filter(ports, &(&1.machine_id == of)), else: ports),
+      all: length(ports),
       agents: agents,
       statuses: Map.new(agents, fn {id, agent} -> {id, Agents.status(agent)} end),
       machines: Map.new(Machines.list(), &{&1.machine.id, &1}),
-      screens: screens(socket.assigns.person)
+      screens: for(s <- screens(socket.assigns.person), of in [nil, s.machine.id], do: s)
     )
   end
+
+  defp titled(nil), do: "Ports"
+  defp titled(machine), do: "Ports on #{machine.name}"
 
   # The machines whose screen an owner can open from here, and those whose
   # Screen Sharing is off there (said, not hidden).
@@ -80,13 +104,22 @@ defmodule LoopyardWeb.PortsLive do
     ~H"""
     <.shell
       panes={assigns[:panes] == true}
-      active={:ports}
+      active={if @of, do: :machines, else: :ports}
       socket={@socket}
       me={assigns[:person]}
       flash={@flash}
-      title="Ports"
-      tabs
+      title={titled(@scope)}
+      tabs={!@of}
+      back={@scope && ~p"/machines/#{@of}"}
+      back_label={@scope && @scope.name}
     >
+      <:sub :if={@scope}>
+        <.scope
+          to={~p"/ports"}
+          shown="this machine's"
+          all={if @all == 1, do: "every port", else: "all #{@all} ports"}
+        />
+      </:sub>
       <.empty :if={@ports == []} id="ports-empty" title="No ports open yet">
         Ask an agent to start a dev server and share its port here.
         <:action :if={map_size(@agents) == 0}>
@@ -99,7 +132,7 @@ defmodule LoopyardWeb.PortsLive do
         :if={@ports != [] or @screens != []}
         id="ports"
         lead="Port"
-        cols={["Opens at", "Serving", "Agent", "Machine"]}
+        cols={["Opens at", "Serving", "Agent"] ++ if(@of, do: [], else: ["Machine"])}
       >
         <.port_row
           :for={port <- @ports}
@@ -110,8 +143,9 @@ defmodule LoopyardWeb.PortsLive do
           m={@machines[port.machine_id]}
           person={@person.id}
           tick={@tick}
+          of?={@of != nil}
         />
-        <.screen_row :for={s <- @screens} machine={s.machine} off={s.off} />
+        <.screen_row :for={s <- @screens} machine={s.machine} off={s.off} of?={@of != nil} />
       </.listing>
     </.shell>
     """
@@ -119,6 +153,7 @@ defmodule LoopyardWeb.PortsLive do
 
   attr :machine, :map, required: true
   attr :off, :boolean, required: true
+  attr :of?, :boolean, required: true, doc: "on its machine's own page of ports"
 
   # A machine's screen, a port of the machine itself: where an agent's port
   # opens in a browser, this opens the Screen page (in a window of its own
@@ -151,7 +186,7 @@ defmodule LoopyardWeb.PortsLive do
         <span class={["block truncate", quiet_class()]}>The machine's own</span>
       </:cell>
       <:cell label="Agent" blank={true}></:cell>
-      <:cell label="Machine">
+      <:cell :if={!@of?} label="Machine">
         <.listing_link navigate={~p"/machines/#{@machine.id}"} block>
           <span class="block truncate">{@machine.name}</span>
         </.listing_link>
@@ -167,6 +202,7 @@ defmodule LoopyardWeb.PortsLive do
   attr :m, :map, default: nil
   attr :person, :string, required: true
   attr :tick, :integer, required: true
+  attr :of?, :boolean, required: true, doc: "on its machine's own page of ports"
 
   # A port in the list of them: its name, which opens its own page, and the
   # port it leads to on its machine; then where it opens from here, what
@@ -236,7 +272,7 @@ defmodule LoopyardWeb.PortsLive do
           </.listing_note>
         </.listing_link>
       </:cell>
-      <:cell label="Machine" blank={!@m}>
+      <:cell :if={!@of?} label="Machine" blank={!@m}>
         <.listing_link :if={@m} navigate={~p"/machines/#{@port.machine_id}"} block>
           <span class="block truncate">{@m.machine.name}</span>
           <.listing_note :if={!@m.attached}>

@@ -24,7 +24,7 @@ defmodule LoopyardWeb.StartAtLoginPageTest do
   end
 
   defp page(conn, ctx) do
-    {:ok, view, _html} = live(conn, "/machines/#{ctx.mac.id}")
+    {:ok, view, _html} = live(conn, "/machines/#{ctx.mac.id}/settings")
     view
   end
 
@@ -162,7 +162,7 @@ defmodule LoopyardWeb.StartAtLoginPageTest do
 
     Machines.local()
     :ok = Machines.attach("local", self(), %{}, [], :local)
-    {:ok, view, _html} = live(ctx.conn, "/machines/local")
+    {:ok, view, _html} = live(ctx.conn, "/machines/local/settings")
     {view, label, dir}
   end
 
@@ -188,7 +188,7 @@ defmodule LoopyardWeb.StartAtLoginPageTest do
     assert File.read!(Path.join(dir, label <> ".plist")) =~ "<string>--lan</string>"
     for [_, verb | _] <- Fake.calls(), do: refute(verb in ["bootout", "bootstrap", "remove"])
 
-    {:ok, view, _html} = live(ctx.conn, "/machines/local")
+    {:ok, view, _html} = live(ctx.conn, "/machines/local/settings")
     assert row(view) =~ "On"
     assert line(view) =~ "It starts at the next login; until then loopyard-live keeps it running"
     refute view |> element("#start-at-login-line") |> render() =~ "text-brand-amber"
@@ -204,7 +204,7 @@ defmodule LoopyardWeb.StartAtLoginPageTest do
     view |> element("#setting-login-page") |> render_click()
     view |> element("#login-change", "Turn on") |> render_click()
     assert File.exists?(Path.join(dir, label <> ".plist"))
-    {:ok, view, _html} = live(ctx.conn, "/machines/local")
+    {:ok, view, _html} = live(ctx.conn, "/machines/local/settings")
     assert line(view) =~ "until then it runs in Terminal"
   end
 
@@ -233,7 +233,7 @@ defmodule LoopyardWeb.StartAtLoginPageTest do
     port = Application.get_env(:loopyard, :port)
     {_view, label, dir} = local(ctx, submitted: MapSet.new(["ai.loopyard.local-#{port}"]))
     member = Loopyard.TestSession.conn(build_conn(), "Ana", "member")
-    {:ok, view, _html} = live(member, "/machines/local")
+    {:ok, view, _html} = live(member, "/machines/local/settings")
     view |> element("#setting-login-page") |> render_click()
     assert render(view) =~ "Only an owner changes this."
     refute has_element?(view, "#login-change")

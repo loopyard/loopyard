@@ -91,6 +91,24 @@ column is built from the shared side parts"). Extend it when you add a rule.
 
 ---
 
+### A page that has grown long is split
+
+A page on Home's side of things (a machine, an account, a port) is about a
+screen tall: what it is and how it is doing now, then a `part_row` for each
+thing about it, with that thing's figure, leading to a page of its own.
+
+- Each inner page is a route (`/machines/:id/memory`), pushed with
+  `data-shell="push"` (which `part_row` does), titled with what it is and
+  whose ("Memory on Mac Studio"), with `back` and `back_label` naming the
+  page it is inside.
+- What another page already lists is that page, kept to the one thing
+  (`FleetLive`, `PortsLive`): the same board, less the column that would say
+  the same on every row, with `scope` under the title saying so and leading
+  to them all.
+- Something wrong inside shows on its row, in tone: nobody has to open a
+  page to find out.
+- A line that tells the reader to do something on another page links to it.
+
 ## 1. The type scale — six sizes, and only six
 
 | token | phone | desktop | job |

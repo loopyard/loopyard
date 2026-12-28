@@ -187,7 +187,7 @@ defmodule LoopyardWeb.MachinesUpdatePageTest do
     refute_received {^third_tag, {:run_build, _, _, _, :now}}
 
     # On its own page: why, and Try again; the pass can be pressed again.
-    {:ok, page, _} = live(ctx.conn, "/machines/#{second.id}")
+    {:ok, page, _} = live(ctx.conn, "/machines/#{second.id}/software")
     assert page |> element("#machine-update-action") |> render() =~ "Try again"
     assert has_element?(all_page, "#update-all")
   end
@@ -228,7 +228,7 @@ defmodule LoopyardWeb.MachinesUpdatePageTest do
     assert row(view, ctx.machine) == "Behind: Claude Code 2.1.355. Waiting for it to be fetched"
 
     # Whom it stops, and what goes with it, before it is confirmed.
-    {:ok, page, _} = live(ctx.conn, "/machines/#{ctx.machine.id}")
+    {:ok, page, _} = live(ctx.conn, "/machines/#{ctx.machine.id}/software")
     stops = page |> element("#machine-update-stops") |> render() |> text()
 
     assert stops =~
@@ -254,7 +254,7 @@ defmodule LoopyardWeb.MachinesUpdatePageTest do
     all_page = software(ctx.conn)
     assert has_element?(all_page, "#update-stop-now", "Stop now")
     refute has_element?(all_page, "#update-all")
-    {:ok, page, _} = live(ctx.conn, "/machines/#{ctx.machine.id}")
+    {:ok, page, _} = live(ctx.conn, "/machines/#{ctx.machine.id}/software")
     assert has_element?(page, "#machine-update-action", "Stop now")
 
     all_page |> element("#update-stop-now") |> render_click()
@@ -280,7 +280,7 @@ defmodule LoopyardWeb.MachinesUpdatePageTest do
     )
 
     # The machine's page has it all after, with who pressed it.
-    {:ok, page, _} = live(ctx.conn, "/machines/#{ctx.machine.id}")
+    {:ok, page, _} = live(ctx.conn, "/machines/#{ctx.machine.id}/software")
     past = page |> element("#machine-updates") |> render() |> text()
     assert past =~ "Today at" and past =~ "pressed by"
     assert past =~ "Took Claude Code 2.1.355."

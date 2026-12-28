@@ -83,13 +83,13 @@ defmodule LoopyardWeb.UI.Frame do
   def shell(assigns) do
     # A page inside one of Home's places (an account, a machine, a port, a
     # person) keeps that place's tabs over it, its place's tab in force: a
-    # wide window's way up, as the phone's ‹ is. A sheet keeps none.
-    assigns =
-      assign(assigns,
-        within:
-          !assigns.tabs and is_nil(assigns.present) and is_binary(assigns.back) and
-            Enum.any?(places(), fn {_key, _label, to, _} -> to == assigns.back end)
-      )
+    # wide window's way up, as the phone's ‹ is. A sheet keeps none. A page
+    # further in (a machine's memory) keeps them too, and names the page it
+    # is part of over its title.
+    depth =
+      if !assigns.tabs and is_nil(assigns.present), do: depth(assigns.back), else: 0
+
+    assigns = assign(assigns, within: depth > 0, deep: depth > 1)
 
     ~H"""
     <div class="flex h-page" data-shell-present={@present}>
@@ -198,6 +198,20 @@ defmodule LoopyardWeb.UI.Frame do
                   @tabs && @sub == [] && "md:mb-0"
                 ]}
               >
+                <%!-- Up one, for a wide browser. A phone's bar and the app's have
+                     their own ‹. --%>
+                <.link
+                  :if={@deep}
+                  id="page-up"
+                  navigate={@back}
+                  class={[
+                    "in-toolbar focus-ring hidden min-h-9 items-center gap-minor text-meta font-semibold md:inline-flex",
+                    quiet_class(),
+                    "hover:text-neutral-900 dark:hover:text-neutral-100"
+                  ]}
+                >
+                  <.line_icon name={:back} class="-ml-minor size-4" weight="2.2" />{@back_label}
+                </.link>
                 <%!-- The title takes the room it needs; what can be done sits at the
                      end of its line, or on a line of its own when there is no room. --%>
                 <div class="flex flex-wrap items-center gap-x-mid gap-y-near">
@@ -215,13 +229,25 @@ defmodule LoopyardWeb.UI.Frame do
                     {@title}
                   </h1>
                   <div
-                    :if={@action != []}
+                    :if={@action != [] or (@add && @within)}
                     class={[
                       "flex shrink-0 gap-near whitespace-nowrap",
                       @tabs && "md:hidden"
                     ]}
                   >
                     {render_slot(@action)}
+                    <%!-- In a box of its own, which hides it: a button's own
+                    display would win. On a phone the + in the bar is it. --%>
+                    <span :if={@add && @within} class="in-toolbar max-md:hidden">
+                      <.link
+                        id="page-add"
+                        navigate={@add}
+                        data-shell={add_shell(@add)}
+                        class={LoopyardWeb.UI.button_class(:primary)}
+                      >
+                        {@add_label}
+                      </.link>
+                    </span>
                   </div>
                 </div>
                 {render_slot(@sub)}
@@ -329,6 +355,26 @@ defmodule LoopyardWeb.UI.Frame do
 
   @doc "The places, in order: the rail lists them, and a phone's settings page all but the first."
   def places, do: @places
+
+  # How far inside one of Home's places a page is, by the page it goes back
+  # to: 1 for a machine, 2 for that machine's memory, 0 for neither.
+  defp depth(back) when is_binary(back) do
+    cond do
+      Enum.any?(places(), fn {_key, _label, to, _} -> to == back end) ->
+        1
+
+      Enum.any?(
+        ~w(/accounts/ /machines/ /ports/ /devices/ /people/),
+        &String.starts_with?(back, &1)
+      ) ->
+        2
+
+      true ->
+        0
+    end
+  end
+
+  defp depth(_back), do: 0
 
   # A new agent is asked for over what is open, and goes when it is made;
   # adding an account, a machine or a device is somewhere to go, pushed

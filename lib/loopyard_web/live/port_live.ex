@@ -121,11 +121,7 @@ defmodule LoopyardWeb.PortLive do
   defp explain(_health, _port), do: nil
 
   @impl true
-  def render(assigns) do
-    {word, tone} = health_words(assigns.health)
-    {state, state_tone} = status_words(assigns.status)
-    assigns = assign(assigns, word: word, tone: tone, state: state, state_tone: state_tone)
-
+  def render(%{live_action: :sharing} = assigns) do
     ~H"""
     <.shell
       panes={assigns[:panes] == true}
@@ -133,39 +129,13 @@ defmodule LoopyardWeb.PortLive do
       socket={@socket}
       me={assigns[:person]}
       flash={@flash}
-      title={if @port, do: "#{@host}:#{@listen}", else: "Port #{@listen}"}
-      back={~p"/ports"}
-      back_label="Ports"
+      title={"Sharing #{@host}:#{@listen}"}
+      back={~p"/ports/#{@listen}"}
+      back_label={(@port && @port.name) || "Port #{@listen}"}
     >
-      <div :if={!@port} class="max-w-2xl px-mid">
-        <.note>
-          Loopyard is not serving a port here now. The agent closed it, its process ended, or
-          Loopyard started again and gave it another number.
-        </.note>
-      </div>
+      <.note :if={!@port} class="px-mid">Loopyard is not serving a port here now.</.note>
       <div :if={@port} id="port" class="max-w-2xl">
-        <.section label="Health" gutter>
-          <p id="health" class="flex items-center gap-mid text-lead">
-            <span class={["font-semibold", tone_class(@tone)]}>{@word}</span>
-            <span :if={@checked} class={["text-meta", quiet_class()]}>checked {ago(@checked)}</span>
-          </p>
-          <.note :if={explain(@health, @port)} class="pt-near">{explain(@health, @port)}</.note>
-          <div class="flex flex-wrap gap-near pt-mid">
-            <a
-              :if={Loopyard.Ports.reach(@host, @listen)}
-              id="open"
-              href={Loopyard.Ports.open_link(@host, @listen, @person.id, @tick)}
-              target="_blank"
-              rel="noopener"
-              class={button_class(:primary)}
-            >
-              Open ↗
-            </a>
-            <.button id="check" phx-click="check">Check again</.button>
-          </div>
-        </.section>
-
-        <.section label="In a browser" gutter>
+        <.section gutter>
           <.note>
             Open it in Safari, Firefox or any browser without signing that browser in to Loopyard.
             The browser can open this port only, for a day. Its plain address, copied, opens
@@ -201,7 +171,6 @@ defmodule LoopyardWeb.PortLive do
             </.button>
           </div>
         </.section>
-
         <.section label="Stop sharing" gutter>
           <.note>
             Ends every browser's way in to this port, and every link to it given out so far.
@@ -218,8 +187,26 @@ defmodule LoopyardWeb.PortLive do
             </.button>
           </div>
         </.section>
+      </div>
+    </.shell>
+    """
+  end
 
-        <.section label="What it is">
+  def render(%{live_action: :details} = assigns) do
+    ~H"""
+    <.shell
+      panes={assigns[:panes] == true}
+      active={:ports}
+      socket={@socket}
+      me={assigns[:person]}
+      flash={@flash}
+      title={"About #{@host}:#{@listen}"}
+      back={~p"/ports/#{@listen}"}
+      back_label={(@port && @port.name) || "Port #{@listen}"}
+    >
+      <.note :if={!@port} class="px-mid">Loopyard is not serving a port here now.</.note>
+      <div :if={@port} id="port" class="max-w-2xl">
+        <.section>
           <.facts facts={[
             {"Name", @port.name},
             if(at = Loopyard.Ports.reach(@host, @listen),
@@ -235,24 +222,6 @@ defmodule LoopyardWeb.PortLive do
             {"Pid", @port.pid && to_string(@port.pid), :literal},
             {"Read", "when the agent registered the port"}
           ]} />
-        </.section>
-
-        <.section label="Whose it is" gutter>
-          <div class="flex flex-wrap gap-near">
-            <.chip
-              :if={@agent}
-              to={~p"/agents/#{@agent.id}"}
-              label={@agent.name}
-              tone={@state_tone}
-              state={@state}
-            />
-            <.chip
-              :if={@m}
-              to={~p"/machines/#{@port.machine_id}"}
-              label={@m.machine.name}
-              tone={if @m.attached, do: :good, else: :bad}
-            />
-          </div>
         </.section>
         <.section label="Remove" gutter>
           <.note>
@@ -272,6 +241,95 @@ defmodule LoopyardWeb.PortLive do
             </.button>
           </div>
         </.section>
+      </div>
+    </.shell>
+    """
+  end
+
+  def render(assigns) do
+    {word, tone} = health_words(assigns.health)
+    {state, state_tone} = status_words(assigns.status)
+    assigns = assign(assigns, word: word, tone: tone, state: state, state_tone: state_tone)
+
+    ~H"""
+    <.shell
+      panes={assigns[:panes] == true}
+      active={:ports}
+      socket={@socket}
+      me={assigns[:person]}
+      flash={@flash}
+      title={if @port, do: "#{@host}:#{@listen}", else: "Port #{@listen}"}
+      back={~p"/ports"}
+      back_label="Ports"
+    >
+      <div :if={!@port} class="max-w-2xl px-mid">
+        <.note>
+          Loopyard is not serving a port here now. The agent closed it, its process ended, or
+          Loopyard started again and gave it another number.
+        </.note>
+      </div>
+      <div :if={@port} id="port" class="max-w-2xl">
+        <.section label="Health" gutter>
+          <p id="health" class="flex items-center gap-mid text-lead">
+            <span class={["font-semibold", tone_class(@tone)]}>{@word}</span>
+            <span :if={@checked} class={["text-meta", quiet_class()]}>checked {ago(@checked)}</span>
+          </p>
+          <.note :if={explain(@health, @port)} class="pt-near">{explain(@health, @port)}</.note>
+          <.note :if={!Loopyard.Ports.reach(@host, @listen)} id="opens-at" class="pt-near">
+            It opens at {if Loopyard.Ports.in_app?(@host, @listen),
+              do: "the Loopyard app, or this server's own network",
+              else: "this server's own network only"}.
+          </.note>
+          <div class="flex flex-wrap gap-near pt-mid">
+            <a
+              :if={Loopyard.Ports.reach(@host, @listen)}
+              id="open"
+              href={Loopyard.Ports.open_link(@host, @listen, @person.id, @tick)}
+              target="_blank"
+              rel="noopener"
+              class={button_class(:primary)}
+            >
+              Open ↗
+            </a>
+            <.button id="check" phx-click="check">Check again</.button>
+          </div>
+        </.section>
+
+        <.rows id="port-parts" class="mt-major">
+          <.part_row
+            id="to-sharing"
+            to={~p"/ports/#{@listen}/sharing"}
+            icon={:globe}
+            label="Sharing"
+            figure={if @port.public_until, do: "Anyone with the link", else: "Only you"}
+            tone={@port.public_until && :warn}
+          />
+          <.part_row
+            :if={@agent}
+            id="to-agent"
+            to={~p"/agents/#{@agent.id}"}
+            icon={:agent}
+            label={@agent.name}
+            figure={@state}
+            tone={@state_tone}
+          />
+          <.part_row
+            :if={@m}
+            id="to-machine"
+            to={~p"/machines/#{@port.machine_id}"}
+            icon={:laptop}
+            label={@m.machine.name}
+            figure={if @m.attached, do: "Attached", else: "Offline"}
+            tone={!@m.attached && :bad}
+          />
+          <.part_row
+            id="to-details"
+            to={~p"/ports/#{@listen}/details"}
+            icon={:info}
+            label="Details"
+            figure={"Port #{@port.port}"}
+          />
+        </.rows>
       </div>
     </.shell>
     """
