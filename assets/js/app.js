@@ -568,6 +568,22 @@ const toAgent = (agent, files) => {
 // The agent the last drop opened, so more on its row before it is up
 // does not open it again.
 let went = {agent: null, at: 0}
+// Files dropped on an agent are followed by words about them: its message
+// box takes the keys as it comes up. Said where every page of the app can
+// read it, since in the app the row is in a pane of its own and the box in
+// another. For a moment only, and once: a visit later is only a visit.
+const NEXT = "loopyard:type-next"
+const typeNext = agent => {
+  try { localStorage.setItem(NEXT, JSON.stringify({agent, at: Date.now()})) } catch (_) {}
+}
+const typesNext = agent => {
+  try {
+    const next = JSON.parse(localStorage.getItem(NEXT) || "null")
+    if (next?.agent !== agent) return false
+    localStorage.removeItem(NEXT)
+    return Date.now() - next.at < 10000
+  } catch (_) { return false }
+}
 const dropRow = e => e.target.closest?.("[data-drop-agent]")
 const withFiles = e => [...(e.dataTransfer?.types || [])].includes("Files")
 // A file let go anywhere that does not take one is nothing: the browser,
@@ -612,7 +628,9 @@ addEventListener("drop", e => {
   Promise.resolve(kept).then(() => {
     const now = row.isConnected ? row : document.querySelector(`[data-drop-agent="${CSS.escape(agent)}"]`)
     // Dropped on another agent since: that one is where the page goes.
-    if (went.agent === agent) now?.click()
+    if (went.agent !== agent) return
+    typeNext(agent)
+    now?.click()
   })
 })
 // Files dropped on a row in the sidebar beside this page (above).
@@ -895,6 +913,7 @@ Hooks.Composer = {
         this.leftOut(bad)
       })
       if (this.gone) return
+      this.arrived()
       // A message that was on its way when the page or the link went: sent
       // again with its stamp. If it went, the server says so and that is all.
       let pending = null
@@ -1099,13 +1118,28 @@ Hooks.Composer = {
       e.preventDefault()
       e.stopPropagation()
       target.classList.remove("phx-drop-target-active")
-      this.give(files)
+      take(files)
     }
     addEventListener("drop", this.dropped, true)
     // Files dropped on this agent in the left column while it is open (before,
     // they went into its tray, and the box starts from that).
-    const take = files => { this.give(files); box.focus() }
+    // The keys go to the box, after what it already says. `window.focus`
+    // is for the app: this page, of the several in its window, has them.
+    const type = () => {
+      window.focus()
+      box.focus({preventScroll: true})
+      box.setSelectionRange(box.value.length, box.value.length)
+    }
+    const take = files => { this.give(files); type() }
     form.addEventListener("loopyard:files", e => take(e.detail))
+    // Come here by a drop on its row: done once the page is joined
+    // (`fresh`). A box that took the keys while LiveView was still putting
+    // the page together broke its patch, and the file input with it: the
+    // files stayed in the tray and never came up. Not where it brings up a
+    // keyboard over the page.
+    this.arrived = () => {
+      if (typesNext(form.dataset.agent) && matchMedia("(pointer: fine)").matches) type()
+    }
 
     // A tap anywhere else puts the keys away, as a click elsewhere does
     // with a mouse (a touch screen leaves the box in focus). A tap here; a

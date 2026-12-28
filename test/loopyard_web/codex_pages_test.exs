@@ -771,6 +771,47 @@ defmodule LoopyardWeb.CodexPagesTest do
     refute has_element?(settings, "#session-diagnostics", "Codex")
   end
 
+  test "the app's bar names the model in use at each stage of a move to another provider", ctx do
+    {:ok, codex} = Accounts.add_codex("Codex", "sk-proj-" <> String.duplicate("x", 40))
+    on_exit(fn -> Accounts.remove(codex.id) end)
+    install_bridge(ctx, "fake_codex_session")
+    %{id: id} = agent(ctx, %{"model" => "opus"})
+
+    app =
+      Plug.Conn.put_req_header(
+        ctx.conn,
+        "user-agent",
+        "Mozilla/5.0 (Macintosh) LoopyardShell/185"
+      )
+
+    {:ok, chat, _} = live(app, "/agents/#{id}")
+
+    named = fn ->
+      chat
+      |> render()
+      |> LazyHTML.from_document()
+      |> LazyHTML.query(~s|[data-shell-item="inspector"][data-shell-pane$="view=inference"]|)
+      |> LazyHTML.attribute("data-shell-label")
+      |> hd()
+    end
+
+    :ok = Agents.send_message(id, "slow work")
+    eventually(fn -> phase(id) == :working end)
+    assert named.() =~ "Opus"
+
+    # Its note is written by the model it leaves, which is still named.
+    :ok = Agents.move(id, codex.id, :drain)
+    summary = Agents.summary(id)
+    if summary.agent.account_id == ctx.a.id, do: assert(named.() =~ "Opus")
+
+    # From the moment the other account has it, the model that starts there.
+    eventually(fn -> Agents.get(id).account_id == codex.id end)
+    eventually(fn -> not (named.() =~ "Opus") end)
+    refute named.() == "Model"
+    eventually(fn -> is_nil(Agents.summary(id).status.moving) end, "moved", 800)
+    assert named.() =~ "Astra"
+  end
+
   test "a chosen command goes once and cannot be sent after the catalog is withdrawn", ctx do
     id = live_session(ctx)
     {:ok, chat, _} = live(ctx.conn, "/agents/#{id}")
