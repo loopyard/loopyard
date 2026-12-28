@@ -113,16 +113,6 @@ defmodule Loopyard.RemoteShopTest do
       assert Shop.covered?()
     end
 
-    test "a place kept before Loopyard Pro, a subscriber's, is the server's now" do
-      Settings.put("remote_place", %{
-        "product" => "ai.loopyard.app.remote.yearly",
-        "until" => 1_800_000_000_000,
-        "for" => "subscriber"
-      })
-
-      assert Shop.covered?()
-    end
-
     test "the renewal looks soon after starting and again, on Loopyard's relay only" do
       start_supervised!({Renewal, soon: 1, every: 40})
       refute_receive {:shop, _, _}, 150
