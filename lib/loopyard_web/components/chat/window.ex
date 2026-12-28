@@ -77,11 +77,18 @@ defmodule LoopyardWeb.Chat.Window do
   (`open`): the agent's choice changed.
   """
   def regroup(socket, items, open) do
-    if open == socket.assigns.open do
-      socket
-    else
-      {from, to} = bounds(socket, said(items))
-      socket |> assign(open: open) |> tail(items, from, to)
+    cond do
+      open == socket.assigns.open ->
+        socket
+
+      # Nothing drawn yet: there is no place to keep, and what was said
+      # meanwhile (the first message, still on its way here) is shown.
+      socket.assigns.page == [] ->
+        socket |> assign(open: open) |> tail(items)
+
+      true ->
+        {from, to} = bounds(socket, said(items))
+        socket |> assign(open: open) |> tail(items, from, to)
     end
   end
 
