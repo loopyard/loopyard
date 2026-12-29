@@ -234,7 +234,11 @@ defmodule Loopyard.Moves do
 
       # Every file of what it left there is looked at, and who works there.
       params =
-        Map.merge(params, %{"over" => overs, "others" => Sources.others(to_machine.id, paths)})
+        Map.merge(params, %{
+          "over" => Map.new(overs, fn {unit, folder} -> {unit, folder["part"]} end),
+          "shas" => Map.new(overs, fn {unit, folder} -> {unit, folder["sha"]} end),
+          "others" => Sources.others(to_machine.id, paths)
+        })
 
       ask(to_machine.id, "room", params, 120_000)
     end
@@ -265,13 +269,13 @@ defmodule Loopyard.Moves do
   end
 
   # Which of the folders that go have what the agent left at their place on
-  # the new machine, and as what part that was sent.
+  # the new machine, and as what that was sent.
   defp overs(over, units, start) do
     for unit <- units,
         path = there(start, unit),
-        %{"path" => ^path, "part" => part} <- (over && over["folders"]) || [],
+        %{"path" => ^path, "part" => _} = folder <- (over && over["folders"]) || [],
         into: %{},
-        do: {unit, part}
+        do: {unit, folder}
   end
 
   defp there(start, "."), do: start
@@ -361,7 +365,7 @@ defmodule Loopyard.Moves do
           "taken" => at["taken"] == true and at["left"] != true,
           "over" => at["left"] == true,
           # And why it is, when it is not as it was or not only its own.
-          "stays" => why_left(at, to_machine),
+          "stays" => why_left(at, left_at(over, to_base, p["path"]), to_machine),
           "there" => at["git"],
           "offer" => at["offer"] && Folders.tilde(at["offer"], to_machine.home || "/"),
           "others" => Map.get(others, p["path"], [])
@@ -414,13 +418,15 @@ defmodule Loopyard.Moves do
     Map.merge(plan, %{"checks" => checks, "ok" => Enum.all?(checks, &(&1["ok"] != false))})
   end
 
-  defp why_left(%{"stays" => %{} = stays}, to), do: Map.put(stays, "machine_name", to.name)
+  # `own`: whether it is what the agent left there. A runner that does not
+  # say what became of it is from before it could look.
+  defp why_left(%{"stays" => %{} = stays}, _own, to), do: Map.put(stays, "machine_name", to.name)
+  defp why_left(%{"left" => true}, _own, _to), do: nil
 
-  # From a runner that only says what changed.
-  defp why_left(%{"left" => false} = at, to),
-    do: %{"why" => "changed", "names" => at["changed"] || [], "machine_name" => to.name}
+  defp why_left(%{"taken" => true}, own, to) when is_binary(own),
+    do: %{"why" => "old", "names" => [], "machine_name" => to.name}
 
-  defp why_left(_at, _to), do: nil
+  defp why_left(_at, _own, _to), do: nil
 
   # A folder chosen inside another chosen one travels with it, once.
   defp outermost(units) do
@@ -565,6 +571,11 @@ defmodule Loopyard.Moves do
             "#{plan["to_path"]} is outside the folders agents may use on #{name} (#{roots}). Choose a path inside one."
           )
 
+        unit = Enum.find(blocked, &(&1["stays"]["why"] in ["old", "unknown"])) ->
+          no(
+            "#{said_there(unit, plan)} on #{name} is this agent's own copy, left there when it moved away. #{not_known(unit["stays"], name)}"
+          )
+
         unit = Enum.find(blocked, & &1["stays"]) ->
           no(
             "#{said_there(unit, plan)} on #{name} is what it left there, and #{Sources.why(unit["stays"])} Nothing is written over it: choose another path."
@@ -594,6 +605,17 @@ defmodule Loopyard.Moves do
       end
     ]
   end
+
+  # It cannot be said to be as it was left, so it is not replaced.
+  defp not_known(%{"why" => "old"}, name),
+    do:
+      "#{name} needs its update before it can look at it and take the agent back into it. " <>
+        "To go there before that, rename that folder there first, or choose another path."
+
+  defp not_known(_stays, name),
+    do:
+      "#{name} has no list of what was sent, so whether it is as it was cannot be checked, and it is not written over. " <>
+        "Rename that folder there first and the agent can go back to that place, or choose another path."
 
   # What is linked from the folder it left there takes no room.
   defp there_already(going),
@@ -801,8 +823,8 @@ defmodule Loopyard.Moves do
      %{
        "folders" =>
          for(
-           {n, %{"kind" => "folder", "path" => path}, _} <- held,
-           do: %{"path" => path, "part" => part_id(plan, n)}
+           {n, %{"kind" => "folder", "path" => path}, verdict} <- held,
+           do: %{"path" => path, "part" => part_id(plan, n), "sha" => verdict["sha"]}
          ),
        "folder" => plan["to_folder"],
        "left" => Enum.flat_map(held, fn {_n, _from, verdict} -> verdict["left"] || [] end),

@@ -43,7 +43,7 @@ defmodule LoopyardRunner.Pack.Source do
   alias LoopyardRunner.{Pack, Roots}
 
   require Logger
-  alias LoopyardRunner.Pack.{Away, Receiver}
+  alias LoopyardRunner.Pack.{Away, Receiver, Sender}
 
   @named 5
 
@@ -120,6 +120,27 @@ defmodule LoopyardRunner.Pack.Source do
     for part <- parts, is_binary(part), do: File.rm(file(part))
     %{"ok" => true}
   end
+
+  # Sent by a runner from before the lists, or it could not be written down:
+  # what was sent is known all the same by the hash the server was told of
+  # all of it (`"sha"`). If that is what the folder would be sent as now, it
+  # is what was sent, and is written down after all.
+  defp made_up(%{"path" => path, "part" => part, "sha" => sha}) when is_binary(sha) do
+    at = System.os_time(:second)
+
+    with {:ok, sources} <- Pack.sources(%{"kind" => "folder", "path" => path}),
+         {list, left, now} <- Sender.listed(Pack.driver(), sources),
+         true <- Base.encode16(now, case: :lower) == sha do
+      sent(part, %{"kind" => "folder", "path" => path}, list, left, at)
+      kept(part)
+    else
+      _ -> nil
+    end
+  catch
+    {:stop, _text} -> nil
+  end
+
+  defp made_up(_folder), do: nil
 
   # --- is it still what was sent? ---
 
@@ -295,11 +316,12 @@ defmodule LoopyardRunner.Pack.Source do
   def stays(_folder, _others, _opts), do: said(nil, "unknown", [])
 
   # All that keeps it but what is in it.
-  defp held(%{"path" => path, "part" => part}, others) when is_binary(path) and is_binary(part) do
+  defp held(%{"path" => path, "part" => part} = folder, others)
+       when is_binary(path) and is_binary(part) do
     own = with {own, _common} <- Pack.worktree(path), do: own
     named = for [name, at] <- others, is_binary(at), in?(at, path), uniq: true, do: name
     named = if named == [], do: running(path), else: named
-    kept = kept(part)
+    kept = kept(part) || made_up(folder)
 
     cond do
       not match?({:ok, %{type: :directory}}, File.lstat(path)) -> said(path, "gone", [])

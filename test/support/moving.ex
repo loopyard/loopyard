@@ -128,6 +128,44 @@ defmodule Loopyard.Moving do
     start_supervised!({LoopyardRunner.Link, ctx.second_link}, id: :second)
   end
 
+  @doc """
+  The machine's runner is from before a folder that was left could be looked
+  at: it does not know the questions, and says only that something is there.
+  What gives it its update back is returned.
+  """
+  def before_lists(machine) do
+    real = Machines.runner(machine)
+    old = spawn(fn -> old_runner(machine, real) end)
+    through(machine, old)
+    on_exit(fn -> if Machines.runner(machine) == old, do: through(machine, real) end)
+    fn -> through(machine, real) end
+  end
+
+  # Only the process that owns the table of runners may write to it.
+  defp through(machine, pid) do
+    :sys.replace_state(Machines, fn state ->
+      [{^machine, attached}] = :ets.lookup(:loopyard_machines_live, machine)
+      :ets.insert(:loopyard_machines_live, {machine, %{attached | pid: pid}})
+      state
+    end)
+  end
+
+  defp old_runner(machine, real) do
+    receive do
+      {:send, {:pack, ref, "source" <> _, _params}} ->
+        Moves.answered(machine, ref, %{"ok" => false, "why" => "not understood"})
+
+      {:send, {:pack, ref, "room", params}} ->
+        answer = LoopyardRunner.Pack.ask("room", Map.delete(params, "over"))
+        Moves.answered(machine, ref, answer)
+
+      other ->
+        send(real, other)
+    end
+
+    old_runner(machine, real)
+  end
+
   @doc "The process started on the second machine answers, as its runner would say."
   def up_there(id, ctx) do
     proc = Agents.proc_id(Agents.get(id))

@@ -442,6 +442,35 @@ defmodule Loopyard.MovesSourcesTest do
       eventually(fn -> aside(ctx) == [] end, "nothing being left aside")
     end
 
+    # Its runner has not taken its update: it knows nothing of what was left.
+    test "to a machine that needs its update: it is its own copy, and that is said", ctx do
+      agent = there(ctx)
+      before_lists(ctx.machine.id)
+      plan = back(agent, ctx)
+      refute plan["ok"]
+      line = Enum.find(plan["checks"], &(&1["ok"] == false))["text"]
+      assert line =~ "is this agent's own copy, left there when it moved away."
+      assert line =~ "#{ctx.machine.name} needs its update before it can look at it"
+      assert line =~ "rename that folder there first, or choose another path"
+    end
+
+    test "to a folder that was sent before there were lists: it is known by its hash", ctx do
+      agent = there(ctx)
+      lists = Path.join([LoopyardRunner.state_dir(), "moves", "sent", "*"])
+      for file <- Path.wildcard(lists), do: File.rm!(file)
+      plan = back(agent, ctx)
+      assert plan["ok"], inspect(plan["checks"])
+      assert Enum.any?(plan["checks"], &(&1["text"] =~ "still there, as it was"))
+
+      # And one that is not what was sent is not.
+      for file <- Path.wildcard(lists), do: File.rm!(file)
+      File.write!(Path.join(ctx.from, "lib/shop.ex"), "someone's work\n")
+      plan = back(agent, ctx)
+      refute plan["ok"]
+      line = Enum.find(plan["checks"], &(&1["ok"] == false))["text"]
+      assert line =~ "has no list of what was sent, so whether it is as it was cannot be checked"
+    end
+
     test "one that was to be kept: it is said that it takes its place", ctx do
       agent = there(ctx)
       Sources.keep(entry(agent)["id"])

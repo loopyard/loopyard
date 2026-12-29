@@ -182,7 +182,28 @@ defmodule LoopyardRunner.Pack.Sender do
     end)
   end
 
+  @doc """
+  What `sources` would be sent as, now: `{list, left, sha}`, the same as
+  `pack/6` says of what it sent. Throws `{:stop, text}` for what cannot be
+  read.
+  """
+  def listed(driver, sources) do
+    Process.put(@told, {fn _ -> :ok end, now(), %{}})
+    {list, left} = list(driver, sources)
+    {_files, _bytes, sha} = summed(list, fn _ -> :ok end)
+    {list, left, sha}
+  after
+    Process.delete(@told)
+  end
+
   defp say(list) do
+    {files, bytes, sha} = summed(list, &put/1)
+    # All of it out, for the other end to answer.
+    put(Format.listed(files, bytes, sha), :sync)
+    {files, bytes, sha}
+  end
+
+  defp summed(list, out) do
     ctx = :crypto.hash_update(:crypto.hash_init(:sha256), Format.magic())
 
     {ctx, files, bytes} =
@@ -199,14 +220,11 @@ defmodule LoopyardRunner.Pack.Sender do
               {Format.file(name, s.mode, s.mtime, s.size, sha), 1, s.size}
           end
 
-        put(data)
+        out.(data)
         {:crypto.hash_update(ctx, data), files + n, bytes + size}
       end)
 
-    sha = :crypto.hash_final(ctx)
-    # All of it out, for the other end to answer.
-    put(Format.listed(files, bytes, sha), :sync)
-    {files, bytes, sha}
+    {files, bytes, :crypto.hash_final(ctx)}
   end
 
   # What the other end has: the files, as ranges of their places in the

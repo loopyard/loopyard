@@ -229,7 +229,7 @@ defmodule LoopyardRunner.Pack.Survey do
   whether something is in its place already, with a free name beside it.
   `"move"`, a move that did not get to its end, is how `"arrived"` counts what
   is here of it. `"over"` (path under the start folder => part) are folders
-  the agent left here before: `"left"` in the answer says whether one is still
+  the agent left here before (`"shas"`: the hash of all that was sent of each): `"left"` in the answer says whether one is still
   what it left and nothing else keeps it (`"stays"`: why it does, as
   `LoopyardRunner.Pack.Source.look/1` has it, `"others"` as there;
   `"changed"` names what changed).
@@ -260,14 +260,15 @@ defmodule LoopyardRunner.Pack.Survey do
             row = %{"path" => rel, "taken" => taken?, "git" => git(path)}
             row = if taken?, do: Map.put(row, "offer", offer(path)), else: row
             over = is_map(params["over"]) && params["over"][rel]
-            folder = %{"path" => path, "part" => over}
+            sha = is_map(params["shas"]) && params["shas"][rel]
+            folder = %{"path" => path, "part" => over, "sha" => sha || nil}
             stays = taken? && is_binary(over) && Pack.Source.stays(folder, others)
 
             case stays do
               [] ->
                 Map.put(row, "left", true)
 
-              [%{"why" => why, "names" => names} = stays] when why != "unknown" ->
+              [%{"why" => why, "names" => names} = stays] ->
                 Map.merge(row, %{
                   "left" => false,
                   "stays" => Map.delete(stays, "path"),
