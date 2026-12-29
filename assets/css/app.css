@@ -248,6 +248,9 @@ html.app .browser-only { display: none; }
    app from the page's own header (Hyperkit's `shell-pane-items`): the
    column's own button would be a second one. */
 html.shell-pane-items .rail-add { display: none; }
+/* With no button the foot is only room under the last row, never a fade
+   over it. */
+html.shell-pane-items .rail-foot { position: static; background: none; }
 html.app .h-page { position: fixed; inset: 0; height: auto; }
 .pb-safe { padding-bottom: max(var(--space-mid), var(--safe-bottom), var(--bar)); }
 @media (min-width: 768px) {

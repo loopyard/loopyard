@@ -1735,27 +1735,15 @@ defmodule LoopyardWeb.PagesTest do
     assert sent["message"] =~ "Keep the hosts in iCloud Keychain."
   end
 
-  test "the column's foot: a new agent in words, the app in a browser, and anyone else here" do
-    render = fn people ->
-      render_component(&LoopyardWeb.UI.Rail.rail_foot/1,
-        me: "b1",
-        people: people,
-        agents: [%{id: "a1", name: "Atlas"}]
-      )
-    end
+  test "the column's foot: a new agent in words and the app in a browser, over the list and nothing more" do
+    foot =
+      render_component(&LoopyardWeb.UI.Rail.rail_foot/1, agents: [%{id: "a1", name: "Atlas"}])
 
-    brad = %{id: "b1", name: "Brad", agents: []}
-
-    # Only me, with an agent already in the list.
-    alone = render.([brad])
-    assert alone =~ ~s(id="rail-new-agent") and alone =~ "New agent"
-    assert alone =~ ~s(id="rail-app")
-    assert alone =~ ~r/id="rail-app"[^>]*browser-only/
-    refute alone =~ ~s(id="people")
-
-    with_pat = render.([brad, %{id: "p1", name: "Pat", agents: []}])
-    assert with_pat =~ "Pat"
-    refute with_pat =~ ">Brad<"
+    assert foot =~ ~s(id="rail-new-agent") and foot =~ "New agent"
+    assert foot =~ ~r/id="rail-app"[^>]*browser-only/
+    # Two things to press, and nothing said about anyone.
+    assert foot |> LazyHTML.from_fragment() |> LazyHTML.query("a") |> Enum.count() == 2
+    refute foot =~ "<p" or foot =~ "title=\"Atlas"
   end
 
   test "a question is answered from its card, a permission from its buttons",

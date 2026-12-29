@@ -74,8 +74,8 @@ defmodule LoopyardWeb.PersonIsTheirIdTest do
     eventually(fn -> here(ana.id) && here(bo.id) end, "both counted as here")
     assert here(ana.id).name == "Bo #{n}"
     assert here(bo.id).name == "Bea #{n}"
-    assert render(find_live_child(ana_page, "rail")) =~ "Bea #{n}"
-    refute render(find_live_child(ana_page, "rail")) =~ ~s(<span class="truncate">Bo #{n})
+    # Nobody's name lies over the list of agents: who is here is on Home.
+    refute render(find_live_child(ana_page, "rail")) =~ "Bea #{n}"
 
     # Topics: Ana renaming herself reloads her pages, never Bea's, which
     # were opened back when Bea was called by the name Ana has now.
