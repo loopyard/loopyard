@@ -1,6 +1,6 @@
 defmodule LoopyardRunner.PackLevelTest do
   # What does not get smaller is not deflated: that is slower than a link.
-  use ExUnit.Case, async: true
+  use ExUnit.Case, async: false
 
   alias LoopyardRunner.Pack
   alias LoopyardRunner.Pack.{Driver.Posix, Sender}
@@ -11,6 +11,14 @@ defmodule LoopyardRunner.PackLevelTest do
   # what a reader that knows nothing of levels makes of them.
   defp packed(tmp, files) do
     for {name, bytes} <- files, do: File.write!(Path.join(tmp, name), bytes)
+    was = Application.get_env(:loopyard_runner, :roots)
+
+    on_exit(fn ->
+      if was,
+        do: Application.put_env(:loopyard_runner, :roots, was),
+        else: Application.delete_env(:loopyard_runner, :roots)
+    end)
+
     Application.put_env(:loopyard_runner, :roots, [tmp])
     me = self()
 
