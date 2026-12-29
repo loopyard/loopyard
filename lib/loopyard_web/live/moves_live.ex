@@ -60,7 +60,7 @@ defmodule LoopyardWeb.MovesLive do
     with %{} = item <- Enum.find(queue["items"], &(&1["state"] == "moving")) do
       case {item["archived"], item["progress"]} do
         {true, %{} = p} ->
-          rate = get_in(p, ["send", "rate"]) || 0
+          rate = if p["paused"], do: 0, else: p["rate"] || 0
           %{line: waits(p), all: p["all"], rate: rate, left_ms: p["left_ms"]}
 
         {true, _} ->

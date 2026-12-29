@@ -3986,7 +3986,7 @@ defmodule Loopyard.Agents.Server do
       then: until && after_that(state),
       all: progress["all"],
       # Nothing goes anywhere while a machine is waited for.
-      rate: if(move.stage == :paused, do: 0, else: get_in(progress, ["send", "rate"]) || 0),
+      rate: if(move.stage == :paused, do: 0, else: progress["rate"] || 0),
       left_ms: progress["left_ms"],
       cancel: going? and Stage.cancel(:machine, move.stage) != nil,
       cancelling: going? and move.stage == :cancelling,
@@ -4133,10 +4133,8 @@ defmodule Loopyard.Agents.Server do
         end
 
       "send" ->
-        rate = p["send"]["rate"]
-
-        "#{size.(whole["sent"])} sent, compressed" <>
-          if(state == :live and rate > 0, do: ", #{size.(rate)} a second", else: "")
+        # How fast is said once, with what has arrived.
+        "#{size.(whole["sent"])} sent, compressed"
 
       "unpack" ->
         so_far.(p["all"]["bytes"], p["all"]["files"])

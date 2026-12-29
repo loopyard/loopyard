@@ -19,13 +19,16 @@ defmodule Loopyard.CutProxy do
   @doc "What comes takes `ms` to get through from here on, each way."
   def far(proxy, ms), do: GenServer.call(proxy, {:far, ms})
 
+  @doc "What the listener sends comes at `bytes` a second from here on."
+  def pace(proxy, bytes), do: GenServer.call(proxy, {:pace, bytes})
+
   @impl true
   def init({host, port}) do
     {:ok, listen} = :gen_tcp.listen(0, [:binary, ip: {127, 0, 0, 1}, active: false])
     {:ok, mine} = :inet.port(listen)
     me = self()
     spawn_link(fn -> accepting(listen, {String.to_charlist(host), port}, me) end)
-    {:ok, %{port: mine, open?: true, left: nil, carriers: [], far: 0}}
+    {:ok, %{port: mine, open?: true, left: nil, carriers: [], far: 0, pace: nil, free: nil}}
   end
 
   @impl true
@@ -52,7 +55,16 @@ defmodule Loopyard.CutProxy do
     do: {:reply, :go, %{s | left: {left - n, pid}}}
 
   def handle_call({:carried, _n}, _from, s), do: {:reply, :go, s}
-  def handle_call(:how_far, _from, s), do: {:reply, s.far, s}
+
+  def handle_call({:due, n, :down}, _from, %{pace: pace} = s) when is_integer(pace) do
+    free = max(s.free || now(), now()) + div(n * 1_000, pace)
+    {:reply, free + s.far, %{s | free: free}}
+  end
+
+  def handle_call({:due, _n, _way}, _from, s), do: {:reply, now() + s.far, s}
+  def handle_call({:pace, bytes}, _from, s), do: {:reply, :ok, %{s | pace: bytes}}
+
+  defp now, do: System.monotonic_time(:millisecond)
 
   defp cut_now(s) do
     # A port goes with its process.
@@ -102,7 +114,8 @@ defmodule Loopyard.CutProxy do
     receive do
       {:tcp, from, data} ->
         if GenServer.call(me, {:carried, byte_size(data)}) == :go do
-          due = System.monotonic_time(:millisecond) + GenServer.call(me, :how_far)
+          way = if from == far, do: :down, else: :up
+          due = GenServer.call(me, {:due, byte_size(data), way})
           send(on[from], {due, data})
           loop(near, far, me, on)
         end

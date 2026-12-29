@@ -34,7 +34,7 @@ defmodule Loopyard.Moves do
 
   alias Loopyard.{Accounts, Agent, Agents, Folders, Machines}
   alias Loopyard.Inference.{Context, Session}
-  alias Loopyard.Moves.Sources
+  alias Loopyard.Moves.{Rate, Sources}
 
   require Logger
 
@@ -1022,7 +1022,7 @@ defmodule Loopyard.Moves do
           "of" => plan["bytes"],
           "at" => "packing",
           "pack" => zero,
-          "send" => %{"bytes" => 0, "rate" => 0},
+          "send" => %{"bytes" => 0},
           "unpack" => zero,
           "all" => Map.merge(zero, %{"of" => plan["bytes"], "of_files" => plan["files"]})
         }
@@ -1534,11 +1534,11 @@ defmodule Loopyard.Moves do
         owner: owner,
         about: about,
         pack: %{"files" => 0, "bytes" => 0, "done" => false},
-        send: %{"bytes" => sent, "rate" => 0, "done" => false},
+        send: %{"bytes" => sent, "done" => false},
         unpack: %{"files" => 0, "bytes" => 0},
         at: "packing",
-        samples: [{now(), sent}],
-        came: [],
+        # What has arrived, and when: for how fast it goes. Through all the parts.
+        came: Process.get(:came, []),
         moved: now(),
         # Monotonic time is often below zero: "never told" is a time ago, not 0.
         told: now() - 1_000
@@ -1674,10 +1674,9 @@ defmodule Loopyard.Moves do
         wait(tell(%{s | pack: Map.merge(s.pack, progress), moved: now()}), from_name, to_name)
 
       {^tag, {:sent, bytes}} ->
-        samples = sampled(s.samples, bytes)
         send = %{s.send | "bytes" => bytes}
         at = if s.at == "packing" and bytes > 0, do: "sending", else: s.at
-        wait(tell(%{s | send: send, samples: samples, at: at, moved: now()}), from_name, to_name)
+        wait(tell(%{s | send: send, at: at, moved: now()}), from_name, to_name)
 
       {^tag, :sent_all} ->
         s = %{s | send: Map.put(s.send, "done", true), pack: Map.put(s.pack, "done", true)}
@@ -1686,7 +1685,7 @@ defmodule Loopyard.Moves do
       {^tag, {:said, %{"at" => at} = said}} ->
         unpack = Map.merge(s.unpack, Map.take(said, ["files", "bytes"]))
         # What lay there already did not come now.
-        came = if at == "looking", do: [], else: sampled(s.came, unpack["bytes"])
+        came = if at == "looking", do: [], else: s.came
         # Looking through what lies there already, or writing what comes.
         early? = at == "unpacking" and not s.send["done"]
         at = if at == "looking" or early?, do: s.at, else: at
@@ -1758,27 +1757,6 @@ defmodule Loopyard.Moves do
   defp verdict(s, %{"ok" => false, "why" => why}), do: {:failed, why, there(s)}
   defp verdict(_s, _verdict), do: {:failed, "It was not kept there to be put in place."}
 
-  # Bytes a second over the last five seconds, up to now: real ones, or nothing.
-  @lately 5_000
-
-  defp sampled(samples, bytes) do
-    since = now() - @lately
-    {lately, before} = Enum.split_while(samples, fn {t, _} -> t > since end)
-    [{now(), bytes} | lately ++ Enum.take(before, 1)]
-  end
-
-  defp rate([]), do: 0
-
-  defp rate([{_, last} | _] = samples) do
-    now = now()
-    since = now - @lately
-    {lately, before} = Enum.split_while(samples, fn {t, _} -> t > since end)
-    {t0, b0} = List.first(before) || List.last(lately)
-    # Nothing came between the last of before and now but what is counted.
-    t0 = max(t0, since)
-    if now - t0 >= 400, do: max(div((last - b0) * 1000, now - t0), 0), else: 0
-  end
-
   # How long the rest takes at the rate it comes in, once that is known.
   defp left_ms(all, rate) do
     if rate > 0 and all["of"] > all["bytes"], do: div((all["of"] - all["bytes"]) * 1000, rate)
@@ -1786,6 +1764,9 @@ defmodule Loopyard.Moves do
 
   defp tell(s, now? \\ false) do
     if now? or now() - s.told >= 250 do
+      # Every time, and also when nothing came: that is when it goes down.
+      s = %{s | came: Rate.at(s.came, now(), all(s)["bytes"])}
+      Process.put(:came, s.came)
       # Kept, for what is said if a machine goes away (`paused/3`).
       progress(s.owner, s.id, progress(s))
       %{s | told: now()}
@@ -1796,23 +1777,30 @@ defmodule Loopyard.Moves do
 
   defp progress(s) do
     whole = whole(s)
-    all = s.about["all"] || %{"bytes" => 0, "files" => 0, "of" => 0, "of_files" => 0}
-
-    all = %{
-      all
-      | "bytes" => min(all["bytes"] + s.unpack["bytes"], all["of"]),
-        "files" => min(all["files"] + s.unpack["files"], all["of_files"])
-    }
+    all = all(s)
+    rate = if all["bytes"] < all["of"], do: Rate.per_second(s.came), else: 0
 
     Map.merge(s.about, %{
       "at" => s.at,
       "pack" => s.pack,
-      "send" => Map.put(s.send, "rate", if(s.send["done"], do: 0, else: rate(s.samples))),
+      "send" => s.send,
       "unpack" => s.unpack,
       "all" => all,
       "whole" => whole,
-      "left_ms" => left_ms(all, rate(s.came))
+      "rate" => rate,
+      "left_ms" => left_ms(all, rate)
     })
+  end
+
+  # How much of the whole move has arrived.
+  defp all(s) do
+    all = s.about["all"] || %{"bytes" => 0, "files" => 0, "of" => 0, "of_files" => 0}
+
+    %{
+      all
+      | "bytes" => min(all["bytes"] + s.unpack["bytes"], all["of"]),
+        "files" => min(all["files"] + s.unpack["files"], all["of_files"])
+    }
   end
 
   # What was read and sent of every part so far, this one too: the figures

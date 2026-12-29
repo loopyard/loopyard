@@ -288,4 +288,46 @@ defmodule Loopyard.MovesCutTest do
     Moves.settle(ctx.new.id, plan["id"])
     nothing_left(ctx)
   end
+
+  test "how fast it goes is how fast what has arrived goes up", ctx do
+    # Half of it is deflated to nothing, so that what is sent is not what arrives.
+    from = Path.join(ctx.tmp, "old/half")
+    File.mkdir_p!(from)
+    zeros = :binary.copy(<<0>>, 100_000)
+    for n <- 1..200, do: File.write!(Path.join(from, "f#{n}"), random(100_000) <> zeros)
+    agent = agent(ctx, %{"folder" => from, "name" => "half", "machine_id" => ctx.old.id})
+    plan = Agents.move_plan(agent.id, ctx.new.id, %{"path" => Path.join(ctx.tmp, "new/half")})
+    assert plan["ok"], inspect(plan["checks"] || plan["problem"])
+    CutProxy.pace(ctx.proxies.new, 2_000_000)
+    Moves.start(plan, self())
+    said = heard_all(plan["id"], [])
+
+    # As one who counts along: over the last eight seconds.
+    checked =
+      for {at, bytes, rate} <- said,
+          bytes < plan["bytes"],
+          {then, was, _} = Enum.find(Enum.reverse(said), fn {t, _, _} -> t >= at - 8_000 end),
+          at - then > 6_500 do
+        assert_in_delta rate, (bytes - was) * 1000 / (at - then), 900_000
+        rate
+      end
+
+    assert length(checked) > 5
+    assert_in_delta Enum.sum(checked) / length(checked), 4_000_000, 900_000
+  end
+
+  # The last first.
+  defp heard_all(id, said) do
+    receive do
+      {:move_event, ^id, {:progress, %{"all" => all} = p}} ->
+        rate = p["rate"] || p["send"]["rate"]
+        heard_all(id, [{System.monotonic_time(:millisecond), all["bytes"], rate} | said])
+
+      {:move_event, ^id, over} ->
+        assert {:done, _} = over
+        said
+    after
+      30_000 -> flunk("it never ended #{inspect(Process.info(self(), :messages), limit: 40)}")
+    end
+  end
 end
