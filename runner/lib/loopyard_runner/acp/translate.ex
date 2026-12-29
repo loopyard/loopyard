@@ -22,6 +22,7 @@ defmodule LoopyardRunner.Acp.Translate do
   """
 
   alias LoopyardRunner.Acp.{
+    Antigravity,
     Children,
     Messages,
     Form,
@@ -67,6 +68,11 @@ defmodule LoopyardRunner.Acp.Translate do
             efforts: [],
             models: [],
             usage: nil,
+            # What the agent said went wrong in the turn going now, when it says
+            # so in its text (`Antigravity.failure/1`).
+            failed: nil,
+            # The answer to the opened session, until what was asked for is set.
+            opening: nil,
             # The agent's own version, as it said when it started.
             version: nil
 
@@ -229,7 +235,7 @@ defmodule LoopyardRunner.Acp.Translate do
     if Map.has_key?(t.config, id) do
       call(t, "session/set_config_option", {:config, rid, id, value, t.revision}, %{
         "sessionId" => t.session,
-        "configId" => id,
+        "configId" => if(Antigravity.on?(t), do: Antigravity.wire_id(id), else: id),
         "value" => value
       })
     else
@@ -386,18 +392,21 @@ defmodule LoopyardRunner.Acp.Translate do
         fork: Checkpoint.supported?(result)
     }
 
-    params =
-      %{
-        "cwd" => t.opts.cwd,
-        "mcpServers" => t.opts[:mcp] || []
-      }
-      |> put_if("systemPrompt", Prompt.system_prompt(t.opts[:brief]))
-      |> put_if("configOptions", Settings.initial_config(t.opts))
+    if Antigravity.on?(t),
+      do: call(t, "authenticate", :authenticate, %{"methodId" => "gemini-api-key"}),
+      else: open_session(t)
+  end
 
-    case Checkpoint.open(t.opts, t.fork) do
-      :refused -> answered(t, :session, %{"error" => "Fork unavailable"})
-      {method, fields} -> call(t, method, :session, Map.merge(params, fields))
-    end
+  defp answered(t, :authenticate, %{"result" => _}), do: open_session(t)
+  defp answered(t, :authenticate, m), do: answered(t, :session, m)
+
+  # What was asked for, one after another; one it does not have is let go,
+  # and the session says what it runs with instead.
+  defp answered(t, {:opening, rest}, m) do
+    options = get_in(m, ["result", "configOptions"])
+
+    opening = if options, do: Map.put(t.opening, "configOptions", options), else: t.opening
+    set_first(%{t | opening: opening}, rest)
   end
 
   defp answered(%{opts: %{fork_at: _, resume: original}} = t, :session, %{"result" => result})
@@ -408,27 +417,9 @@ defmodule LoopyardRunner.Acp.Translate do
   end
 
   defp answered(t, :session, %{"result" => result}) do
-    session = result["sessionId"] || t.opts[:resume]
-    t = %{t | session: session, ready: true} |> Settings.open(result)
-
-    init = %{
-      "type" => "system",
-      "subtype" => "init",
-      "session_id" => session,
-      "model" => t.config["model"],
-      "cwd" => t.opts.cwd,
-      "capabilities" => Settings.capabilities(t),
-      "agent_version" => t.version
-    }
-
-    before =
-      case t.early_commands do
-        {^session, commands} -> [commands_frame(commands)]
-        _ -> []
-      end
-
-    {t, out} = replay(%{t | early: [], early_commands: nil}, t.early)
-    {t, [{:loopyard, init} | before ++ out]}
+    if Antigravity.on?(t),
+      do: set_first(%{t | opening: result}, Settings.initial_config(t.opts)),
+      else: opened(t, result)
   end
 
   # The account, not the agent: it started, and could not sign in. Said
@@ -452,7 +443,7 @@ defmodule LoopyardRunner.Acp.Translate do
     {t, settled} = Tools.settle(t)
 
     result =
-      case m do
+      case failed(t, m) do
         %{"result" => r} ->
           stop = r["stopReason"]
           cancelled = stop == "cancelled" or t.cancelled
@@ -463,7 +454,10 @@ defmodule LoopyardRunner.Acp.Translate do
             "is_error" => stop in ["refusal"],
             "result" => if(stop == "refusal", do: "The agent refused this request."),
             "terminal_reason" => if(cancelled, do: "aborted_streaming", else: "completed"),
-            "usage" => Usage.tokens(r["usage"])
+            "usage" =>
+              Usage.tokens(
+                if(Antigravity.on?(t), do: Antigravity.usage(r["usage"]), else: r["usage"])
+              )
           }
 
         %{"error" => error} ->
@@ -476,7 +470,7 @@ defmodule LoopyardRunner.Acp.Translate do
           }
       end
 
-    t = %{t | seq: t.seq + 1, prompting: nil, cancelled: false}
+    t = %{t | seq: t.seq + 1, prompting: nil, cancelled: false, failed: nil}
 
     result =
       Map.merge(result, %{
@@ -528,6 +522,58 @@ defmodule LoopyardRunner.Acp.Translate do
 
   defp answered(t, _kind, _m), do: {t, []}
 
+  defp open_session(t) do
+    params =
+      %{
+        "cwd" => t.opts.cwd,
+        "mcpServers" => t.opts[:mcp] || []
+      }
+      |> put_if("systemPrompt", Prompt.system_prompt(t.opts[:brief]))
+      |> put_if("configOptions", Settings.initial_config(t.opts))
+      |> then(
+        &if(Antigravity.on?(t), do: Antigravity.session_params(&1, t.opts[:brief]), else: &1)
+      )
+
+    case Checkpoint.open(t.opts, t.fork) do
+      :refused -> answered(t, :session, %{"error" => "Fork unavailable"})
+      {method, fields} -> call(t, method, :session, Map.merge(params, fields))
+    end
+  end
+
+  defp set_first(t, [%{"configId" => id, "value" => value} | rest]) do
+    call(t, "session/set_config_option", {:opening, rest}, %{
+      "sessionId" => t.opening["sessionId"] || t.opts[:resume],
+      "configId" => Antigravity.wire_id(id),
+      "value" => value
+    })
+  end
+
+  defp set_first(t, []), do: opened(%{t | opening: nil}, t.opening)
+
+  defp opened(t, result) do
+    session = result["sessionId"] || t.opts[:resume]
+    t = %{t | session: session, ready: true} |> Settings.open(result)
+
+    init = %{
+      "type" => "system",
+      "subtype" => "init",
+      "session_id" => session,
+      "model" => t.config["model"],
+      "cwd" => t.opts.cwd,
+      "capabilities" => Settings.capabilities(t),
+      "agent_version" => t.version
+    }
+
+    before =
+      case t.early_commands do
+        {^session, commands} -> [commands_frame(commands)]
+        _ -> []
+      end
+
+    {t, out} = replay(%{t | early: [], early_commands: nil}, t.early)
+    {t, [{:loopyard, init} | before ++ out]}
+  end
+
   defp replay(t, early) do
     Enum.reduce(early, {t, []}, fn m, {t, out} ->
       {t, more} = from_loopyard(t, m)
@@ -537,8 +583,12 @@ defmodule LoopyardRunner.Acp.Translate do
 
   # --- session/update ---
 
-  defp update(t, %{"sessionUpdate" => "agent_message_chunk"} = chunk),
-    do: Messages.chunk(t, "text", chunk)
+  defp update(t, %{"sessionUpdate" => "agent_message_chunk"} = chunk) do
+    case Antigravity.on?(t) && Antigravity.failure(chunk) do
+      why when is_binary(why) -> {%{t | failed: why}, []}
+      _ -> Messages.chunk(t, "text", chunk)
+    end
+  end
 
   defp update(t, %{"sessionUpdate" => "agent_thought_chunk"} = chunk),
     do: Messages.chunk(t, "thinking", chunk)
@@ -641,6 +691,11 @@ defmodule LoopyardRunner.Acp.Translate do
     do:
       message(error) =~
         ~r/auth(entication|orization)? required|not (logged|signed) in|unauthori[sz]ed|\b401\b|invalid api key|log ?in/i
+
+  defp failed(%{failed: why, cancelled: false}, _) when is_binary(why),
+    do: %{"error" => %{"message" => why}}
+
+  defp failed(_, m), do: m
 
   defp put_if(map, _key, nil), do: map
   defp put_if(map, _key, []), do: map

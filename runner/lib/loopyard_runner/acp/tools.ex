@@ -141,7 +141,10 @@ defmodule LoopyardRunner.Acp.Tools do
     case call["kind"] do
       "execute" ->
         {"Bash",
-         %{"command" => command(raw["command"]) || call["title"], "description" => call["title"]}}
+         %{
+           "command" => command(raw["command"] || raw["CommandLine"]) || call["title"],
+           "description" => call["title"]
+         }}
 
       "edit" ->
         case diff(call["content"]) do
@@ -203,8 +206,10 @@ defmodule LoopyardRunner.Acp.Tools do
         _ -> ""
       end
 
+    # Antigravity says a command's output in both places.
     [terminal, Enum.join(content, "\n"), if(terminal == "", do: raw_out, else: "")]
     |> Enum.reject(&(&1 == ""))
+    |> Enum.uniq()
     |> Enum.join("\n")
   end
 

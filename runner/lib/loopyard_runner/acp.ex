@@ -26,6 +26,7 @@ defmodule LoopyardRunner.Acp do
     home: :string,
     cwd: :string,
     codex_account: :string,
+    antigravity_account: :string,
     agent_version: :string
   ]
 
@@ -36,7 +37,8 @@ defmodule LoopyardRunner.Acp do
          _ = opts[:home] && Application.put_env(:loopyard_runner, :state_dir, opts[:home]),
          {:ok, exe} <- find(cmd, opts[:agent_version]),
          {:ok, mcp} <- mcp(opts[:mcp]),
-         {:ok, env} <- codex_home(opts) do
+         {:ok, env} <- codex_home(opts),
+         {:ok, env, cmd_args} <- antigravity(opts, env, cmd_args) do
       env = env ++ for({k, v} <- LoopyardRunner.Tools.run_env(cmd), do: {~c"#{k}", ~c"#{v}"})
 
       # The folder is said: started through `mix runner`, this program runs
@@ -147,6 +149,19 @@ defmodule LoopyardRunner.Acp do
         else
           {:error, "--codex-account takes an account id"}
         end
+    end
+  end
+
+  defp antigravity(opts, env, args) do
+    case opts[:antigravity_account] do
+      nil ->
+        {:ok, env, args}
+
+      account ->
+        home = opts[:home] || LoopyardRunner.state_dir()
+
+        with {:ok, more, given} <- LoopyardRunner.Acp.Antigravity.configure(account, home),
+             do: {:ok, env ++ more, given ++ args}
     end
   end
 
