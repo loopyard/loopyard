@@ -133,6 +133,7 @@ defmodule Loopyard.Machines do
   again only every few minutes (`LoopyardRunner.Link`), and so does its
   kernel (`Keel.Link`'s `unknown_ms:`).
   """
+  require Logger
   use GenServer
   use Loopyard.StateVersion, version: 1, keys: [:relay, :links]
 
@@ -1176,8 +1177,9 @@ defmodule Loopyard.Machines do
 
   def handle_info({:DOWN, ref, :process, _pid, _reason}, state) do
     case :ets.match_object(@live, {:_, %{ref: ref}}) do
-      [{id, _}] ->
+      [{id, was}] ->
         :ets.delete(@live, id)
+        said(id, "its link is gone (it was #{was.via})")
         Loopyard.broadcast(@topic, {:machines, :changed})
         Loopyard.Agents.machine_detached(id)
 
@@ -1188,7 +1190,15 @@ defmodule Loopyard.Machines do
     {:noreply, state}
   end
 
+  # A line in the log for each time a machine's link comes and goes: what
+  # happened to a machine while nobody looked is read there.
+  defp said(id, what) do
+    name = with %{name: name} when is_binary(name) <- get(id), do: name, else: (_ -> id)
+    Logger.info("machines: #{name}: #{what}")
+  end
+
   defp attach_now(id, pid, facts, procs, via, state) do
+    said(id, "linked (#{via})")
     facts = Loopyard.LocalRunner.with_bridge(id, facts, Loopyard.CLI.exe())
 
     # This machine starts at login as this server does, not as the runner
