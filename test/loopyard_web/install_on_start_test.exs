@@ -54,7 +54,7 @@ defmodule LoopyardWeb.InstallOnStartTest do
     end)
 
     eventually(fn -> Machines.facts(ctx.machine.id)["claude"] == "2.1.0 (Claude Code)" end)
-    {:ok, page, _} = live(conn, ~p"/machines/#{ctx.machine.id}")
+    {:ok, page, _} = live(conn, ~p"/machines/#{ctx.machine.id}/software")
     assert has_element?(page, "#coding-agent-claude", "2.1.0")
     refute has_element?(page, "#coding-agent-claude button", "Install")
 

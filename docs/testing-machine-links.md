@@ -153,9 +153,8 @@ Needs a server with remote access on. Use the same home, started without
     the relayed machine's link drops (`link down`, once, then quiet) and
     Machines shows it "Offline". The server's own gate ("Through the relay
     needs remote access", `refused`) is only reached while the relay still
-    carries the server but nothing on the server covers machines (an owner
-    unpaid for more than three days, a member's subscription only); it is
-    covered by `test/loopyard/machine_link_test.exs` ("only while remote
+    carries the server but the shop's last answer gave it no place that still
+    runs; it is covered by `test/loopyard/machine_link_test.exs` ("only while remote
     access is paid for").
 14. **Clean up.** Turn remote access off (Leave it off), confirm
     `settings.json` has `"remote": null` and `NAME.loopyard.link` no

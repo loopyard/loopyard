@@ -981,12 +981,23 @@ defmodule LoopyardWeb.UI.Home do
         all: length(agents),
         said:
           cond do
-            agents == [] -> "No agents yet"
-            asking > 0 and working > 0 -> "#{working} working · #{asking} need you"
-            asking == 1 -> "1 needs you"
-            asking > 0 -> "#{asking} need you"
-            working > 0 -> "#{working} working"
-            true -> "All quiet"
+            agents == [] ->
+              "No agents yet"
+
+            asking > 0 and working > 0 ->
+              "#{working} working · #{asking} #{if asking == 1, do: "needs", else: "need"} you"
+
+            asking == 1 ->
+              "1 needs you"
+
+            asking > 0 ->
+              "#{asking} need you"
+
+            working > 0 ->
+              "#{working} working"
+
+            true ->
+              "All quiet"
           end,
         asking: asking,
         series: Enum.map(top, & &1.hours) ++ if(rest != [], do: [rest_hours], else: []),

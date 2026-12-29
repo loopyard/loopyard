@@ -4,8 +4,8 @@ defmodule LoopyardWeb.RemoteStore do
   `RemoteSubscriptionLive`): the `Subscribe` hook says whether there is an
   App Store here (the app) and what it sells in its own words, and hands
   on every subscription the customer has; this hands those to the shop
-  (`Loopyard.Remote.Shop.subscribed/2`), as the signed-in person's, which
-  keeps what it said. The hook only carries; everything is decided here
+  (`Loopyard.Remote.Shop.subscribed/1`), which keeps what it said of this
+  server. The hook only carries; everything is decided here
   and at the shop.
 
   Assigns: `store` (nil until the hook says, false where there is none),
@@ -15,7 +15,7 @@ defmodule LoopyardWeb.RemoteStore do
   use Phoenix.Component
   import Phoenix.LiveView, only: [push_event: 3]
 
-  alias Loopyard.Remote.{Paid, Shop}
+  alias Loopyard.Remote.Shop
 
   def init(socket) do
     assign(socket,
@@ -45,7 +45,7 @@ defmodule LoopyardWeb.RemoteStore do
 
   @doc """
   The hook's events. `{:noreply, socket}`, or `:pass` for one that is not
-  the store's. Receipts are a signed-in person's own, and count for them.
+  the store's. Receipts are taken from a signed-in person only.
   """
   def event("store", %{"products" => list}, socket) when is_list(list) do
     by_id = for %{"id" => id} = product <- list, Shop.product?(id), into: %{}, do: {id, product}
@@ -73,8 +73,7 @@ defmodule LoopyardWeb.RemoteStore do
   defp ask(socket) do
     page = self()
     receipts = socket.assigns.receipts
-    person = socket.assigns.person.id
-    Task.start(fn -> send(page, {:shop, Shop.subscribed(receipts, person)}) end)
+    Task.start(fn -> send(page, {:shop, Shop.subscribed(receipts)}) end)
     assign(socket, asking: true)
   end
 
@@ -82,28 +81,17 @@ defmodule LoopyardWeb.RemoteStore do
   def heard(socket, said), do: assign(socket, shop: said, asking: false)
 
   @doc """
-  The person's own remote access: `{:everyone, until}` when the server's
-  place is for everyone, `{:paid, %{product:, until:}}` when their own
-  subscription pays for it (run out or not), else nil.
+  How Loopyard Pro stands on this server: `:given` by the operator, `:on`
+  by a subscription, `{:ended, until}`, or nil for never.
   """
-  def yours(person) do
-    cond do
-      Shop.everyone?() -> {:everyone, Shop.place().until}
-      paid = person && Paid.get(person.id) -> {:paid, paid}
-      true -> nil
+  def pro do
+    case {Shop.place(), Shop.runs?()} do
+      {%{product: nil}, true} -> :given
+      {%{}, true} -> :on
+      {%{until: until}, false} -> {:ended, until}
+      {nil, _} -> nil
     end
   end
-
-  @doc "Paid for now: for everyone, or by their own subscription."
-  def yours?(person) do
-    case yours(person) do
-      {:everyone, _} -> true
-      {:paid, %{until: until}} -> future?(until)
-      nil -> false
-    end
-  end
-
-  def future?(ms), do: is_integer(ms) and ms > System.os_time(:millisecond)
 
   def date(ms), do: ms |> DateTime.from_unix!(:millisecond) |> Calendar.strftime("%-d %b %Y")
 

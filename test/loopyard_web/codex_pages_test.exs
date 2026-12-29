@@ -57,7 +57,7 @@ defmodule LoopyardWeb.CodexPagesTest do
 
     # Its own page says it is Codex, and signs it in again with OpenAI's
     # steps, not Claude's.
-    {:ok, page, html} = live(conn, ~p"/accounts/#{account.id}")
+    {:ok, page, html} = live(conn, ~p"/accounts/#{account.id}/settings")
     assert html =~ "Codex login"
     render_click(page, "edit", %{"row" => "sign_in"})
     assert has_element?(page, ~s|#codex-sign-in-again[href="/accounts/#{account.id}/codex"]|)
@@ -456,7 +456,12 @@ defmodule LoopyardWeb.CodexPagesTest do
       "value" => "Too late"
     })
 
-    eventually(fn -> length(Regex.scan(~r/Approval expired/, render(chat))) >= 2 end)
+    # Each is kept as the decision it was, with what was asked, and is no error.
+    expired = ~s([data-decision="expired"])
+    eventually(fn -> has_element?(chat, expired, "Rename this agent") end, "the stale one")
+    assert has_element?(chat, expired, "Deploy the build")
+    assert has_element?(chat, expired, "Nothing was approved")
+    refute render(chat) =~ "Approval expired"
     refute Agents.get(id).name == "Too late"
     assert [] = Agents.summary(id).proposals
   end
@@ -764,6 +769,47 @@ defmodule LoopyardWeb.CodexPagesTest do
     assert {:error, _} = Agents.change_control(id, current, "mode", "agent-full-access")
     assert {:error, _} = Agents.send_command(id, current, "/status", "person", "old")
     refute has_element?(settings, "#session-diagnostics", "Codex")
+  end
+
+  test "the app's bar names the model in use at each stage of a move to another provider", ctx do
+    {:ok, codex} = Accounts.add_codex("Codex", "sk-proj-" <> String.duplicate("x", 40))
+    on_exit(fn -> Accounts.remove(codex.id) end)
+    install_bridge(ctx, "fake_codex_session")
+    %{id: id} = agent(ctx, %{"model" => "opus"})
+
+    app =
+      Plug.Conn.put_req_header(
+        ctx.conn,
+        "user-agent",
+        "Mozilla/5.0 (Macintosh) LoopyardShell/185"
+      )
+
+    {:ok, chat, _} = live(app, "/agents/#{id}")
+
+    named = fn ->
+      chat
+      |> render()
+      |> LazyHTML.from_document()
+      |> LazyHTML.query(~s|[data-shell-item="inspector"][data-shell-pane$="view=inference"]|)
+      |> LazyHTML.attribute("data-shell-label")
+      |> hd()
+    end
+
+    :ok = Agents.send_message(id, "slow work")
+    eventually(fn -> phase(id) == :working end)
+    assert named.() =~ "Opus"
+
+    # Its note is written by the model it leaves, which is still named.
+    :ok = Agents.move(id, codex.id, :drain)
+    summary = Agents.summary(id)
+    if summary.agent.account_id == ctx.a.id, do: assert(named.() =~ "Opus")
+
+    # From the moment the other account has it, the model that starts there.
+    eventually(fn -> Agents.get(id).account_id == codex.id end)
+    eventually(fn -> not (named.() =~ "Opus") end)
+    refute named.() == "Model"
+    eventually(fn -> is_nil(Agents.summary(id).status.moving) end, "moved", 800)
+    assert named.() =~ "Astra"
   end
 
   test "a chosen command goes once and cannot be sent after the catalog is withdrawn", ctx do
@@ -1249,7 +1295,7 @@ defmodule LoopyardWeb.CodexPagesTest do
   end
 
   test "a machine says which coding agents it has, and installs one it lacks", ctx do
-    {:ok, machine, _html} = live(ctx.conn, ~p"/machines/#{ctx.machine.id}")
+    {:ok, machine, _html} = live(ctx.conn, ~p"/machines/#{ctx.machine.id}/software")
     assert has_element?(machine, "#machine-coding-agents #coding-agent-claude")
     assert has_element?(machine, "#machine-coding-agents #coding-agent-codex")
     # With what they need beside them: Loopyard's own runner, and Node.
@@ -1278,7 +1324,7 @@ defmodule LoopyardWeb.CodexPagesTest do
 
     eventually(fn -> Machines.facts(ctx.machine.id)["needs"] end)
 
-    {:ok, machine, html} = live(ctx.conn, ~p"/machines/#{ctx.machine.id}")
+    {:ok, machine, html} = live(ctx.conn, ~p"/machines/#{ctx.machine.id}/software")
 
     assert has_element?(
              machine,
@@ -1299,7 +1345,7 @@ defmodule LoopyardWeb.CodexPagesTest do
     )
 
     eventually(fn -> Machines.facts(ctx.machine.id)["needs"]["git"] == "here" end)
-    {:ok, _machine, html} = live(ctx.conn, ~p"/machines/#{ctx.machine.id}")
+    {:ok, _machine, html} = live(ctx.conn, ~p"/machines/#{ctx.machine.id}/software")
     refute html =~ "command line tools"
   end
 
@@ -1320,7 +1366,7 @@ defmodule LoopyardWeb.CodexPagesTest do
     end)
 
     eventually(fn -> Machines.facts(ctx.machine.id)["claude"] == "Claude Code" end)
-    {:ok, machine, _html} = live(ctx.conn, ~p"/machines/#{ctx.machine.id}")
+    {:ok, machine, _html} = live(ctx.conn, ~p"/machines/#{ctx.machine.id}/software")
     assert has_element?(machine, "#coding-agent-claude", "Installed, version not read")
     refute has_element?(machine, "#coding-agent-claude button", "Install")
 
@@ -1332,7 +1378,7 @@ defmodule LoopyardWeb.CodexPagesTest do
     end)
 
     eventually(fn -> Machines.facts(ctx.machine.id)["claude"] == nil end)
-    {:ok, machine, _html} = live(ctx.conn, ~p"/machines/#{ctx.machine.id}")
+    {:ok, machine, _html} = live(ctx.conn, ~p"/machines/#{ctx.machine.id}/software")
     assert has_element?(machine, "#coding-agent-claude", "2.1.346")
   end
 

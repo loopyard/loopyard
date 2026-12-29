@@ -136,6 +136,23 @@ defmodule LoopyardWeb.UI.Display do
     """
   end
 
+  attr :id, :string, default: "scope"
+  attr :to, :string, required: true, doc: "the page of them all"
+  attr :shown, :string, required: true, doc: "whose these are, as in this machine's"
+  attr :all, :string, required: true, doc: "what the whole page has, as in all 18 agents"
+
+  @doc """
+  Under the title of a place's page kept to one thing (a machine's agents):
+  that it is only those, and the way to them all.
+  """
+  def scope(assigns) do
+    ~H"""
+    <p id={@id} class={["pt-minor text-body", quiet_class()]}>
+      Only {@shown}. <.text_link navigate={@to} data-shell="push">See {@all}</.text_link>
+    </p>
+    """
+  end
+
   # --- a box of rows ---
 
   attr :class, :any, default: nil, doc: "how wide it may be"
@@ -255,6 +272,77 @@ defmodule LoopyardWeb.UI.Display do
     <span :if={@chevron} aria-hidden="true" class={["flex-none", @tone != :link && faint_class()]}>
       ›
     </span>
+    """
+  end
+
+  @doc "A set of agents in a few words: how many, how many work, how many wait on a person."
+  def agents_words([]), do: "None yet"
+
+  def agents_words(agents) do
+    waiting = Enum.count(agents, & &1.status.waiting)
+    working = fleet_working(agents)
+
+    [
+      "#{length(agents)}",
+      working > 0 && "#{working} working",
+      waiting > 0 && "#{waiting} #{if waiting == 1, do: "needs", else: "need"} you"
+    ]
+    |> Enum.filter(& &1)
+    |> Enum.join(" · ")
+  end
+
+  attr :id, :string, required: true
+  attr :to, :string, required: true
+  attr :icon, :atom, required: true
+  attr :label, :string, required: true
+  attr :figure, :string, default: nil, doc: "how it is now, at the end of the row"
+  attr :used, :any, default: nil, doc: "how full, 0 to 1, as a bar beside the figure"
+  attr :line, :string, default: nil, doc: "how it is now, in words under the label"
+  attr :tone, :atom, default: nil
+
+  @doc """
+  One part of a thing with a page of its own, on the page of the whole: how
+  it is now, so it need not be opened to know, and the way in to the rest.
+  Pages of a machine, an account and a port are made of these.
+  """
+  def part_row(assigns) do
+    assigns = assign(assigns, tone: exceptional(assigns.tone))
+
+    ~H"""
+    <.row id={@id} navigate={@to} data-shell="push" chevron>
+      <:icon><.line_icon name={@icon} class={["size-5", quiet_class()]} /></:icon>
+      {@label}
+      <span
+        :if={@line}
+        class={[
+          "block whitespace-normal text-meta",
+          if(@tone, do: tone_class(@tone), else: quiet_class())
+        ]}
+      >
+        {@line}
+      </span>
+      <:trail>
+        <span class="flex items-center gap-mid">
+          <LoopyardWeb.UI.Graph.fill
+            :if={@used}
+            used={@used}
+            tone={@tone}
+            label={@label <> " in use"}
+            class="w-20 md:w-28"
+          />
+          <span
+            :if={@figure}
+            class={[
+              "whitespace-nowrap text-right text-meta tabular-nums",
+              @used && "min-w-16",
+              if(@tone && !@line, do: tone_class(@tone), else: quiet_class())
+            ]}
+          >
+            {@figure}
+          </span>
+        </span>
+      </:trail>
+    </.row>
     """
   end
 
@@ -1329,6 +1417,7 @@ defmodule LoopyardWeb.UI.Display do
       :back,
       :down,
       :cross,
+      :hands,
       :plus,
       :share,
       :browser,
@@ -1441,6 +1530,8 @@ defmodule LoopyardWeb.UI.Display do
 
   defp line(:up), do: "m6 15 6-6 6 6"
   defp line(:cross), do: "M6 6l12 12M18 6 6 18"
+  # A clock's hands, for a disc that is its face.
+  defp line(:hands), do: "M12 5v7.5l5 3"
   defp line(:plus), do: "M12 4.5v15M4.5 12h15"
 
   defp line(:folder),

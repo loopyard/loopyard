@@ -1,7 +1,8 @@
 defmodule LoopyardWeb.AccountLive do
   @moduledoc """
-  One account, Claude or Codex: how full it is, what was spent on it, the agents on it
-  and what each spent, its name, signing it in again.
+  One account, Claude or Codex: how full it is and what was spent on it.
+  Further in, its agents (`FleetLive`) and its settings: its name, signing
+  it in again, removing it.
   """
   use LoopyardWeb, :live_view
 
@@ -150,6 +151,86 @@ defmodule LoopyardWeb.AccountLive do
   defp signed(_account), do: "Signed in"
 
   @impl true
+  def render(%{live_action: :settings} = assigns) do
+    ~H"""
+    <.shell
+      panes={assigns[:panes] == true}
+      active={:accounts}
+      socket={@socket}
+      me={assigns[:person]}
+      flash={@flash}
+      title={"Settings for " <> @account.name}
+      back={~p"/accounts/#{@id}"}
+      back_label={@account.name}
+    >
+      <.signing_in {signing(assigns)} />
+      <div class="max-w-2xl space-y-major">
+        <div class={box_class()}>
+          <.setting row="name" label="Name" value={@account.name} editing={@editing}>
+            <form id="rename-account" phx-submit="rename" class="flex gap-near">
+              <.input name="name" value={@account.name} aria-label="Name" autocomplete="off" />
+              <.button type="submit" kind={:primary}>Save</.button>
+            </form>
+          </.setting>
+          <.setting
+            row="login"
+            label={Accounts.agent_name(@account) <> " login"}
+            value={@account.login || "Not noted"}
+            editing={@editing}
+          >
+            <.note :if={@provider.sign_in && @provider.sign_in.login_hint} small class="pb-near">
+              {@provider.sign_in.login_hint}
+            </.note>
+            <form id="note-account" phx-submit="note" class="flex gap-near">
+              <.input
+                name="login"
+                value={@account.login}
+                aria-label={@provider.name <> " login"}
+                autocomplete="off"
+                placeholder="you@example.com"
+              />
+              <.button type="submit" kind={:primary}>Save</.button>
+            </form>
+          </.setting>
+          <.setting
+            :if={@provider.sign_in}
+            row="sign_in"
+            label="Sign-in"
+            value={signed(@account)}
+            editing={@editing}
+          >
+            <.note small class="pb-mid">{@provider.sign_in.hint}</.note>
+            <.button
+              :if={@inline && !mine?(@sign_in, @id)}
+              phx-click="sign_in"
+            >
+              Sign in again
+            </.button>
+            <.link
+              :if={is_binary(@provider.sign_in.renew)}
+              id={"#{@provider.kind}-sign-in-again"}
+              navigate={"/accounts/#{@id}/#{@provider.sign_in.renew}"}
+              data-shell="push"
+              class={button_class()}
+            >
+              Sign in again
+            </.link>
+          </.setting>
+        </div>
+        <.button
+          kind={:danger}
+          class="mx-mid"
+          phx-click="remove"
+        >
+          {if @removing,
+            do: "Press again to remove #{@account.name} and delete its token",
+            else: "Remove account"}
+        </.button>
+      </div>
+    </.shell>
+    """
+  end
+
   def render(assigns) do
     ~H"""
     <.shell
@@ -175,23 +256,7 @@ defmodule LoopyardWeb.AccountLive do
         </p>
       </:sub>
 
-      <div
-        :if={Accounts.refused?(@account) or mine?(@sign_in, @id)}
-        id="account-sign-in"
-        class="space-y-mid px-mid pb-major"
-      >
-        <div
-          :if={Accounts.refused?(@account) and not mine?(@sign_in, @id)}
-          class="space-y-mid rounded-xl bg-brand-rose/10 p-mid"
-        >
-          <p class="text-body font-semibold text-brand-rose dark:text-brand-rose-bright">
-            This account can't run agents
-          </p>
-          <p class="text-body">{@account.check["error"]}</p>
-          <.button :if={@provider.sign_in} kind={:primary} phx-click="sign_in" class="w-full">Sign in again</.button>
-        </div>
-        <.sign_in_steps :if={mine?(@sign_in, @id)} state={@sign_in} />
-      </div>
+      <.signing_in {signing(assigns)} />
 
       <.section label="Inference">
         <.note :if={Accounts.windows(@account) == []} quiet class="px-mid pb-mid">
@@ -217,75 +282,54 @@ defmodule LoopyardWeb.AccountLive do
         </.figures>
       </.section>
 
-      <.section id="account-agents" label={"Agents on " <> @account.name}>
-        <.note :if={@agents == []} quiet class="px-mid">None yet.</.note>
-        <.board rows={@agents} prefix="account-agent-" at={@fleet.at} machines={@fleet.machines} />
-      </.section>
-      <:side>
-        <.section label="This account" gutter>
-          <div class={box_class()}>
-            <.setting row="name" label="Name" value={@account.name} editing={@editing}>
-              <form id="rename-account" phx-submit="rename" class="flex gap-near">
-                <.input name="name" value={@account.name} aria-label="Name" autocomplete="off" />
-                <.button type="submit" kind={:primary}>Save</.button>
-              </form>
-            </.setting>
-            <.setting
-              row="login"
-              label={Accounts.agent_name(@account) <> " login"}
-              value={@account.login || "Not noted"}
-              editing={@editing}
-            >
-              <.note :if={@provider.sign_in && @provider.sign_in.login_hint} small class="pb-near">
-                {@provider.sign_in.login_hint}
-              </.note>
-              <form id="note-account" phx-submit="note" class="flex gap-near">
-                <.input
-                  name="login"
-                  value={@account.login}
-                  aria-label={@provider.name <> " login"}
-                  autocomplete="off"
-                  placeholder="you@example.com"
-                />
-                <.button type="submit" kind={:primary}>Save</.button>
-              </form>
-            </.setting>
-            <.setting
-              :if={@provider.sign_in}
-              row="sign_in"
-              label="Sign-in"
-              value={signed(@account)}
-              editing={@editing}
-            >
-              <.note small class="pb-mid">{@provider.sign_in.hint}</.note>
-              <.button
-                :if={@inline && !mine?(@sign_in, @id)}
-                phx-click="sign_in"
-              >
-                Sign in again
-              </.button>
-              <.link
-                :if={is_binary(@provider.sign_in.renew)}
-                id={"#{@provider.kind}-sign-in-again"}
-                navigate={"/accounts/#{@id}/#{@provider.sign_in.renew}"}
-                data-shell="push"
-                class={button_class()}
-              >
-                Sign in again
-              </.link>
-            </.setting>
-          </div>
-          <.button
-            kind={:danger}
-            phx-click="remove"
-          >
-            {if @removing,
-              do: "Press again to remove #{@account.name} and delete its token",
-              else: "Remove account"}
-          </.button>
-        </.section>
-      </:side>
+      <.rows id="account-parts" class="mt-major max-w-2xl">
+        <.part_row
+          id="to-agents"
+          to={~p"/accounts/#{@id}/agents"}
+          icon={:agent}
+          label="Agents"
+          figure={agents_words(@agents)}
+        />
+        <.part_row
+          id="to-settings"
+          to={~p"/accounts/#{@id}/settings"}
+          icon={:gear}
+          label="Settings"
+          figure="Name, sign-in"
+        />
+      </.rows>
     </.shell>
+    """
+  end
+
+  defp signing(assigns), do: Map.take(assigns, [:id, :account, :provider, :sign_in])
+
+  attr :id, :string, required: true
+  attr :account, :map, required: true
+  attr :provider, :map, required: true
+  attr :sign_in, :any, required: true
+
+  # What keeps the account from running agents, and signing it in again as
+  # it goes: on both its pages, since either can start it.
+  defp signing_in(assigns) do
+    ~H"""
+    <div
+      :if={Accounts.refused?(@account) or mine?(@sign_in, @id)}
+      id="account-sign-in"
+      class="space-y-mid px-mid pb-major"
+    >
+      <div
+        :if={Accounts.refused?(@account) and not mine?(@sign_in, @id)}
+        class="space-y-mid rounded-xl bg-brand-rose/10 p-mid"
+      >
+        <p class="text-body font-semibold text-brand-rose dark:text-brand-rose-bright">
+          This account can't run agents
+        </p>
+        <p class="text-body">{@account.check["error"]}</p>
+        <.button :if={@provider.sign_in} kind={:primary} phx-click="sign_in" class="w-full">Sign in again</.button>
+      </div>
+      <.sign_in_steps :if={mine?(@sign_in, @id)} state={@sign_in} />
+    </div>
     """
   end
 end

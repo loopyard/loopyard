@@ -155,7 +155,7 @@ defmodule Loopyard.KernelLink do
   # Through the relay only while remote access is paid for; directly, always.
   @doc false
   def served?(%{assigns: %{via: :relayed}}) do
-    if Loopyard.Remote.Paid.machines?(), do: true, else: {:refused, "remote access is off"}
+    if Loopyard.Remote.Shop.covered?(), do: true, else: {:refused, "remote access is off"}
   end
 
   def served?(_peer), do: true

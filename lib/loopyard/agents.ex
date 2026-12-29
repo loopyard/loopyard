@@ -35,6 +35,10 @@ defmodule Loopyard.Agent do
     # Routine changes its Claude proposes (`Loopyard.Actions`) are made
     # without asking. What is not routine always asks.
     auto_approve: false,
+    # Its commands and edits run without asking the person, on whatever
+    # machine it is (`Loopyard.AgentSettings.decide/4`), unless turned off:
+    # then the machine's own settings file and the shared rules decide.
+    never_ask: true,
     # Its conversation shows every step written out, not each run of steps
     # as one line. This agent's own: another's is as it was left.
     every_step: false,
@@ -148,6 +152,7 @@ defmodule Loopyard.Agents do
           machine_id: attrs["machine_id"],
           account_id: attrs["account_id"],
           model: clean(attrs["model"]),
+          never_ask: attrs["never_ask"] != false,
           created_at: Loopyard.now()
         }
 
@@ -193,6 +198,13 @@ defmodule Loopyard.Agents do
 
   @doc "Whether routine proposals of its Claude's are made without asking."
   def set_auto_approve(id, on?) when is_boolean(on?), do: call(id, {:auto_approve, on?})
+
+  @doc """
+  Whether its commands and edits run without asking. Said here and not to
+  the coding agent, so it holds at once for one already working: what waits
+  for an answer now is allowed too.
+  """
+  def set_never_ask(id, on?) when is_boolean(on?), do: call(id, {:never_ask, on?})
 
   @doc "Whether its conversation shows every step, or each run of steps as one line."
   def set_every_step(id, on?) when is_boolean(on?), do: call(id, {:every_step, on?})

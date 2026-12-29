@@ -629,9 +629,10 @@ defmodule LoopyardWeb.UI.Vitals do
   attr :machine, :map, required: true, doc: "`Loopyard.Vitals.machine/1`, with `cpus` known"
   attr :agents, :list, required: true, doc: "`{name, path, Loopyard.Vitals.agent/1}`"
   attr :series, :map, required: true, doc: "`series/2`"
+  attr :by, :atom, required: true, values: [:cpu, :memory]
 
   @doc """
-  What is using the machine: its agents with a process up, by CPU and by
+  What is using the machine: its agents with a process up, by CPU or by
   memory, each with its half hour, and then everything else on it.
   """
   def users(assigns) do
@@ -679,8 +680,8 @@ defmodule LoopyardWeb.UI.Vitals do
       assign(assigns,
         up: up,
         lists:
-          for {label, id, rows, rest} <- [
-                {"By CPU", "users-cpu", by_cpu,
+          for {by, id, rows, rest} <- [
+                {:cpu, "users-cpu", by_cpu,
                  cpu_rest != [] &&
                    %{
                      name: "Everything else",
@@ -688,7 +689,7 @@ defmodule LoopyardWeb.UI.Vitals do
                      note: "the system and other apps",
                      points: cpu_rest
                    }},
-                {"By memory", "users-memory", by_mem,
+                {:memory, "users-memory", by_mem,
                  mem_rest != [] &&
                    %{
                      name: "Everything else",
@@ -696,31 +697,27 @@ defmodule LoopyardWeb.UI.Vitals do
                      note: "the system and other apps",
                      points: mem_rest
                    }}
-              ] do
-            {label, id, rows, rest, rows |> Enum.flat_map(& &1.points) |> top_of()}
+              ],
+              by == assigns.by do
+            {id, rows, rest, rows |> Enum.flat_map(& &1.points) |> top_of()}
           end
       )
 
     ~H"""
-    <div class="grid grid-cols-1 gap-x-major gap-y-major lg:grid-cols-2">
-      <div
-        :for={{label, id, rows, rest, top} <- @lists}
-        :if={rows != [] or rest}
-        id={id}
-        class="min-w-0"
-      >
-        <h3 class="placard truncate px-mid pb-minor">{label}</h3>
-        <div class={box_class()}>
-          <.user
-            :for={{row, rank} <- Enum.with_index(rows, 1)}
-            row={row}
-            rank={rank}
-            end_at={@machine.at}
-            top={top}
-          />
-          <.user :if={rest} row={rest} end_at={@machine.at} top={top_of(rest.points)} quiet />
-        </div>
-      </div>
+    <div
+      :for={{id, rows, rest, top} <- @lists}
+      :if={rows != [] or rest}
+      id={id}
+      class={box_class()}
+    >
+      <.user
+        :for={{row, rank} <- Enum.with_index(rows, 1)}
+        row={row}
+        rank={rank}
+        end_at={@machine.at}
+        top={top}
+      />
+      <.user :if={rest} row={rest} end_at={@machine.at} top={top_of(rest.points)} quiet />
     </div>
     <.note :if={@up == []} quiet class="px-mid pt-mid">No agent has a process up here.</.note>
     """

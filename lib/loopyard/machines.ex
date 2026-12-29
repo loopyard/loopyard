@@ -188,6 +188,45 @@ defmodule Loopyard.Machines do
     end
   end
 
+  @doc """
+  The machine a link's host names, `{:ok, id}`, or nil. What a machine
+  says it is called on its networks comes first (its Bonjour name and
+  hostname, with `.local` or without, and its addresses), then its name
+  here (`Brad's Mac mini` is `brads-mac-mini`), which two machines may
+  share but for a capital. One that fits two machines equally names
+  neither.
+  """
+  def named(host, machines \\ list()) when is_binary(host) do
+    wanted = bare(host)
+
+    Enum.find_value([&said_names/1, &[slug(&1.machine.name)]], fn names ->
+      case Enum.filter(machines, &(wanted in names.(&1))) do
+        [] -> nil
+        [m] -> {:ok, m.machine.id}
+        _several -> :neither
+      end
+    end)
+    |> case do
+      {:ok, id} -> {:ok, id}
+      _ -> nil
+    end
+  end
+
+  defp said_names(%{facts: facts}) do
+    said = List.wrap(facts["names"]) ++ [facts["hostname"], facts["address"], facts["seen_at"]]
+    for name <- said, is_binary(name), name != "", do: bare(name)
+  end
+
+  defp slug(name) do
+    name
+    |> String.replace(~r/['’]/u, "")
+    |> String.replace(~r/[^\p{L}\p{N}.]+/u, "-")
+    |> bare()
+  end
+
+  defp bare(host),
+    do: host |> String.downcase() |> String.replace(~r/\.(local|localdomain|lan|home)\.?$/, "")
+
   def attached?(id), do: live(id) != nil
 
   # How long a machine that stopped to switch builds is said to be

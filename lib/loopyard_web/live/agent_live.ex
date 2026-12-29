@@ -13,7 +13,7 @@ defmodule LoopyardWeb.AgentLive do
 
   import LoopyardWeb.Chat
 
-  alias Loopyard.{Accounts, Agents, Ports}
+  alias Loopyard.{Accounts, Agents, People, Ports}
   alias LoopyardWeb.Chat.Window
   import LoopyardWeb.Models
 
@@ -319,10 +319,12 @@ defmodule LoopyardWeb.AgentLive do
 
   # Where the agent's `localhost` is for the reader of this page, for the links
   # in what Claude writes (`Markdown.to_html/2`). Read on the machine itself,
-  # `localhost` is already right.
-  defp there(origin, ports) do
+  # `localhost` is already right. An owner's `vnc://` and `ssh://` open the
+  # machine they name.
+  defp there(origin, ports, agent, person) do
     host = LoopyardWeb.PortsLive.host(origin)
-    if host in ["localhost", "127.0.0.1", "[::1]"], do: nil, else: {host, ports}
+    away = if host not in ["localhost", "127.0.0.1", "[::1]"], do: host
+    %{host: away, ports: ports, at: if(People.owner?(person), do: agent.machine_id)}
   end
 
   # The agent's choice of every step or a line a run changed, here or on
@@ -644,6 +646,17 @@ defmodule LoopyardWeb.AgentLive do
       do:
         act(socket, Agents.answer(socket.assigns.id, request_id, String.to_existing_atom(answer)))
 
+  # From a card: this one, and whatever this agent would ask after it. The
+  # card is allowed by the setting; one a rule always asks about, by itself.
+  def handle_event("allow_never_ask", %{"id" => request_id}, socket) do
+    with :ok <- Agents.set_never_ask(socket.assigns.id, true) do
+      _ = Agents.answer(socket.assigns.id, request_id, :allow)
+      {:noreply, socket}
+    else
+      error -> act(socket, error)
+    end
+  end
+
   def handle_event("always_allow", %{"id" => request_id}, socket),
     do: act(socket, Agents.always_allow(socket.assigns.id, request_id))
 
@@ -731,6 +744,9 @@ defmodule LoopyardWeb.AgentLive do
         socket,
         Agents.set_auto_approve(socket.assigns.id, auto == "true")
       )
+
+  def handle_event("never_ask", %{"never" => never}, socket),
+    do: act(socket, Agents.set_never_ask(socket.assigns.id, never == "true"))
 
   # A view's button at the top right: the column shows that view.
   def handle_event("inspect", %{"view" => view}, socket) when view in @views,
@@ -1284,7 +1300,7 @@ defmodule LoopyardWeb.AgentLive do
         link
         pictures={@pictures}
         accounts={@accounts}
-        there={there(@origin, @ports)}
+        there={there(@origin, @ports, @agent, @person)}
       >
         Nothing yet. {@agent.inference.name} starts in
         <span class="literal">{Agents.full_folder(@agent)}</span>
@@ -1483,12 +1499,16 @@ defmodule LoopyardWeb.AgentLive do
                   rows="1"
                   placeholder="Message"
                   aria-label="Message"
-                  enterkeyhint="send"
+                  enterkeyhint="enter"
                   class="block max-h-64 min-h-11 w-full resize-none rounded-t-[1.6rem] border-0 bg-transparent px-near pt-major pb-near text-lead leading-6 outline-none focus:outline-none focus:ring-0"
                 ></textarea>
                 <%!-- Shown by the Composer hook while a send waits for the connection. --%>
                 <p data-owed hidden class={["px-near pb-minor text-meta", tone_class(:warn)]}>
                   Not connected. This sends itself when the page is back; type to take it back.
+                </p>
+                <%!-- Shown by the hook while a send waits for the one before it. --%>
+                <p data-follows hidden class={["px-near pb-minor text-meta", quiet_class()]}>
+                  Sends as soon as the message before it has gone.
                 </p>
                 <%!-- What dictation has to say when it cannot hear (Composer hook). --%>
                 <p
@@ -1631,6 +1651,23 @@ defmodule LoopyardWeb.AgentLive do
     case Enum.find(socket.assigns[:asks] || [], &(&1[:request_id] == request_id)) do
       nil -> socket
       item -> stream_insert(socket, :items, Map.put(item, :blank, true))
+    end
+  end
+
+  # Whether its commands ask, as it is now: its own setting, or else what
+  # the machine's settings file has it do.
+  defp commands_word(%{never_ask: true}), do: "Never ask"
+  defp commands_word(%{inference: %{permission: "bypassPermissions"}}), do: "Never ask"
+  defp commands_word(_), do: "Ask me"
+
+  defp commands_note(agent) do
+    machine = Loopyard.Machines.get(agent.machine_id)
+    where = (machine && machine.name) || "This machine"
+
+    case agent.inference[:permission] do
+      "bypassPermissions" -> where <> " is set to never ask"
+      nil -> where <> "'s own settings and your rules decide"
+      _ -> where <> " is set to ask, except what your rules allow"
     end
   end
 
@@ -2436,6 +2473,18 @@ defmodule LoopyardWeb.AgentLive do
                 />
               </form>
             </.settings_field>
+            <.settings_field id="setting-commands-panel" label="Commands and edits">
+              <.note small class="pb-mid">{commands_note(@agent)}</.note>
+              <form id={"never-ask-" <> @at} phx-change="never_ask">
+                <.choice
+                  quiet
+                  label="Commands and edits"
+                  name="never"
+                  value={to_string(@agent.never_ask == true)}
+                  options={[{"Machine's settings", "false"}, {"Never ask", "true"}]}
+                />
+              </form>
+            </.settings_field>
             <.settings_field id="setting-approve-panel" label="Changes it asks for">
               <.note small class="pb-mid">
                 Allow routine changes automatically or review each request. Other actions always need approval.
@@ -3170,6 +3219,9 @@ defmodule LoopyardWeb.AgentLive do
         <.panel_fact label="Steps" popover="side-steps-pop">
           {if @open, do: "Every step", else: "Summarised"}
         </.panel_fact>
+        <.panel_fact label="Commands" popover="side-commands-pop">
+          {commands_word(@agent)}
+        </.panel_fact>
         <.panel_fact label="Changes" popover="side-approve-pop">
           {if @agent.auto_approve == true, do: "Routine ones made", else: "Ask me"}
         </.panel_fact>
@@ -3193,6 +3245,28 @@ defmodule LoopyardWeb.AgentLive do
             popovertargetaction="hide"
           >
             Every step
+          </.menu_choice>
+        </.menu_group>
+      </.panel_popover>
+      <.panel_popover :if={@part == "inference"} id="side-commands-pop" role="menu">
+        <.menu_group label="Commands and edits">
+          <.menu_choice
+            on={@agent.never_ask == true}
+            sub="They run without asking you, on any machine"
+            phx-click={JS.push("never_ask", value: %{"never" => "true"})}
+            popovertarget="side-commands-pop"
+            popovertargetaction="hide"
+          >
+            Never ask
+          </.menu_choice>
+          <.menu_choice
+            on={@agent.never_ask != true}
+            sub={commands_note(@agent)}
+            phx-click={JS.push("never_ask", value: %{"never" => "false"})}
+            popovertarget="side-commands-pop"
+            popovertargetaction="hide"
+          >
+            Machine's settings
           </.menu_choice>
         </.menu_group>
       </.panel_popover>

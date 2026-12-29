@@ -1,7 +1,7 @@
 defmodule LoopyardWeb.RemoteGateTest do
-  # Remote access is each person's own: through the relay, a person whose
-  # remote access is not paid for reaches only the page that sells it, and
-  # the ways in and out. On this computer or its network nothing is gated.
+  # Loopyard Pro pays for this server's remote access, for everyone on it:
+  # while it has none, a person through the relay reaches only the page that
+  # sells it, and the ways in and out. On this computer or its network nothing is gated.
   use ExUnit.Case, async: false
 
   import Phoenix.ConnTest
@@ -9,8 +9,8 @@ defmodule LoopyardWeb.RemoteGateTest do
 
   alias Loopyard.{Settings, TestSession}
   alias Loopyard.Ports.Door
-  alias Loopyard.Remote.Paid
-  alias LoopyardWeb.{Relayed, RemoteGate}
+  alias Loopyard.Remote.Shop
+  alias LoopyardWeb.Relayed
 
   @endpoint LoopyardWeb.Endpoint
   @app "Mozilla/5.0 (iPhone) LoopyardShell/70"
@@ -18,12 +18,9 @@ defmodule LoopyardWeb.RemoteGateTest do
   @day 86_400_000
 
   setup do
-    on_exit(fn ->
-      Settings.put("remote_place", nil)
-      Settings.put("remote_paid", nil)
-    end)
+    on_exit(fn -> Settings.put("remote_place", nil) end)
 
-    # The shop's last answer: no place for everyone.
+    # The shop's last answer: no place.
     Settings.put("remote_place", false)
     :ok
   end
@@ -80,41 +77,27 @@ defmodule LoopyardWeb.RemoteGateTest do
     assert Door.admit?({:device, device}, %{relayed: false})
   end
 
-  test "a covered person through the relay gets in, with three days' grace past the end" do
-    %{away: away, person: person, device: device} = person("member")
+  test "a server with a place lets everyone in, whoever subscribed, until it runs out" do
+    for product <- ["ai.loopyard.app.remote.monthly", nil] do
+      Settings.put("remote_place", %{"product" => product, "until" => now() + @day})
+      assert Shop.covered?()
 
-    Paid.put(person.id, "ai.loopyard.app.remote.monthly", now() + @day)
-    assert get(away, "/settings") |> html_response(200)
-    assert {:ok, _view, _html} = live(away, "/agents")
-    assert Door.admit?({:device, device}, %{relayed: true})
+      for role <- ["owner", "member"] do
+        %{away: away, device: device} = person(role)
+        assert get(away, "/settings") |> html_response(200)
+        assert {:ok, _view, _html} = live(away, "/agents")
+        assert Door.admit?({:device, device}, %{relayed: true})
+      end
+    end
 
-    # Ended two days ago: a renewal not heard of yet.
-    Paid.put(person.id, "ai.loopyard.app.remote.monthly", now() - 2 * @day)
-    assert RemoteGate.covered?(person)
-    assert get(away, "/settings") |> html_response(200)
-
-    # Ended four days ago: no longer.
-    Paid.put(person.id, "ai.loopyard.app.remote.monthly", now() - 4 * @day)
-    refute RemoteGate.covered?(person)
+    Settings.put("remote_place", %{"product" => nil, "until" => now() - 1})
+    %{away: away} = person("member")
     assert get(away, "/settings") |> redirected_to() == @sell
-  end
-
-  test "a place for everyone covers everyone" do
-    Settings.put("remote_place", %{"product" => nil, "until" => now() + @day, "for" => "everyone"})
-
-    %{away: away, person: person} = person("member")
-    assert RemoteGate.covered?(person)
-    assert get(away, "/settings") |> html_response(200)
-
-    # Run out: no longer.
-    Settings.put("remote_place", %{"product" => nil, "until" => now() - 1, "for" => "everyone"})
-    refute RemoteGate.covered?(person)
   end
 
   test "never heard from the shop: not gated" do
     Settings.put("remote_place", nil)
-    %{away: away, person: person} = person("member")
-    assert RemoteGate.covered?(person)
+    %{away: away} = person("member")
     assert get(away, "/settings") |> html_response(200)
   end
 end

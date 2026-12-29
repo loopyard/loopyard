@@ -97,10 +97,13 @@ defmodule LoopyardWeb.Chat.Stack do
   def summary(%{steps: steps}) do
     {failed, other} = steps |> Enum.filter(& &1.tool) |> Enum.split_with(&(&1.status == :error))
     counts = Enum.frequencies_by(other, &sort(&1.tool))
+    commands = Enum.filter(other, &(sort(&1.tool) == :command))
+    # None has ended yet (or is allowed yet): not said as done.
+    ran = if Enum.all?(commands, &(&1.status == :running)), do: "running", else: "ran"
 
     words =
       for {sort, one, many} <- [
-            {:command, "ran 1 command", "ran %d commands"},
+            {:command, ran <> " 1 command", ran <> " %d commands"},
             {:read, "read 1 file", "read %d files"},
             {:search, "searched once", "searched %d times"},
             {:edit, "edited 1 file", "edited %d files"},

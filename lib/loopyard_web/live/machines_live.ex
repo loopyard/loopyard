@@ -21,7 +21,7 @@ defmodule LoopyardWeb.MachinesLive do
   use LoopyardWeb, :live_view
 
   alias Loopyard.{Agents, Fleet, MachineRequest, Machines, People, Vitals}
-  alias LoopyardWeb.{Asking, Flow, InstallController}
+  alias LoopyardWeb.{Asking, Flow, InstallController, Sharing}
   @kinds Loopyard.AgentVersions.kinds()
   alias LoopyardWeb.UI.Vitals, as: UIVitals
 
@@ -30,6 +30,17 @@ defmodule LoopyardWeb.MachinesLive do
 
   # Changes that arrive close together are read once.
   @settle 250
+
+  # The pages of one machine, each about one thing of it.
+  @titles %{
+    cpu: "CPU on",
+    memory: "Memory on",
+    disk: "Disk on",
+    installed: "Software on",
+    connection: "Connection to",
+    settings: "Settings for"
+  }
+  @parts Map.keys(@titles)
 
   @impl true
   def mount(_params, _session, socket) do
@@ -68,31 +79,10 @@ defmodule LoopyardWeb.MachinesLive do
        without: [],
        # Where this page's request came from, for which machine Screen
        # opens in (`Loopyard.Screens.at/2`), and that opening as it goes.
-       seen: seen(socket),
+       seen: Sharing.seen(socket),
        sharing: nil
      )
      |> load()}
-  end
-
-  # What this page's request says of where the person is: read at mount,
-  # the only time a live page can. A first, static render has none.
-  defp seen(socket) do
-    if connected?(socket) do
-      peer =
-        case get_connect_info(socket, :peer_data) do
-          %{address: address} -> address
-          _ -> nil
-        end
-
-      {_what, kind} = People.describe(Hyperkit.Shell.user_agent(socket))
-
-      %{
-        here: LoopyardWeb.Remote.here?(socket),
-        relayed: LoopyardWeb.Remote.relayed?(socket),
-        peer: peer,
-        kind: kind
-      }
-    end
   end
 
   # The address a machine joins at: the one this page was opened at, which
@@ -187,13 +177,16 @@ defmodule LoopyardWeb.MachinesLive do
   end
 
   # The page's title is what its heading says.
+  defp title_of(action), do: @titles[action]
+
   defp title(%{live_action: :new}), do: "Add a machine"
   defp title(%{live_action: :asking}), do: "Asking to join"
   defp title(%{live_action: :software}), do: "Software"
 
-  defp title(%{live_action: :show, id: id, machines: machines}) do
+  defp title(%{live_action: action, id: id, machines: machines})
+       when action == :show or action in @parts do
     case Enum.find(machines, &(&1.machine.id == id)) do
-      %{machine: %{name: name}} -> name
+      %{machine: %{name: name}} -> Enum.join([@titles[action], name] |> Enum.filter(& &1), " ")
       nil -> "Machines"
     end
   end
@@ -263,8 +256,9 @@ defmodule LoopyardWeb.MachinesLive do
   defp cards(%{live_action: :new, request: id, asking: asking}),
     do: Enum.filter(asking, &(&1.id == id))
 
-  defp cards(%{live_action: :show, id: machine_id, asking: asking}),
-    do: Enum.filter(asking, &(&1.again && &1.again.id == machine_id))
+  defp cards(%{live_action: action, id: machine_id, asking: asking})
+       when action == :show or action in @parts,
+       do: Enum.filter(asking, &(&1.again && &1.again.id == machine_id))
 
   defp cards(%{asking: asking}), do: asking
 
@@ -299,7 +293,7 @@ defmodule LoopyardWeb.MachinesLive do
 
       # Add a machine and Asking to join say so in full; on a list, a word.
       {:noreply,
-       if(socket.assigns.live_action in [:index, :show],
+       if(socket.assigns.live_action in [:index, :show, :settings],
          do: put_flash(socket, :info, "#{machine.name} joined."),
          else: socket
        )}
@@ -392,30 +386,15 @@ defmodule LoopyardWeb.MachinesLive do
   def handle_event("screen_share", %{"at" => at}, socket) when is_binary(at) do
     %{id: machine, person: person, device: device} = socket.assigns
 
-    # Only where this page offered: the machine it told the person is at,
-    # or one from Open on.
-    named =
-      case screen_opens(nil, socket.assigns.seen, socket.assigns.machines) do
-        {:at, ^at, here} -> {:ok, here}
-        {:choose, list} -> if List.keymember?(list, at, 0), do: {:ok, nil}, else: :no
-        _ -> :no
-      end
-
-    case named do
-      {:ok, named} ->
-        sharing =
-          case Loopyard.Screens.Forward.start(machine, {:person, person.id, device.id}, at) do
-            {:ok, id} ->
-              %{id: id, machine: machine, at: at, named: named, said: :waiting}
-
-            {:error, why} ->
-              %{id: nil, machine: machine, at: at, named: named, said: {:refused, why}}
-          end
-
-        {:noreply, assign(socket, sharing: sharing, editing: nil)}
-
-      :no ->
-        {:noreply, socket}
+    case Sharing.start(
+           machine,
+           Sharing.opens(socket.assigns.seen, socket.assigns.machines),
+           at,
+           person,
+           device
+         ) do
+      :no -> {:noreply, socket}
+      sharing -> {:noreply, assign(socket, sharing: sharing, editing: nil)}
     end
   end
 
@@ -1413,66 +1392,9 @@ defmodule LoopyardWeb.MachinesLive do
     end
   end
 
-  @doc """
-  Where Screen opens, where a screen can be opened (`screen_words/1` has
-  a window), told from where this page's request came
-  (`Loopyard.Screens.at/2`): `{:at, id, name}`, the machine the person is
-  at, in its own viewer (Screen Sharing on a Mac); `{:choose, [{id,
-  name}]}`, Open on, when that cannot be told; or `:page`, the in-page
-  viewer, for a phone, a tablet or a computer that is no machine here.
-  """
-  def screen_opens(_m, nil, _machines), do: :page
-
-  def screen_opens(_m, seen, machines) do
-    names = Map.new(machines, &{&1.machine.id, &1.machine.name})
-
-    case Loopyard.Screens.at(seen, machines) do
-      {:at, id} -> {:at, id, here_words(Enum.find(machines, &(&1.machine.id == id)))}
-      {:choose, ids} -> {:choose, Enum.map(ids, &{&1, names[&1]})}
-      :none -> :page
-    end
-  end
-
-  # The machine the person is at, as they would say it.
-  defp here_words(%{facts: %{"os" => "unix/darwin"}}), do: "this Mac"
-  defp here_words(_m), do: "this computer"
-
-  # What Screen opened in Screen Sharing is doing now, for the machine
-  # `machine` whose page this is; nil when nothing was opened here.
-  defp sharing_words(%{machine: id, at: at, said: said} = sharing, %{id: id} = machine, machines) do
-    there = Enum.find(machines, &(&1.machine.id == at))
-
-    at_name =
-      cond do
-        sharing[:named] -> sharing.named
-        there -> there.machine.name
-        true -> "that machine"
-      end
-
-    text =
-      case said do
-        :waiting ->
-          "Opening Screen Sharing on #{at_name}."
-
-        :open ->
-          "Screen Sharing is open on #{at_name}. It asks for #{machine.name}'s own login."
-
-        {_, reason} ->
-          if Loopyard.Screens.viewer_reason?(reason),
-            do: Loopyard.Screens.words(reason, at_name),
-            else: Loopyard.Screens.words(reason, machine.name)
-      end
-
-    upcase_first(text)
-  end
-
-  defp sharing_words(_sharing, _machine, _machines), do: nil
-
-  defp upcase_first(<<first::utf8, rest::binary>>), do: String.upcase(<<first::utf8>>) <> rest
-
   attr :id, :string, required: true, doc: "the machine's"
   attr :words, :map, required: true, doc: "`screen_words/1`'s"
-  attr :opens, :any, default: :page, doc: "`screen_opens/3`'s"
+  attr :opens, :any, default: :page, doc: "`Sharing.opens/2`'s"
   attr :said, :string, default: nil, doc: "what Screen Sharing opened from here is doing"
   attr :editing, :string, default: nil
 
@@ -1666,26 +1588,125 @@ defmodule LoopyardWeb.MachinesLive do
     end
   end
 
-  @impl true
-  def render(%{live_action: :show} = assigns) do
+  # --- a machine's pages ---
+
+  # What a machine's pages are drawn from, read as they are.
+  defp of_machine(assigns) do
     m = Enum.find(assigns.machines, &(&1.machine.id == assigns.id))
     use = m && Fleet.machine(assigns.fleet, m)
-    vitals = m && machine_vitals(m)
+    vitals = m && m.attached && machine_vitals(m)
     agent_vitals = if vitals, do: vitals_agents(use, m), else: []
+    login = m && m.attached && at_login(m.facts["login"], m.machine.local)
 
-    assigns =
-      assign(assigns,
-        m: m,
-        use: use,
-        vitals: vitals,
-        agent_vitals: agent_vitals,
-        series: vitals && UIVitals.series(vitals, Enum.map(agent_vitals, &elem(&1, 2))),
-        ports:
-          if(m,
-            do: Enum.filter(Loopyard.Ports.list(), &(&1.machine_id == m.machine.id)),
-            else: []
-          )
-      )
+    assign(assigns,
+      m: m,
+      use: use,
+      vitals: vitals || nil,
+      # The one rule every view of machines colours by.
+      strain: Loopyard.Vitals.strain(vitals || nil),
+      agent_vitals: agent_vitals,
+      series: vitals && UIVitals.series(vitals, Enum.map(agent_vitals, &elem(&1, 2))),
+      open: if(m, do: Enum.count(assigns.ports, &(&1.machine_id == m.machine.id)), else: 0),
+      cards: cards(assigns),
+      words: m && update_words(m, assigns.updates, assigns.kernels, assigns.bundle),
+      wire:
+        m &&
+          Loopyard.WireWatch.health(
+            Loopyard.WireWatch.machine(m.machine.id),
+            m.machine.local == true,
+            Loopyard.now()
+          ),
+      login_warns: match?(%{tone: :warn}, login) && login.line
+    )
+  end
+
+  defp frame(assigns),
+    do: %{
+      panes: assigns[:panes] == true,
+      socket: assigns.socket,
+      me: assigns[:person],
+      flash: assigns.flash,
+      m: assigns.m
+    }
+
+  attr :panes, :boolean, required: true
+  attr :socket, :any, required: true
+  attr :me, :any, required: true
+  attr :flash, :map, required: true
+  attr :m, :map, required: true
+  attr :title, :string, required: true, doc: "what it is, up to the machine's name"
+  slot :inner_block, required: true
+
+  # A page about one thing of a machine: the machine is in its title and is
+  # where it goes back to.
+  defp machine_page(assigns) do
+    ~H"""
+    <.shell
+      panes={@panes}
+      active={:machines}
+      socket={@socket}
+      me={@me}
+      flash={@flash}
+      title={@m && "#{@title} #{@m.machine.name}"}
+      back={if @m, do: ~p"/machines/#{@m.machine.id}", else: ~p"/machines"}
+      back_label={if @m, do: @m.machine.name, else: "Machines"}
+    >
+      <p :if={!@m} class="px-mid text-body">There is no such machine.</p>
+      <%= if @m do %>
+        {render_slot(@inner_block)}
+      <% end %>
+    </.shell>
+    """
+  end
+
+  attr :m, :map, required: true
+
+  # The way to the command, where a line says to run it.
+  defp set_up_again(assigns) do
+    ~H"""
+    <.text_link
+      :if={!@m.machine.local}
+      id="to-set-up-again"
+      navigate={~p"/machines/#{@m.machine.id}/settings"}
+      data-shell="push"
+    >
+      Set up again
+    </.text_link>
+    """
+  end
+
+  defp unread(assigns) do
+    ~H"""
+    <.note class="px-mid">
+      Nothing read yet. It shows here once the machine is attached and reports.
+    </.note>
+    """
+  end
+
+  defp used(part, whole) when is_number(part) and is_number(whole) and whole > 0, do: part / whole
+  defp used(_part, _whole), do: nil
+
+  defp cpu_used(%{cpu: cpu, cpus: cpus}) when is_number(cpu) and is_integer(cpus),
+    do: used(cpu, cpus * 100)
+
+  defp cpu_used(%{load: load, cpus: cpus}) when is_number(load) and is_integer(cpus),
+    do: used(load, cpus)
+
+  defp cpu_used(_vitals), do: nil
+
+  defp disk_taken(%{disk_total_kb: total, disk_free_kb: free}), do: total - free
+
+  defp software_line(_m, %{line: line}, _updates), do: line
+  defp software_line(%{attached: true} = m, _words, updates), do: own_version(m, updates)
+  defp software_line(_m, _words, _updates), do: nil
+
+  # One machine is a page of what it is and how it is doing now, and a page
+  # further in for each thing about it: its CPU, its memory, its software.
+  # Its agents and ports are the Agents and Ports pages, of this machine
+  # alone (`FleetLive`, `PortsLive`).
+  @impl true
+  def render(%{live_action: :show} = assigns) do
+    assigns = of_machine(assigns)
 
     ~H"""
     <.shell
@@ -1709,6 +1730,7 @@ defmodule LoopyardWeb.MachinesLive do
       <div :if={@m && !@m.attached} class="max-w-2xl space-y-near px-mid">
         <p :if={@m.outdated} class="text-body">
           Its runner is from another version of Loopyard and was turned away. Run the install line on that machine again to bring it up to date.
+          <.set_up_again :if={@owner?} m={@m} />
         </p>
         <p :if={@m.switching} id="machine-switching" class="text-body">
           {LoopyardWeb.SoftwareLine.updating(@m.switching, @m.kept)}
@@ -1728,6 +1750,10 @@ defmodule LoopyardWeb.MachinesLive do
         </.note>
       </div>
 
+      <div :if={@m && @cards != []} class="max-w-md px-mid pb-major">
+        <Asking.cards entries={@cards} wrong={@wrong} allow={@owner?} />
+      </div>
+
       <.portrait
         :if={@m && @m.attached}
         m={@m}
@@ -1736,17 +1762,226 @@ defmodule LoopyardWeb.MachinesLive do
         processes={@use.processes}
       />
 
-      <%!-- What Loopyard keeps on this machine so agents run there, each
-      at the version it has, under where it stands as a whole. --%>
-      <.section
-        :if={@m && (@m.attached || update_words(@m, @updates, @kernels, @bundle))}
-        id="machine-coding-agents"
-        label="Software"
+      <div
+        :if={@m}
+        id="machine-parts"
+        class="grid grid-cols-1 gap-x-major gap-y-major pt-major lg:grid-cols-2"
       >
+        <div class="space-y-major">
+          <.rows :if={@m.attached && @vitals} id="machine-now">
+            <.part_row
+              id="to-cpu"
+              to={~p"/machines/#{@m.machine.id}/cpu"}
+              icon={:cpu}
+              label="CPU"
+              figure={cpu_figure(@vitals)}
+              used={cpu_used(@vitals)}
+              tone={@strain.cpu}
+            />
+            <.part_row
+              id="to-memory"
+              to={~p"/machines/#{@m.machine.id}/memory"}
+              icon={:memory}
+              label="Memory"
+              figure={memory(@vitals.mem_used_kb)}
+              used={used(@vitals.mem_used_kb, @vitals.mem_total_kb)}
+              tone={@strain.mem}
+            />
+            <.part_row
+              :if={@vitals.disk_total_kb}
+              id="to-disk"
+              to={~p"/machines/#{@m.machine.id}/disk"}
+              icon={:disk}
+              label="Disk"
+              figure={@vitals.disk_free_kb && storage(disk_taken(@vitals))}
+              used={@vitals.disk_free_kb && used(disk_taken(@vitals), @vitals.disk_total_kb)}
+              tone={@strain.disk}
+            />
+          </.rows>
+          <.rows>
+            <.part_row
+              id="to-agents"
+              to={~p"/machines/#{@m.machine.id}/agents"}
+              icon={:agent}
+              label="Agents"
+              figure={agents_words(@use.agents)}
+            />
+            <.part_row
+              id="to-ports"
+              to={~p"/machines/#{@m.machine.id}/ports"}
+              icon={:plug}
+              label="Ports"
+              figure={if @open == 0, do: "None open", else: "#{@open} open"}
+            />
+          </.rows>
+        </div>
+        <div class="space-y-major">
+          <%!-- What a person comes here to open, one press away. --%>
+          <div :if={@owner?} id="machine-get-in" class="-mt-mid">
+            <.terminal_row id={@m.machine.id} words={terminal_words(@m)} editing={@editing} />
+            <.screen_row
+              id={@m.machine.id}
+              words={screen_words(@m)}
+              opens={Sharing.opens(@seen, @machines)}
+              said={Sharing.words(@sharing, @m.machine, @machines)}
+              editing={@editing}
+            />
+          </div>
+          <.rows>
+            <.part_row
+              id="to-machine-software"
+              to={~p"/machines/#{@m.machine.id}/software"}
+              icon={:package}
+              label="Software"
+              line={software_line(@m, @words, @updates)}
+              tone={@words && @words.tone}
+            />
+            <.part_row
+              id="to-connection"
+              to={~p"/machines/#{@m.machine.id}/connection"}
+              icon={:globe}
+              label="Connection"
+              line={elem(@wire, 1)}
+              tone={elem(@wire, 0)}
+            />
+            <.part_row
+              id="to-machine-settings"
+              to={~p"/machines/#{@m.machine.id}/settings"}
+              icon={:gear}
+              label="Settings"
+              line={if(@login_warns, do: @login_warns, else: "Name, folders, starting and sleep")}
+              tone={if @login_warns, do: :warn}
+            />
+          </.rows>
+        </div>
+      </div>
+    </.shell>
+    """
+  end
+
+  def render(%{live_action: :cpu} = assigns) do
+    assigns = of_machine(assigns)
+
+    ~H"""
+    <.machine_page {frame(assigns)} title={title_of(:cpu)}>
+      <.unread :if={!@vitals} />
+      <div :if={@vitals} id="machine-vitals">
+        <.chart
+          id="machine-cpu"
+          label={if @series.cpu_by == :cpu, do: "CPU", else: "CPU, by the load"}
+          figure={cpu_figure(@vitals)}
+          of={@vitals.cpus && "of #{@vitals.cpus} cores"}
+          end_at={@vitals.at}
+          top={@vitals.cpus && @vitals.cpus * 100}
+          whole={@series.cpu}
+          part={@series.cpu_agents}
+          ticks={[{0.5, "50%"}, {1.0, "100%"}]}
+          say={&machine_share(&1, @vitals.cpus)}
+          legend={cpu_legend(@vitals, @series, @agent_vitals)}
+        >
+          <:plot :if={@vitals[:per_cpu]}>
+            <LoopyardWeb.UI.Vitals.cores vitals={@vitals} />
+          </:plot>
+        </.chart>
+        <.section id="machine-users" label="What is using it">
+          <.users by={:cpu} machine={@vitals} agents={@agent_vitals} series={@series} />
+        </.section>
+      </div>
+    </.machine_page>
+    """
+  end
+
+  def render(%{live_action: :memory} = assigns) do
+    assigns = of_machine(assigns)
+
+    ~H"""
+    <.machine_page {frame(assigns)} title={title_of(:memory)}>
+      <.unread :if={!@vitals} />
+      <div :if={@vitals} id="machine-vitals">
+        <.chart
+          id="machine-memory"
+          label="Memory"
+          figure={memory(@vitals.mem_used_kb)}
+          of={@vitals.mem_total_kb && "of #{round_memory(@vitals.mem_total_kb)}"}
+          tone={share_tone(@vitals.mem_used_kb, @vitals.mem_total_kb)}
+          end_at={@vitals.at}
+          top={@vitals.mem_total_kb}
+          whole={@series.mem}
+          part={@series.mem_agents}
+          ticks={
+            if @vitals.mem_total_kb,
+              do: [
+                {0.5, round_memory(div(@vitals.mem_total_kb, 2))},
+                {1.0, round_memory(@vitals.mem_total_kb)}
+              ],
+              else: []
+          }
+          say={&memory/1}
+          legend={memory_legend(@vitals, @agent_vitals)}
+        />
+        <.section id="machine-users" label="What is using it">
+          <.users by={:memory} machine={@vitals} agents={@agent_vitals} series={@series} />
+        </.section>
+      </div>
+    </.machine_page>
+    """
+  end
+
+  def render(%{live_action: :disk} = assigns) do
+    assigns = of_machine(assigns)
+
+    ~H"""
+    <.machine_page {frame(assigns)} title={title_of(:disk)}>
+      <.unread :if={!(@vitals && @vitals.disk_total_kb)} />
+      <div :if={@vitals} id="machine-vitals">
+        <.chart
+          :if={@vitals.disk_total_kb}
+          id="machine-disk"
+          label="Disk"
+          figure={@vitals.disk_free_kb && storage(@vitals.disk_total_kb - @vitals.disk_free_kb)}
+          of={"of #{storage(@vitals.disk_total_kb)}"}
+          tone={
+            @vitals.disk_free_kb &&
+              share_tone(@vitals.disk_total_kb - @vitals.disk_free_kb, @vitals.disk_total_kb)
+          }
+          end_at={@vitals.at}
+          top={@vitals.disk_total_kb}
+          whole={@series.disk}
+          ticks={[{0.5, "50%"}, {1.0, "100%"}]}
+          say={&storage/1}
+          legend={
+            [
+              @vitals.disk_free_kb &&
+                {:whole, "Used",
+                 storage(@vitals.disk_total_kb - @vitals.disk_free_kb) <>
+                   " · " <>
+                   disk_percent(@vitals.disk_total_kb - @vitals.disk_free_kb, @vitals.disk_total_kb)},
+              @vitals.disk_free_kb &&
+                {:free, "Free",
+                 storage(@vitals.disk_free_kb) <>
+                   " · " <> disk_percent(@vitals.disk_free_kb, @vitals.disk_total_kb)},
+              {nil, "Capacity", storage(@vitals.disk_total_kb)}
+            ]
+            |> Enum.filter(& &1)
+          }
+        />
+      </div>
+    </.machine_page>
+    """
+  end
+
+  # What Loopyard keeps on this machine so agents run there, each at the
+  # version it has, under where it stands as a whole.
+  def render(%{live_action: :installed} = assigns) do
+    assigns = of_machine(assigns)
+
+    ~H"""
+    <.machine_page {frame(assigns)} title={title_of(:installed)}>
+      <.section id="machine-coding-agents">
         <LoopyardWeb.UpdateLine.block
-          :if={update_words(@m, @updates, @kernels, @bundle)}
+          :if={@words}
           id={@m.machine.id}
-          words={update_words(@m, @updates, @kernels, @bundle)}
+          words={@words}
           owner?={@owner?}
           stops={
             with %{plan: %{} = plan} <- @updates.machines[@m.machine.id],
@@ -1755,6 +1990,9 @@ defmodule LoopyardWeb.MachinesLive do
           }
           history={LoopyardWeb.SoftwareLine.history(@kernels[@m.machine.id], @bundle)}
         />
+        <p :if={@owner? and stuck_without_ports?(@m)} class="px-mid pb-mid text-body">
+          <.set_up_again m={@m} />
+        </p>
         <div :if={@m.attached} class="max-w-2xl">
           <.rows>
             <.software_row id="software-loopyard" icon={:server} title="Loopyard">
@@ -1792,187 +2030,42 @@ defmodule LoopyardWeb.MachinesLive do
           </.rows>
           <.note :for={line <- missing_needs(@m.facts)} small class="px-mid pt-near">{line}</.note>
         </div>
+        <.note :if={!@m.attached and !@words} class="px-mid">
+          What it has is read again when it is attached.
+        </.note>
       </.section>
+      <LoopyardWeb.UpdateHistory.updates passes={@past_updates} />
+    </.machine_page>
+    """
+  end
 
-      <%!-- In the page itself, near its top: the side column is an
-      inspector, closed on a phone, and these are what a person comes here
-      to open. --%>
-      <.section :if={@m && @owner?} id="machine-get-in" label="Get in">
-        <div class="max-w-2xl">
-          <.terminal_row id={@m.machine.id} words={terminal_words(@m)} editing={@editing} />
-          <.screen_row
-            id={@m.machine.id}
-            words={screen_words(@m)}
-            opens={screen_opens(@m, @seen, @machines)}
-            said={sharing_words(@sharing, @m.machine, @machines)}
-            editing={@editing}
-          />
-        </div>
-      </.section>
+  def render(%{live_action: :connection} = assigns) do
+    assigns = of_machine(assigns)
 
-      <div :if={@m && @m.attached && @vitals} id="machine-vitals" class="pt-major">
-        <.chart
-          id="machine-cpu"
-          label={if @series.cpu_by == :cpu, do: "CPU", else: "CPU, by the load"}
-          figure={cpu_figure(@vitals)}
-          of={@vitals.cpus && "of #{@vitals.cpus} cores"}
-          end_at={@vitals.at}
-          top={@vitals.cpus && @vitals.cpus * 100}
-          whole={@series.cpu}
-          part={@series.cpu_agents}
-          ticks={[{0.5, "50%"}, {1.0, "100%"}]}
-          say={&machine_share(&1, @vitals.cpus)}
-          legend={cpu_legend(@vitals, @series, @agent_vitals)}
-        >
-          <:plot :if={@vitals[:per_cpu]}>
-            <LoopyardWeb.UI.Vitals.cores vitals={@vitals} />
-          </:plot>
-        </.chart>
-        <.chart
-          id="machine-memory"
-          label="Memory"
-          figure={memory(@vitals.mem_used_kb)}
-          of={@vitals.mem_total_kb && "of #{round_memory(@vitals.mem_total_kb)}"}
-          tone={share_tone(@vitals.mem_used_kb, @vitals.mem_total_kb)}
-          end_at={@vitals.at}
-          top={@vitals.mem_total_kb}
-          whole={@series.mem}
-          part={@series.mem_agents}
-          ticks={
-            if @vitals.mem_total_kb,
-              do: [
-                {0.5, round_memory(div(@vitals.mem_total_kb, 2))},
-                {1.0, round_memory(@vitals.mem_total_kb)}
-              ],
-              else: []
-          }
-          say={&memory/1}
-          legend={memory_legend(@vitals, @agent_vitals)}
-        />
-        <.chart
-          :if={@vitals.disk_total_kb}
-          id="machine-disk"
-          label="Disk"
-          figure={@vitals.disk_free_kb && storage(@vitals.disk_total_kb - @vitals.disk_free_kb)}
-          of={"of #{storage(@vitals.disk_total_kb)}"}
-          tone={
-            @vitals.disk_free_kb &&
-              share_tone(@vitals.disk_total_kb - @vitals.disk_free_kb, @vitals.disk_total_kb)
-          }
-          end_at={@vitals.at}
-          top={@vitals.disk_total_kb}
-          whole={@series.disk}
-          ticks={[{0.5, "50%"}, {1.0, "100%"}]}
-          say={&storage/1}
-          legend={
-            [
-              @vitals.disk_free_kb &&
-                {:whole, "Used",
-                 storage(@vitals.disk_total_kb - @vitals.disk_free_kb) <>
-                   " · " <>
-                   disk_percent(@vitals.disk_total_kb - @vitals.disk_free_kb, @vitals.disk_total_kb)},
-              @vitals.disk_free_kb &&
-                {:free, "Free",
-                 storage(@vitals.disk_free_kb) <>
-                   " · " <> disk_percent(@vitals.disk_free_kb, @vitals.disk_total_kb)},
-              {nil, "Capacity", storage(@vitals.disk_total_kb)}
-            ]
-            |> Enum.filter(& &1)
-          }
-        />
-      </div>
-
-      <.section :if={@m && @m.attached && @vitals} id="machine-users" label="What is using it">
-        <.users machine={@vitals} agents={@agent_vitals} series={@series} />
-      </.section>
-
-      <LoopyardWeb.UpdateHistory.updates :if={@m} passes={@past_updates} />
-
-      <.section :if={@m} id="machine-wire" label="Wire">
+    ~H"""
+    <.machine_page {frame(assigns)} title={title_of(:connection)}>
+      <div id="machine-wire">
         {live_render(@socket, LoopyardWeb.MachineWireLive,
           id: "machine-wire-" <> @m.machine.id,
           session: %{"id" => @m.machine.id}
         )}
-      </.section>
+      </div>
+    </.machine_page>
+    """
+  end
 
-      <.section :if={@m} label={"Agents on " <> @m.machine.name}>
-        <.note :if={@use.agents == []} quiet class="px-mid">None yet.</.note>
-        <.board
-          rows={@use.agents}
-          prefix="machine-agent-"
-          at={@fleet.at}
-          accounts={@fleet.accounts}
-        />
-        <div class="px-mid pt-mid">
-          <.link
-            id="start-here"
-            navigate={~p"/agents/new?machine=#{@m.machine.id}"}
-            data-shell="sheet"
-            class={button_class(if @use.agents == [], do: :primary, else: :plain)}
-          >
-            Start an agent here
-          </.link>
-        </div>
-      </.section>
+  def render(%{live_action: :settings} = assigns) do
+    assigns = of_machine(assigns)
 
-      <%!-- The ports its agents serve, each to its own page; where it is
-      reached from, who serves it and sharing it are there. --%>
-      <.section :if={@m && @ports != []} id="machine-ports" label="Ports">
-        <.rows>
-          <.row
-            :for={port <- @ports}
-            id={"machine-port-#{port.listen}"}
-            navigate={~p"/ports/#{port.listen}"}
-            data-shell="push"
-            chevron
-          >
-            <:icon><.line_icon name={:plug} class={["size-5", quiet_class()]} /></:icon>
-            {port.name || "Port #{port.port}"}
-            <:trail>
-              <span class={["text-meta tabular-nums", quiet_class()]}>port {port.port}</span>
-            </:trail>
-          </.row>
-        </.rows>
-      </.section>
-
-      <.section :if={@m} id="machine-folders" label="Folders agents may use">
-        <div class="max-w-2xl space-y-near">
-          <.rows :if={machine_folders(@m.machine)}>
-            <.row :for={folder <- machine_folders(@m.machine)}>
-              <span class="literal">{folder}</span>
-            </.row>
-          </.rows>
-          <.note :if={machine_folders(@m.machine)} small quiet class="px-mid">
-            Agents can be started in these folders and the folders inside them. This is where they
-            start, not a fence: an agent can still reach other folders, asking first as it always does.
-          </.note>
-          <.note :if={!machine_folders(@m.machine)} class="px-mid">
-            {machine_folders_unknown()}.
-          </.note>
-        </div>
-      </.section>
-
-      <.section :if={@m && @m.attached} label="What it is">
-        <div class="max-w-2xl space-y-near">
-          <.facts facts={[
-            {"System", machine_kind(@m.facts)},
-            {"Link", machine_link(@m)},
-            {"Build", @m.facts["build"], :literal},
-            {"Installed", installed(@m.facts)},
-            {"Runner", @use.runner_kb && "#{memory(@use.runner_kb)}, Loopyard's own process"}
-          ]} />
-          <.note :if={screen_capture(@m.facts)} small class="px-mid">
-            {screen_capture(@m.facts)}
-          </.note>
-        </div>
-      </.section>
-      <:side :if={@m}>
-        <.section label="This machine" gutter>
+    ~H"""
+    <.machine_page {frame(assigns)} title={title_of(:settings)}>
+      <div class="max-w-2xl">
+        <.section>
           <form
             :if={!@m.machine.local}
             id="rename-machine"
             phx-submit="rename"
-            class="space-y-near"
+            class="space-y-near px-mid"
           >
             <input type="hidden" name="machine" value={@m.machine.id} />
             <.field label="Name">
@@ -2001,6 +2094,23 @@ defmodule LoopyardWeb.MachinesLive do
             editing={@editing}
           />
         </.section>
+        <.section id="machine-folders" label="Folders agents may use">
+          <div class="space-y-near">
+            <.rows :if={machine_folders(@m.machine)}>
+              <.row :for={folder <- machine_folders(@m.machine)}>
+                <span class="literal">{folder}</span>
+              </.row>
+            </.rows>
+            <.note :if={machine_folders(@m.machine)} small quiet class="px-mid">
+              Agents can be started in these folders and the folders inside them. This is where they
+              start, not a fence: an agent can still reach other folders, asking first as it always does.
+            </.note>
+            <.note :if={!machine_folders(@m.machine)} class="px-mid">
+              {machine_folders_unknown()}.
+            </.note>
+          </div>
+        </.section>
+
         <.section :if={@owner?} label="Its agents" gutter>
           <.note small>
             Too much on {@m.machine.name}? Agents can carry on on another machine: their folders
@@ -2014,7 +2124,12 @@ defmodule LoopyardWeb.MachinesLive do
             Move agents to another machine
           </.text_link>
         </.section>
-        <.section :if={@owner? and !@m.machine.local} label="Set up again" gutter>
+        <.section
+          :if={@owner? and !@m.machine.local}
+          id="set-up-again"
+          label="Set up again"
+          gutter
+        >
           <.note small>
             Set it up again from nothing, or moved it to new hardware? Run this command there. It
             asks to take this machine's place with a new key; once you allow it, a runner still
@@ -2030,10 +2145,24 @@ defmodule LoopyardWeb.MachinesLive do
           <.note :if={@code && join_line(@address, @code)} small>
             It works once, for an hour.
           </.note>
-          <Asking.cards entries={cards(assigns)} wrong={@wrong} />
+          <Asking.cards entries={@cards} wrong={@wrong} />
           <.note :if={@code && no_line(@address)} small>
             {no_line(@address)}
           </.note>
+        </.section>
+        <.section :if={@m.attached} label="What it is">
+          <div class="space-y-near">
+            <.facts facts={[
+              {"System", machine_kind(@m.facts)},
+              {"Link", machine_link(@m)},
+              {"Build", @m.facts["build"], :literal},
+              {"Installed", installed(@m.facts)},
+              {"Runner", @use.runner_kb && "#{memory(@use.runner_kb)}, Loopyard's own process"}
+            ]} />
+            <.note :if={screen_capture(@m.facts)} small class="px-mid">
+              {screen_capture(@m.facts)}
+            </.note>
+          </div>
         </.section>
         <.section :if={@owner? and !@m.machine.local} gutter>
           <.button
@@ -2045,8 +2174,8 @@ defmodule LoopyardWeb.MachinesLive do
             Remove machine
           </.button>
         </.section>
-      </:side>
-    </.shell>
+      </div>
+    </.machine_page>
     """
   end
 

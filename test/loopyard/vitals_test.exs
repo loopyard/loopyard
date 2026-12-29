@@ -190,4 +190,11 @@ defmodule Loopyard.VitalsTest do
     assert Vitals.machine(m) == nil
     assert Vitals.agent(ctx.a) == nil
   end
+
+  test "a small disk that is mostly empty is not running out" do
+    gb = 1_048_576
+    assert Vitals.disk_tone(%{disk_total_kb: 8 * gb, disk_free_kb: 7 * gb}) == nil
+    assert Vitals.disk_tone(%{disk_total_kb: 8 * gb, disk_free_kb: 3 * gb}) == :bad
+    assert Vitals.disk_tone(%{disk_total_kb: 500 * gb, disk_free_kb: 15 * gb}) == :bad
+  end
 end

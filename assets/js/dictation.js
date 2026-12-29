@@ -17,18 +17,22 @@ export {engine}
 // a page of its own), and drawn by a rule naming its row.
 const HERE = "loopyard:dictating"
 let hereRule = null
-// Agents with words in their box not yet sent: each draft is kept under
-// `draft:<agent>` (app.js), and the left column marks them, so a person who
-// talked into one and moved on can see where they left words.
+// Agents with words or files in their box not yet sent: each draft is kept
+// under `draft:<agent>` (app.js), and that there are files under
+// `files:<agent>` (kept in the browser) or `attached:<agent>` (kept by the
+// server). The left column marks them, so a person who talked into one, or
+// dropped a file on it, and moved on can see where they left it.
+const UNSENT = /^(draft|files|attached):(.+)$/s
 const drafted = () => {
-  const ids = []
+  const ids = new Set()
   try {
     for (let i = 0; i < localStorage.length; i++) {
       const key = localStorage.key(i)
-      if (key?.startsWith("draft:") && (localStorage.getItem(key) || "").trim()) ids.push(key.slice(6))
+      const agent = key?.match(UNSENT)?.[2]
+      if (agent && (localStorage.getItem(key) || "").trim()) ids.add(agent)
     }
   } catch (_e) {}
-  return ids
+  return [...ids]
 }
 let hereNow = null
 const drawHere = agent => {
@@ -55,6 +59,13 @@ const drawHere = agent => {
 }
 // A draft written or cleared (app.js): the marks drawn again.
 export const draftsChanged = () => drawHere(hereNow)
+// Files waiting in an agent's box, or none any more: `kind` says where they
+// are kept (above).
+export const filesWait = (agent, on, kind = "files") => {
+  const key = kind + ":" + agent
+  try { on ? localStorage.setItem(key, "1") : localStorage.removeItem(key) } catch (_e) {}
+  draftsChanged()
+}
 const markHere = agent => {
   try { agent ? localStorage.setItem(HERE, agent) : localStorage.removeItem(HERE) } catch (_e) {}
   drawHere(agent)
@@ -67,7 +78,7 @@ if (typeof window !== "undefined" && typeof document !== "undefined") {
   // Another page (another screen of the app) changed it.
   addEventListener("storage", e => {
     if (e.key === HERE) drawHere(e.newValue)
-    else if (e.key?.startsWith("draft:")) drawHere(hereNow)
+    else if (UNSENT.test(e.key || "")) drawHere(hereNow)
   })
   // Back in view: drawn again, and cleared if nothing is listening.
   addEventListener("shell:dictation", e => {

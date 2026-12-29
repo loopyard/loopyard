@@ -73,6 +73,21 @@ defmodule Loopyard.Fleet do
     }
   end
 
+  @doc """
+  The fleet as only some of its agents make it: those `keep?` says, and what
+  they spent. For the agents' page of one machine or one account.
+  """
+  def only(fleet, keep?) do
+    agents = Enum.filter(fleet.agents, keep?)
+
+    spent =
+      Enum.reduce(agents, totals([], fleet.at), fn row, sum ->
+        Map.merge(sum, row.spent, fn _key, a, b -> a + b end)
+      end)
+
+    %{fleet | agents: agents, spent: spent}
+  end
+
   # Each agent's own account of itself. Asked side by side: one that is slow
   # to answer does not hold up the rest, and is shown from what is on record.
   defp looks(agents) do

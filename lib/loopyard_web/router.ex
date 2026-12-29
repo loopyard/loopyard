@@ -143,6 +143,8 @@ defmodule LoopyardWeb.Router do
       live "/accounts/new/claude", ClaudeAccountLive, :claude
       live "/accounts/new/codex", CodexAccountLive, :new
       live "/accounts/:id", AccountLive, :show
+      live "/accounts/:id/agents", FleetLive, :account
+      live "/accounts/:id/settings", AccountLive, :settings
       live "/accounts/:id/codex", CodexAccountLive, :renew
       # Several agents moved from one machine to another.
       live "/moves", MovesLive, :index
@@ -151,10 +153,20 @@ defmodule LoopyardWeb.Router do
       live "/machines/asking", MachinesLive, :asking
       live "/machines/software", MachinesLive, :software
       live "/machines/:id", MachinesLive, :show
+      live "/machines/:id/cpu", MachinesLive, :cpu
+      live "/machines/:id/memory", MachinesLive, :memory
+      live "/machines/:id/disk", MachinesLive, :disk
+      live "/machines/:id/agents", FleetLive, :machine
+      live "/machines/:id/ports", PortsLive, :machine
+      live "/machines/:id/software", MachinesLive, :installed
+      live "/machines/:id/connection", MachinesLive, :connection
+      live "/machines/:id/settings", MachinesLive, :settings
       live "/machines/:id/terminal", TerminalLive, :show
       live "/machines/:id/screen", ScreenLive, :show
       live "/ports", PortsLive, :index
       live "/ports/:listen", PortLive, :show
+      live "/ports/:listen/sharing", PortLive, :sharing
+      live "/ports/:listen/details", PortLive, :details
       live "/people", PeopleLive, :index
       live "/people/new", PeopleLive, :new
       live "/devices", DevicesLive, :index

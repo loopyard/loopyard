@@ -78,13 +78,15 @@ defmodule Loopyard.Vitals do
 
   @doc """
   Whether a machine's disk is running out: `:bad` under 20 GB free, `:warn`
-  under 50 GB, otherwise nil. Judged by what is free, not by share: a few
+  under 50 GB, otherwise nil; never on a disk that is mostly empty, as a
+  small virtual machine's is all its life. Judged by what is free, not by share: a few
   percent of a large disk is still plenty (94% of 1.8 TB leaves 110 GB), and
   a few gigabytes are not, however large the disk.
   """
   def disk_tone(%{disk_total_kb: total, disk_free_kb: free})
       when is_number(total) and total > 0 and is_number(free) do
     cond do
+      free * 2 > total -> nil
       free < @full_disk_kb -> :bad
       free < @low_disk_kb -> :warn
       true -> nil

@@ -44,7 +44,7 @@ defmodule LoopyardWeb.KernelPagesTest do
   end
 
   defp both(ctx) do
-    {:ok, page, _} = live(ctx.conn, ~p"/machines/#{ctx.id}")
+    {:ok, page, _} = live(ctx.conn, ~p"/machines/#{ctx.id}/software")
     {:ok, list, _} = live(ctx.conn, ~p"/machines")
     [page: page, list: list]
   end
@@ -83,7 +83,7 @@ defmodule LoopyardWeb.KernelPagesTest do
 
   test "the line follows the kernel live, and says when it is not heard from", ctx do
     said(ctx, nil, :first_boot, [])
-    {:ok, page, _} = live(ctx.conn, ~p"/machines/#{ctx.id}")
+    {:ok, page, _} = live(ctx.conn, ~p"/machines/#{ctx.id}/software")
     assert line(page, ctx, :page) =~ "Checked in"
 
     Kernels.progress(ctx.id, {:fetching, @bundle, 7, 12})
@@ -145,7 +145,10 @@ defmodule LoopyardWeb.KernelPagesTest do
 
     assert line(page, ctx, :page) =~ "Set up again"
     assert line(list, ctx, :list) =~ "runs an older Loopyard"
-    assert render(page) =~ "Show the command"
+    # The command is on its settings, a press away.
+    assert has_element?(page, ~s|#to-set-up-again[href="/machines/#{ctx.id}/settings"]|)
+    {:ok, settings, _} = live(ctx.conn, ~p"/machines/#{ctx.id}/settings")
+    assert has_element?(settings, "#set-up-again button", "Show the command")
   end
 
   test "waiting for its agents: one Update to press", ctx do
@@ -181,7 +184,7 @@ defmodule LoopyardWeb.KernelPagesTest do
     })
 
     eventually(fn ->
-      page = elem(live(ctx.conn, ~p"/machines/#{ctx.id}"), 1)
+      page = elem(live(ctx.conn, ~p"/machines/#{ctx.id}/software"), 1)
       line(page, ctx, :page) =~ "Waiting to hear from #{LoopyardWeb.Flow.name()} (#{why})"
     end)
 
@@ -195,7 +198,7 @@ defmodule LoopyardWeb.KernelPagesTest do
     })
 
     eventually(fn ->
-      page = elem(live(ctx.conn, ~p"/machines/#{ctx.id}"), 1)
+      page = elem(live(ctx.conn, ~p"/machines/#{ctx.id}/software"), 1)
       line(page, ctx, :page) =~ "Trying 2.0.9 (a1a1a1a1)"
     end)
   end
@@ -203,7 +206,7 @@ defmodule LoopyardWeb.KernelPagesTest do
   test "what happened lately is under the line: tried, changed on disk, put back, gone back from",
        ctx do
     said(ctx, @before, :good, [])
-    {:ok, page, _} = live(ctx.conn, ~p"/machines/#{ctx.id}")
+    {:ok, page, _} = live(ctx.conn, ~p"/machines/#{ctx.id}/software")
     refute has_element?(page, "#machine-update-history")
 
     said(ctx, @before, :good, [
@@ -216,7 +219,7 @@ defmodule LoopyardWeb.KernelPagesTest do
       {:refused, @bundle, :already_failed, "it stopped"}
     ])
 
-    {:ok, page, _} = live(ctx.conn, ~p"/machines/#{ctx.id}")
+    {:ok, page, _} = live(ctx.conn, ~p"/machines/#{ctx.id}/software")
     html = page |> element("#machine-update-history") |> render()
 
     order =
@@ -245,12 +248,12 @@ defmodule LoopyardWeb.KernelPagesTest do
     Machines.vitals(ctx.id, %{"procs" => [row.("a"), row.("b")]})
 
     eventually(fn ->
-      line(elem(live(ctx.conn, ~p"/machines/#{ctx.id}"), 1), ctx, :page) =~
+      line(elem(live(ctx.conn, ~p"/machines/#{ctx.id}/software"), 1), ctx, :page) =~
         "Trying a1a1a1a1, its 2 agents kept running"
     end)
 
     Kernels.progress(ctx.id, {:good, @bundle})
-    {:ok, page, _} = live(ctx.conn, ~p"/machines/#{ctx.id}")
+    {:ok, page, _} = live(ctx.conn, ~p"/machines/#{ctx.id}/software")
     assert line(page, ctx, :page) =~ "Up to date"
     assert line(page, ctx, :page) =~ "software a1a1a1a1"
     refute line(page, ctx, :page) =~ "kept running"

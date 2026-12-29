@@ -23,6 +23,13 @@ defmodule Loopyard.Demo do
   @doc "Whether this server lets every visitor in as an owner."
   def open?, do: System.get_env(@var) == @value
 
+  @doc """
+  What this server's own machine is started without: on a demo, every way
+  to run something of the visitor's own on it, as every visitor owns it.
+  The machine's own say, so no switch on its page turns one back on.
+  """
+  def without, do: if(open?(), do: ["--no-shell", "--no-screen", "--no-awake"], else: [])
+
   @doc "What a server with the door open says as it starts."
   def warning do
     """

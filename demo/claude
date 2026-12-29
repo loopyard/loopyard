@@ -58,6 +58,14 @@ def usage(context):
     }
 
 
+# What App Review's demo (demo/fly) says once a scene has been played, so no
+# turn is left open there and nobody wonders whether an AI is answering.
+REVIEW = {"context": 41000, "cost": 0.02, "tokens": 90, "pace": 0.6, "steps": [
+    ("say", "Got your message. This is Loopyard's demo server, so this is a scripted reply, "
+            "with no AI behind it. On your own Loopyard, Claude Code would start on this now, "
+            "on your own Mac, and you would watch it work here.")]}
+
+
 def assistant(content, context, parent=None):
     out({
         "type": "assistant",
@@ -95,6 +103,25 @@ def open_port(port, name):
     except Exception as e:  # the picture goes on without the port
         return "open_port failed: %s" % e
     return "open_port said nothing."
+
+
+def keep_tools():
+    """Loopyard's tools, connected for as long as the agent runs, as Claude
+    keeps them: Loopyard says so in red where they are not."""
+    config = flag("--mcp-config")
+    if not config:
+        return None
+    server = json.loads(config)["mcpServers"]["loopyard"]
+    env = dict(os.environ, **server.get("env", {}))
+    p = subprocess.Popen([server["command"]] + server["args"], env=env, text=True,
+                         stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
+                         stderr=subprocess.DEVNULL)
+    p.stdin.write(json.dumps({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
+        "protocolVersion": "2025-06-18", "capabilities": {},
+        "clientInfo": {"name": "demo", "version": "1"}}}) + "\n")
+    p.stdin.write(json.dumps({"jsonrpc": "2.0", "method": "notifications/initialized"}) + "\n")
+    p.stdin.flush()
+    return p
 
 
 def decide(tool, arguments):
@@ -142,7 +169,7 @@ def play(turn):
                      "utilization": used, "resetsAt": int(time.time()) + 3 * 86400,
                      "status": "allowed"},
                  "five_hour": {
-                     "utilization": min(1.0, round(used * 1.6, 2)),
+                     "utilization": min(1.0, round(used * 0.7, 2)),
                      "resetsAt": int(time.time()) + 3 * 3600, "status": "allowed"},
                  "seven_day_opus": {
                      "utilization": round(used * 0.5, 2),
@@ -239,6 +266,7 @@ def turn_number():
 
 current = {"turn": None, "busy": False}
 
+tools = keep_tools()
 for line in sys.stdin:
     try:
         msg = json.loads(line)
@@ -276,9 +304,14 @@ for line in sys.stdin:
         current["busy"] = False
         assistant([{"type": "text", "text": "Thanks. Going with that."}], 40000)
         finish(current["turn"])
+    elif kind == "user" and "Loopyard's record of the conversation so far" in line:
+        play({"steps": []})  # the history of a made-up session: read, not answered
+        finish({"cost": 0, "tokens": 0})
     elif kind == "user":
         n = turn_number()
         turn = scene["turns"][min(n, len(scene["turns"]) - 1)]
+        if (n > 0 or scene is scenes.DEFAULT) and os.path.exists(os.path.expanduser("~/.demo-review")):
+            turn = REVIEW
         current["turn"] = turn
         current["busy"] = True
         if play(turn):

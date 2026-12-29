@@ -223,6 +223,13 @@ try {
       document.querySelector(selector).dispatchEvent(e)
       return {prevented: e.defaultPrevented, effect: dt.dropEffect}
     }, [selector, kind, names, png]), kind + " on " + selector)
+    // The dot that says something here is not sent: for files alone too
+    // (2026-12-26), whichever page they were dropped on.
+    const dot = agent => page.evaluate(agent => {
+      const mark = document.querySelector(`[data-draft-mark="${agent}"]`)
+      return !!mark && getComputedStyle(mark).display !== "none"
+    }, agent)
+    assert.equal(await dot(id), false)
     const rowA = `[data-drop-agent="${id}"]`, rowB = `[data-drop-agent="${other}"]`
 
     // One already in A's tray, from a visit before.
@@ -247,6 +254,9 @@ try {
     await page.waitForFunction(() => document.querySelectorAll("#composer [data-upload-entry]").length === 1)
     assert.deepEqual(await page.locator("#composer [data-drop-name]").evaluateAll(b => b.map(b => b.dataset.dropName)), names([1], "bee"))
     await until("B's tray", () => trayOf(other), names([1], "bee"))
+    await until("A's dot", () => dot(id), true)
+    await until("B's dot", () => dot(other), true)
+    await shot(page, "5-dots-" + tag)
     // A file let go anywhere else is nothing: not opened in the page's place.
     const off = await drag("body", "dragover", ["x.png"])
     assert.deepEqual(off, {prevented: true, effect: "none"})
@@ -258,12 +268,22 @@ try {
     // didn't switch"). In the app the row is in a pane of its own, and more
     // files dropped there come over the bus to this page; these land while
     // the box is still asking the tray.
+    const typing = () => page.evaluate(() => document.activeElement === document.querySelector("#composer textarea"))
+    await page.evaluate(() => document.activeElement?.blur())
     const depth = await page.evaluate(() => history.length)
     await drag(rowA, "drop", names([1]))
     await drag(rowA, "drop", names([2]))
     await page.waitForURL(site + "/agents/" + id)
     assert.equal(await page.evaluate(() => history.length), depth + 1)
     await page.waitForSelector(`#composer[data-agent="${id}"]`, {state: "attached"})
+    // The box has the keys, to say something about them (2026-12-28); not
+    // on a phone, where that puts a keyboard over the page.
+    if (touch) { await page.waitForTimeout(500); assert.equal(await typing(), false) }
+    else {
+      await until("the box with the keys", typing, true)
+      await page.keyboard.type("look at")
+      assert.equal(await page.locator("#composer textarea").inputValue(), "look at")
+    }
     await within(page.evaluate(([agent, names, png]) => {
       const bytes = Uint8Array.from(atob(png), c => c.charCodeAt(0))
       const files = names.map(n => new File([bytes], n, {type: "image/png"}))
@@ -272,7 +292,9 @@ try {
     await page.waitForTimeout(500)
     // More on its row, now open, and on the conversation itself.
     await drag(rowA, "drop", names([4]))
+    await page.evaluate(() => document.activeElement?.blur())
     await drag("[phx-drop-target]", "drop", names([5]))
+    await until("the box with the keys after a drop on the conversation", typing, true)
     const all = names([0, 1, 2, 3, 4, 5])
     const up = () => page.waitForFunction(n => {
       const t = [...document.querySelectorAll("#composer [data-upload-entry]")].filter(t => t.checkVisibility())
@@ -282,14 +304,17 @@ try {
     await shot(page, "5-accumulated-" + tag)
     assert.deepEqual(await trayOf(id), all)
     assert.deepEqual(await trayOf(other), names([1], "bee"))
-    // Kept across a reload too.
+    // Kept across a reload too. A later visit is only a visit.
     await open()
     await up()
+    assert.equal(await typing(), false)
     assert.deepEqual(await trayOf(id), all)
     await send("six " + tag)
     await delivered("six " + tag)
     assert.equal(await tiles(), 0)
     assert.deepEqual(await trayOf(id), [])
+    await until("A's dot gone", () => dot(id), false)
+    assert.equal(await dot(other), true)
     // B's box still holds only its own.
     await page.goto(site + "/agents/" + other)
     await page.waitForSelector("[data-phx-main].phx-connected", {state: "attached"})
@@ -297,6 +322,7 @@ try {
     await send("seven " + tag)
     await delivered("seven " + tag)
     assert.deepEqual(await trayOf(other), [])
+    await until("B's dot gone", () => dot(other), false)
 
     await context.close()
   }

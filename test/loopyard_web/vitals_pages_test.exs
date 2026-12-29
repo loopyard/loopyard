@@ -63,7 +63,7 @@ defmodule LoopyardWeb.VitalsPagesTest do
     end
 
     :sys.get_state(Loopyard.Vitals)
-    {:ok, page, _html} = live(conn, ~p"/machines/#{ctx.machine.id}")
+    {:ok, page, _html} = live(conn, ~p"/machines/#{ctx.machine.id}/cpu")
 
     # The cores are the CPU chart: no line for the sum.
     refute page |> element("#machine-cpu") |> render() =~ "<path"
@@ -99,7 +99,7 @@ defmodule LoopyardWeb.VitalsPagesTest do
 
   test "a machine's page draws its half hour and each agent's", %{conn: conn} = ctx do
     agent = agent(ctx, %{"name" => "crunch"})
-    {:ok, page, _html} = live(conn, ~p"/machines/#{ctx.machine.id}")
+    {:ok, page, _html} = live(conn, ~p"/machines/#{ctx.machine.id}/cpu")
     refute has_element?(page, "#machine-vitals")
 
     report(ctx, agent, %{"tree_cpu" => 30.0})
@@ -126,13 +126,15 @@ defmodule LoopyardWeb.VitalsPagesTest do
     # Paths, however many reports: one for the line and one for the area a run.
     assert cpu =~ "<path"
 
-    memory = page |> element("#machine-memory") |> render()
+    {:ok, mem_page, _html} = live(conn, ~p"/machines/#{ctx.machine.id}/memory")
+    memory = mem_page |> element("#machine-memory") |> render()
     assert memory =~ "8.0 GB"
     assert memory =~ "of 16 GB"
     assert memory =~ "480 MB"
     assert memory =~ "Free"
 
-    disk = page |> element("#machine-disk") |> render()
+    {:ok, disk_page, _html} = live(conn, ~p"/machines/#{ctx.machine.id}/disk")
+    disk = disk_page |> element("#machine-disk") |> render()
     assert disk =~ "600 GB"
     assert disk =~ "of 1 TB"
     assert disk =~ "400 GB"
@@ -147,17 +149,46 @@ defmodule LoopyardWeb.VitalsPagesTest do
     assert by_cpu =~ "12% of a core"
     assert by_cpu =~ "Everything else"
     assert by_cpu =~ "<polyline"
-    by_memory = page |> element("#users-memory") |> render()
+    by_memory = mem_page |> element("#users-memory") |> render()
     assert by_memory =~ "480 MB"
     assert by_memory =~ "4 processes"
-    assert has_element?(page, ~s|#users-memory a[href="/agents/#{agent.id}/process"]|)
+    assert has_element?(mem_page, ~s|#users-memory a[href="/agents/#{agent.id}/process"]|)
 
-    # The machine itself, as its runner said it.
+    # The machine itself, as its runner said it, over a row for each part.
+    {:ok, page, _html} = live(conn, ~p"/machines/#{ctx.machine.id}")
+
+    for {id, part, figure} <- [
+          {"to-cpu", "cpu", "15%"},
+          {"to-memory", "memory", "8.0 GB"},
+          {"to-disk", "disk", "600 GB"},
+          {"to-agents", "agents", "1"}
+        ] do
+      row = ~s|a[data-shell="push"][href="/machines/#{ctx.machine.id}/#{part}"]|
+      assert has_element?(page, "#machine-parts ##{id}", figure), id
+      assert has_element?(page, "#machine-parts #{row}"), part
+    end
+
     portrait = fn -> page |> element("#machine-portrait") |> render() end
     eventually(fn -> portrait.() =~ "1 running" end, "the agent running")
     assert portrait.() =~ "4 processes under them"
     assert portrait.() =~ "16 GB"
     assert portrait.() =~ "1 TB"
+
+    # Nothing is strained here; a maxed machine says so on the row itself.
+    refute page |> element("#machine-now") |> render() =~ "rose"
+
+    Loopyard.Vitals.record(ctx.machine.id, %{
+      "cpus" => 10,
+      "cpu" => 980.0,
+      "mem_total_kb" => 16_777_216,
+      "mem_used_kb" => 8_388_608,
+      "procs" => []
+    })
+
+    :sys.get_state(Loopyard.Vitals)
+    {:ok, maxed, _html} = live(conn, ~p"/machines/#{ctx.machine.id}")
+    assert maxed |> element("#machine-now li:first-child") |> render() =~ "rose"
+    refute maxed |> element("#machine-now li:nth-child(2)") |> render() =~ "rose"
   end
 
   test "wherever CPU and memory are shown, the disk is too",

@@ -294,7 +294,7 @@ defmodule Loopyard.LocalRunner do
       Loopyard.path("runner"),
       "--socket",
       Loopyard.RunnerLink.path()
-      | Enum.flat_map(paths(), &["--path", &1])
+      | Enum.flat_map(paths(), &["--path", &1]) ++ Loopyard.Demo.without()
     ]
 
     with {:ok, command, opts} <- command(flags) do

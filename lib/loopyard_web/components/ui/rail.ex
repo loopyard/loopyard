@@ -14,43 +14,19 @@ defmodule LoopyardWeb.UI.Rail do
   import LoopyardWeb.UI.Look
   import LoopyardWeb.UI.Graph
 
-  attr :me, :any, default: nil, doc: "the id of the person this page is for"
-  attr :people, :list, required: true, doc: "who has Loopyard open, and the agents each is on"
   attr :agents, :list, required: true
   attr :switcher, :boolean, default: false, doc: "a phone's page of agents, or the app's sidebar"
 
   @doc """
-  The column's foot, held to the bottom: a new agent, said in words and as
-  wide as the column, so it is found without looking; then anyone else here.
+  The column's foot, held to the bottom: a new agent, said in words, so it
+  is found without looking. Nothing else stands here: it lies over the last
+  rows. Who else has Loopyard open is on Home (`UI.Home.home_agents/1`).
   """
   def rail_foot(assigns) do
-    assigns =
-      assign(assigns,
-        others: Enum.reject(assigns.people, &(&1.id == assigns.me))
-      )
-
-    # The empty list has its own next step. Keep the app link and presence
-    # available there, without a second creation button.
+    # The empty list has its own next step. Keep the app link available
+    # there, without a second creation button.
     ~H"""
-    <div class="pointer-events-none sticky bottom-0 mt-auto bg-gradient-to-t from-brand-paper-shade from-60% to-transparent pb-[max(0.75rem,var(--safe-bottom))] pt-apart dark:from-brand-ink-raised">
-      <%!-- Anyone else here is named in full: a letter alone says nothing. --%>
-      <p
-        :if={@others != []}
-        id="people"
-        class="pointer-events-auto flex flex-wrap gap-minor px-mid pb-near"
-      >
-        <span
-          :for={%{name: name, agents: ids} <- @others}
-          title={name <> " · " <> looking_at(ids, @agents)}
-          class={[
-            "inline-flex h-7 max-w-24 items-center rounded-full px-near text-meta",
-            inset_class()
-          ]}
-        >
-          <span class="truncate">{name}</span>
-          <span class="sr-only">, {looking_at(ids, @agents)}</span>
-        </span>
-      </p>
+    <div class="rail-foot pointer-events-none sticky bottom-0 mt-auto bg-gradient-to-t from-brand-paper-shade from-60% to-transparent pb-[max(0.75rem,var(--safe-bottom))] pt-apart dark:from-brand-ink-raised">
       <div class="flex items-center gap-near pr-near">
         <a
           href="/app/here"
@@ -571,7 +547,7 @@ defmodule LoopyardWeb.UI.Rail do
           </span>
         </span>
       </span>
-      <%!-- Words in this agent's box not yet sent (a draft): a small dot in the
+      <%!-- Words or files in this agent's box not yet sent: a small dot in the
       voice colour, drawn by dictation.js from the drafts kept on this device. --%>
       <span
         data-draft-mark={@agent.id}
@@ -632,14 +608,6 @@ defmodule LoopyardWeb.UI.Rail do
       class={["h-5 w-8 flex-none", !@live && "opacity-60"]}
     />
     """
-  end
-
-  # "Ana · api, website": who, and the agents they have open.
-  defp looking_at(ids, agents) do
-    case agents |> Enum.filter(&(&1.id in ids)) |> Enum.map_join(", ", & &1.name) do
-      "" -> "Looking around"
-      names -> "On " <> names
-    end
   end
 
   attr :tone, :atom, required: true

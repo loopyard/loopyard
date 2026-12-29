@@ -17,7 +17,7 @@ defmodule LoopyardWeb.TurnLive do
 
   import LoopyardWeb.Chat
 
-  alias Loopyard.{Accounts, Agents, Ports}
+  alias Loopyard.{Accounts, Agents, People, Ports}
 
   @impl true
   def mount(%{"id" => id, "item" => key}, _session, socket) do
@@ -141,9 +141,10 @@ defmodule LoopyardWeb.TurnLive do
         page_title: socket.assigns.agent.name <> " · What happened"
       )
 
-  defp there(origin, ports) do
+  defp there(origin, ports, agent, person) do
     host = LoopyardWeb.PortsLive.host(origin)
-    if host in ["localhost", "127.0.0.1", "[::1]"], do: nil, else: {host, ports}
+    away = if host not in ["localhost", "127.0.0.1", "[::1]"], do: host
+    %{host: away, ports: ports, at: if(People.owner?(person), do: agent.machine_id)}
   end
 
   @impl true
@@ -191,7 +192,7 @@ defmodule LoopyardWeb.TurnLive do
         base={~p"/agents/#{@id}"}
         pictures={@pictures}
         accounts={@accounts}
-        there={there(@origin, @ports)}
+        there={there(@origin, @ports, @agent, @person)}
       >
         Nothing in this turn yet.
       </.items>

@@ -280,4 +280,60 @@ defmodule LoopyardWeb.ScreenPageTest do
       assert view |> element("#screen-line") |> render() |> text() =~ "asks for its own login"
     end
   end
+
+  describe "opened from a reply's vnc:// link" do
+    test "at a Mac that is known, Screen Sharing opens there at once", ctx do
+      attach(ctx, %{"screen" => "available"})
+      desk("192.168.1.20")
+      conn = from(ctx.conn, {192, 168, 1, 20}, @mac_ua)
+      {:ok, view, first} = live(conn, "/machines/#{ctx.mac.id}/screen?in=viewer")
+      # The page's own viewer never starts under it.
+      refute first =~ ~s(phx-hook="Screen")
+      assert view |> element("#screen-sharing-said") |> render() =~ "Screen Sharing on this Mac"
+
+      view |> element("#screen-in-page") |> render_click()
+      assert has_element?(view, ~s(#screen[phx-hook="Screen"]))
+      refute has_element?(view, "#screen-sharing")
+    end
+
+    test "at the machine it names, it says so rather than open a screen in itself", ctx do
+      viewer_machine(ctx.mac.id, %{
+        "seen_at" => "192.168.1.20",
+        "services" => %{"screen" => "available", "screen-viewer" => "available"}
+      })
+
+      conn = from(ctx.conn, {192, 168, 1, 20}, @mac_ua)
+      {:ok, view, _} = live(conn, "/machines/#{ctx.mac.id}/screen?in=viewer")
+      assert view |> element("#screen-sharing-said") |> render() =~ "You are at #{ctx.mac.name}"
+      refute has_element?(view, "#screen-in-page")
+    end
+
+    test "through the relay, the person picks which Mac, never the one shown", ctx do
+      attach(ctx, %{"screen" => "available", "screen-viewer" => "available"})
+      one = desk("10.0.0.5")
+
+      conn =
+        ctx.conn
+        |> from({127, 0, 0, 1}, @mac_ua <> " LoopyardShell/140")
+        |> LoopyardWeb.Relayed.mark()
+
+      {:ok, view, _} = live(conn, "/machines/#{ctx.mac.id}/screen?in=viewer")
+      assert has_element?(view, "#screen-on-#{one.id}")
+      refute has_element?(view, "#screen-on-#{ctx.mac.id}")
+      view |> element("#screen-on-#{one.id}") |> render_click()
+      assert view |> element("#screen-sharing-said") |> render() =~ one.name
+    end
+
+    test "a phone gets the page's own viewer, and a member is refused", ctx do
+      attach(ctx, %{"screen" => "available"})
+      conn = from(ctx.conn, {192, 168, 1, 50}, @iphone_ua)
+      {:ok, view, _} = live(conn, "/machines/#{ctx.mac.id}/screen?in=viewer")
+      assert has_element?(view, ~s(#screen[phx-hook="Screen"]))
+
+      member = Loopyard.TestSession.conn(build_conn(), "Morgan", "member")
+      {:ok, view, _} = live(member, "/machines/#{ctx.mac.id}/screen?in=viewer")
+      assert has_element?(view, "#screen-refused")
+      refute has_element?(view, "#screen-sharing")
+    end
+  end
 end

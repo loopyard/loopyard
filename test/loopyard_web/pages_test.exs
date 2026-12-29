@@ -775,6 +775,8 @@ defmodule LoopyardWeb.PagesTest do
     # Its own page: what it is, a way to open it on the host the page was
     # reached at, and whether anything answers, found by connecting through.
     {:ok, one, html} = live(conn, "/ports/#{listen}")
+    assert html =~ "www.example.com:#{listen}"
+    {:ok, details, html} = live(conn, "/ports/#{listen}/details")
     assert html =~ "Rails app" and html =~ "beam.smp"
 
     assert has_element?(
@@ -782,29 +784,33 @@ defmodule LoopyardWeb.PagesTest do
              ~s|a#open[href^="https://www.example.com:#{listen}/.loopyard/open?ticket="][target="_blank"]|
            )
 
-    # Open to anyone with the link, for a day, said while it is; then not.
-    one |> element("#anyone-on") |> render_click()
-    assert render(one) =~ "Anyone with the link can open it"
+    # Open to anyone with the link, for a day, said while it is; then not:
+    # on its Sharing page, and in that page's row.
+    assert has_element?(one, ~s|#port-parts a[data-shell="push"]|, "Only you")
+    {:ok, sharing, _html} = live(conn, "/ports/#{listen}/sharing")
+    sharing |> element("#anyone-on") |> render_click()
+    assert render(sharing) =~ "Anyone with the link can open it"
+    shows(one, "Anyone with the link")
     assert Loopyard.Ports.Grants.public?(listen)
     # Then the plain address is what is copied: it opens for anyone.
     assert has_element?(
-             one,
+             sharing,
              ~s|button[id$="-copy"][data-text="https://www.example.com:#{listen}"]|
            )
 
-    one |> element("#anyone-off") |> render_click()
+    sharing |> element("#anyone-off") |> render_click()
     refute Loopyard.Ports.Grants.public?(listen)
-    refute render(one) =~ "Anyone with the link can open it"
+    refute render(sharing) =~ "Anyone with the link can open it"
 
     # Stopping sharing ends the links already given.
     {:ok, ticket} =
-      one
+      sharing
       |> element("#browser-open")
       |> render()
       |> then(&Regex.run(~r/ticket=([^"&]+)/, &1, capture: :all_but_first))
       |> then(&{:ok, hd(&1)})
 
-    one |> element("#stop-sharing") |> render_click()
+    sharing |> element("#stop-sharing") |> render_click()
     assert {:error, :elsewhere} = Loopyard.Ports.Grants.redeem(ticket, listen)
 
     assert has_element?(one, ~s|#port a[href="/agents/#{agent.id}"]|, "shop")
@@ -820,8 +826,8 @@ defmodule LoopyardWeb.PagesTest do
 
     # Removed from its page: off the list, and still off when the runner
     # says its ports again; back when the agent registers it again.
-    one |> element("#remove") |> render_click()
-    assert_redirect(one, "/ports")
+    details |> element("#remove") |> render_click()
+    assert_redirect(details, "/ports")
     assert Loopyard.Ports.list() == []
     Loopyard.Ports.from_runner(ctx.machine.id, {:ports, LoopyardRunner.Ports.rows()})
     assert Loopyard.Ports.list() == []
@@ -869,7 +875,9 @@ defmodule LoopyardWeb.PagesTest do
            )
 
     {:ok, machine, _html} = live(conn, "/machines/#{ctx.machine.id}")
-    assert has_element?(machine, ~s|#machine-ports a[href="/ports/#{listen}"]|, "Rails app")
+    assert has_element?(machine, "#to-ports", "1 open")
+    {:ok, its_ports, _html} = live(conn, "/machines/#{ctx.machine.id}/ports")
+    assert has_element?(its_ports, ~s|#port-#{listen} a[href="/ports/#{listen}"]|, "Rails app")
     # A list in the column, not a grey box of buttons and sentences.
     refute render(element(page, "#side-ports")) =~ LoopyardWeb.UI.Look.box_class()
 
@@ -920,7 +928,7 @@ defmodule LoopyardWeb.PagesTest do
     refute html =~ "sk-ant-oat01"
 
     # Its own page: renamed there.
-    {:ok, page, _html} = live(conn, "/accounts/#{account.id}")
+    {:ok, page, _html} = live(conn, "/accounts/#{account.id}/settings")
     page |> element("#setting-name-page") |> render_click()
     page |> form("#rename-account", %{name: name <> "-2"}) |> render_submit()
     assert Accounts.get(account.id).name == name <> "-2"
@@ -1017,7 +1025,7 @@ defmodule LoopyardWeb.PagesTest do
       )
 
     on_exit(fn -> Accounts.remove(account.id) end)
-    {:ok, view, html} = live(conn, "/accounts/#{account.id}")
+    {:ok, view, html} = live(conn, "/accounts/#{account.id}/settings")
     # One box, and only the sign-in's.
     refute html =~ "account-token"
     view |> element("#setting-sign_in-page") |> render_click()
@@ -1727,27 +1735,15 @@ defmodule LoopyardWeb.PagesTest do
     assert sent["message"] =~ "Keep the hosts in iCloud Keychain."
   end
 
-  test "the column's foot: a new agent in words, the app in a browser, and anyone else here" do
-    render = fn people ->
-      render_component(&LoopyardWeb.UI.Rail.rail_foot/1,
-        me: "b1",
-        people: people,
-        agents: [%{id: "a1", name: "Atlas"}]
-      )
-    end
+  test "the column's foot: a new agent in words and the app in a browser, over the list and nothing more" do
+    foot =
+      render_component(&LoopyardWeb.UI.Rail.rail_foot/1, agents: [%{id: "a1", name: "Atlas"}])
 
-    brad = %{id: "b1", name: "Brad", agents: []}
-
-    # Only me, with an agent already in the list.
-    alone = render.([brad])
-    assert alone =~ ~s(id="rail-new-agent") and alone =~ "New agent"
-    assert alone =~ ~s(id="rail-app")
-    assert alone =~ ~r/id="rail-app"[^>]*browser-only/
-    refute alone =~ ~s(id="people")
-
-    with_pat = render.([brad, %{id: "p1", name: "Pat", agents: []}])
-    assert with_pat =~ "Pat"
-    refute with_pat =~ ">Brad<"
+    assert foot =~ ~s(id="rail-new-agent") and foot =~ "New agent"
+    assert foot =~ ~r/id="rail-app"[^>]*browser-only/
+    # Two things to press, and nothing said about anyone.
+    assert foot |> LazyHTML.from_fragment() |> LazyHTML.query("a") |> Enum.count() == 2
+    refute foot =~ "<p " or foot =~ "Atlas"
   end
 
   test "a question is answered from its card, a permission from its buttons",
@@ -1799,7 +1795,7 @@ defmodule LoopyardWeb.PagesTest do
     assert has_element?(view, "#asks button.relative.z-10[phx-value-answer=allow]")
     view |> element("#asks button[phx-value-answer=deny]") |> render_click()
     shows(view, "you said no")
-    assert render(view) =~ "Denied."
+    shows(view, "Denied.")
     refute has_element?(view, "#asks")
   end
 
@@ -1999,7 +1995,7 @@ defmodule LoopyardWeb.PagesTest do
     refute has_element?(adding, "#join-line")
 
     {:ok, page, html} =
-      live(get(member, "https://www.example.com:4040/machines/#{ctx.machine.id}"))
+      live(get(member, "https://www.example.com:4040/machines/#{ctx.machine.id}/settings"))
 
     refute html =~ "Make a new join line"
     refute html =~ "Remove machine"
@@ -2183,7 +2179,7 @@ defmodule LoopyardWeb.PagesTest do
     conn: conn
   } do
     {machine, _link} = joined("gone-#{System.unique_integer([:positive])}")
-    {:ok, page, _html} = live(conn, "/machines/#{machine.id}")
+    {:ok, page, _html} = live(conn, "/machines/#{machine.id}/settings")
 
     # A new page, opened at its top, where the notice is.
     {:ok, list, html} =
@@ -2214,7 +2210,7 @@ defmodule LoopyardWeb.PagesTest do
 
     on_exit(fn -> Agents.archive(agent.id) end)
 
-    {:ok, page, html} = live(conn, "/machines/#{ctx.machine.id}")
+    {:ok, page, html} = live(conn, "/machines/#{ctx.machine.id}/settings")
     assert html =~ "It is cut off at once. Its agent is stopped and archived."
 
     {:ok, _list, html} =
@@ -2439,7 +2435,9 @@ defmodule LoopyardWeb.PagesTest do
     # and starts an agent there.
     {:ok, page, _html} = live(conn, "/machines/#{machine.id}")
     assert page |> element("#machine-key") |> render() =~ "…#{tail}"
-    assert has_element?(page, "#start-here[href='/agents/new?machine=#{machine.id}']")
+    {:ok, its_agents, _html} = live(conn, "/machines/#{machine.id}/agents")
+    assert has_element?(its_agents, "#page-add[href='/agents/new?machine=#{machine.id}']")
+    {:ok, page, _html} = live(conn, "/machines/#{machine.id}/settings")
     page |> form("#rename-machine", %{name: "Studio B"}) |> render_submit()
     assert Machines.get(machine.id).name == "Studio B"
     # Said beside the button, where the person is, and in the title.
@@ -2539,7 +2537,7 @@ defmodule LoopyardWeb.PagesTest do
     on_exit(fn -> Machines.remove(machine.id) end)
 
     row = fn ->
-      {:ok, _view, html} = live(conn, "/machines/#{machine.id}")
+      {:ok, _view, html} = live(conn, "/machines/#{machine.id}/settings")
       html
     end
 
@@ -3177,7 +3175,7 @@ defmodule LoopyardWeb.PagesTest do
 
     # The machine's page: its memory over the half hour, and what is using
     # it, each agent linked to its process.
-    {:ok, page, _html} = live(conn, "/machines/#{ctx.machine.id}")
+    {:ok, page, _html} = live(conn, "/machines/#{ctx.machine.id}/memory")
     memory = page |> element("#machine-memory") |> render()
     assert memory =~ "8.0 GB"
     assert memory =~ "of 16 GB"
@@ -3186,19 +3184,18 @@ defmodule LoopyardWeb.PagesTest do
     assert users =~ "400 MB"
     assert users =~ "3 processes"
     assert has_element?(page, ~s|#users-memory a[href="/agents/#{agent.id}/process"]|)
-    assert has_element?(page, ~s|#machine-agent-#{agent.id} a[href="/accounts/#{ctx.a.id}"]|)
+    {:ok, its_agents, _html} = live(conn, "/machines/#{ctx.machine.id}/agents")
+    assert has_element?(its_agents, "#fleet-agent-#{agent.id}", ctx.a.name)
+    {:ok, page, _html} = live(conn, "/machines/#{ctx.machine.id}")
     assert page |> element("#machine-portrait") |> render() =~ "3 processes under them"
-    assert render(page) =~ "50 MB, Loopyard&#39;s own process"
+    {:ok, _settings, html} = live(conn, "/machines/#{ctx.machine.id}/settings")
+    assert html =~ "50 MB, Loopyard&#39;s own process"
 
     # The account's page lists its agents with what each spent.
-    {:ok, account, _html} = live(conn, "/accounts/#{ctx.a.id}")
-    agents = account |> element("#account-agent-#{agent.id}") |> render()
+    {:ok, account, _html} = live(conn, "/accounts/#{ctx.a.id}/agents")
+    agents = account |> element("#fleet-agent-#{agent.id}") |> render()
     assert agents =~ "$0.01"
-
-    assert has_element?(
-             account,
-             ~s|#account-agent-#{agent.id} a[href="/machines/#{ctx.machine.id}"]|
-           )
+    assert agents =~ ctx.machine.name
 
     # Beside the agent: under Inference, the account it is on, a row like
     # Model and Effort whose menu moves it to another account.

@@ -5,7 +5,7 @@ import "phoenix_html"
 import {commandPicker} from "./commands"
 import {Socket} from "phoenix"
 import {LiveSocket} from "phoenix_live_view"
-import {dictate, dictating, draftsChanged} from "./dictation"
+import {dictate, dictating, draftsChanged, filesWait} from "./dictation"
 import {keepListening, sharesMicrophone} from "hyperkit/elixir/priv/static/dictation.js"
 import {settle, fromServer, onMessage} from "hyperkit/elixir/priv/static/shell.js"
 import * as purchases from "hyperkit/elixir/priv/static/purchases.js"
@@ -568,6 +568,22 @@ const toAgent = (agent, files) => {
 // The agent the last drop opened, so more on its row before it is up
 // does not open it again.
 let went = {agent: null, at: 0}
+// Files dropped on an agent are followed by words about them: its message
+// box takes the keys as it comes up. Said where every page of the app can
+// read it, since in the app the row is in a pane of its own and the box in
+// another. For a moment only, and once: a visit later is only a visit.
+const NEXT = "loopyard:type-next"
+const typeNext = agent => {
+  try { localStorage.setItem(NEXT, JSON.stringify({agent, at: Date.now()})) } catch (_) {}
+}
+const typesNext = agent => {
+  try {
+    const next = JSON.parse(localStorage.getItem(NEXT) || "null")
+    if (next?.agent !== agent) return false
+    localStorage.removeItem(NEXT)
+    return Date.now() - next.at < 10000
+  } catch (_) { return false }
+}
 const dropRow = e => e.target.closest?.("[data-drop-agent]")
 const withFiles = e => [...(e.dataTransfer?.types || [])].includes("Files")
 // A file let go anywhere that does not take one is nothing: the browser,
@@ -612,7 +628,9 @@ addEventListener("drop", e => {
   Promise.resolve(kept).then(() => {
     const now = row.isConnected ? row : document.querySelector(`[data-drop-agent="${CSS.escape(agent)}"]`)
     // Dropped on another agent since: that one is where the page goes.
-    if (went.agent === agent) now?.click()
+    if (went.agent !== agent) return
+    typeNext(agent)
+    now?.click()
   })
 })
 // Files dropped on a row in the sidebar beside this page (above).
@@ -677,6 +695,8 @@ const tray = {
       })
       const kept = files.length && await write(s => s.put(files, agent)).catch(() => false)
       if (!kept) await write(s => s.delete(agent))
+      // Marked in the left column, as words not sent are.
+      filesWait(agent, !!kept)
     } catch (_) {}
   },
   async read(agent) {
@@ -732,6 +752,9 @@ Hooks.Composer = {
     const box = form.querySelector("textarea")
     const key = "draft:" + form.dataset.agent
     this.commands = commandPicker(this, form, box)
+    // Those the app's Attach sheet gave the server are marked too.
+    this.attached = () => filesWait(form.dataset.agent, !!form.querySelector('[id^="attached-"]'), "attached")
+    this.attached()
     // An empty box is one line, by its own CSS, and is not measured: iOS
     // counts the placeholder in what it measures, and a box measured while
     // the page was moving (the keys going) was left several lines tall.
@@ -893,6 +916,7 @@ Hooks.Composer = {
         this.leftOut(bad)
       })
       if (this.gone) return
+      this.arrived()
       // A message that was on its way when the page or the link went: sent
       // again with its stamp. If it went, the server says so and that is all.
       let pending = null
@@ -1026,6 +1050,11 @@ Hooks.Composer = {
       observer.observe(conversation, {childList: true, subtree: true})
       reconcile()
     }
+    const unecho = stamp => {
+      echoes.get(stamp)?.remove()
+      echoes.delete(stamp)
+    }
+    const newStamp = () => crypto.randomUUID ? crypto.randomUUID() : String(Date.now()) + Math.random()
     this.handleEvent("command_refused", () => {
       const pending = this.sending
       if (!pending?.command) return
@@ -1063,6 +1092,11 @@ Hooks.Composer = {
         if (i >= 0) this.held.splice(i, 1)
       }
       keep()
+      // One was pressed while this was on its way: once this answer has
+      // been dealt with, it goes.
+      if (this.following) setTimeout(() => {
+        if (!this.gone && this.following) form.requestSubmit()
+      })
     })
 
     box.addEventListener("paste", (e) => {
@@ -1087,19 +1121,38 @@ Hooks.Composer = {
       e.preventDefault()
       e.stopPropagation()
       target.classList.remove("phx-drop-target-active")
-      this.give(files)
+      take(files)
     }
     addEventListener("drop", this.dropped, true)
     // Files dropped on this agent in the left column while it is open (before,
     // they went into its tray, and the box starts from that).
-    const take = files => { this.give(files); box.focus() }
+    // The keys go to the box, after what it already says. `window.focus`
+    // is for the app: this page, of the several in its window, has them.
+    const type = () => {
+      window.focus()
+      box.focus({preventScroll: true})
+      box.setSelectionRange(box.value.length, box.value.length)
+    }
+    const take = files => { this.give(files); type() }
     form.addEventListener("loopyard:files", e => take(e.detail))
+    // Come here by a drop on its row: done once the page is joined
+    // (`fresh`). A box that took the keys while LiveView was still putting
+    // the page together broke its patch, and the file input with it: the
+    // files stayed in the tray and never came up. Not where it brings up a
+    // keyboard over the page.
+    this.arrived = () => {
+      if (typesNext(form.dataset.agent) && matchMedia("(pointer: fine)").matches) type()
+    }
 
     // A tap anywhere else puts the keys away, as a click elsewhere does
     // with a mouse (a touch screen leaves the box in focus). A tap here; a
     // drag only when it reads back (below).
     let from = null
-    this.down = e => { from = [e.clientX, e.clientY] }
+    this.down = e => {
+      from = [e.clientX, e.clientY]
+      // Off to another page, perhaps: a message waiting for its last words goes first.
+      if (!form.contains(e.target)) this.settling?.go()
+    }
     this.up = e => {
       const tap = from && Math.hypot(e.clientX - from[0], e.clientY - from[1]) < 10
       from = null
@@ -1134,7 +1187,11 @@ Hooks.Composer = {
     })
 
     // Typing again takes back a send that was waiting for the connection.
-    box.addEventListener("input", () => this.owe(false))
+    box.addEventListener("input", () => { this.owe(false); this.follows(false) })
+    // A key pressed while the last words are waited for is the next message's.
+    box.addEventListener("beforeinput", () => this.settling?.go())
+    this.hid = () => { if (document.hidden) this.settling?.go() }
+    document.addEventListener("visibilitychange", this.hid)
 
     // The microphone beside Send, where an engine can hear (dictation.js).
     this.dictation = dictate({
@@ -1154,7 +1211,9 @@ Hooks.Composer = {
         // next one, which has them).
         if (this.gone) return
         size()
-        this.owe(false)
+        // Words still coming join a message on its way out. They take back
+        // no send that waits for the connection: only typing does.
+        if (this.settling) echo({stamp: this.settling.stamp, text: box.value})
         try { localStorage.setItem(key, box.value) } catch (_) {}
         draftsChanged()
       }
@@ -1163,28 +1222,37 @@ Hooks.Composer = {
     form.addEventListener("submit", (e) => {
       // The last words said are still being turned into text when Send is
       // pressed (the engine hears a moment behind the voice): what was said
-      // before the press goes with this message, not the next. The send
-      // waits for the engine, then goes as it would have (never for long,
-      // and not at all when it has caught up). A second press meanwhile is
-      // the same send.
-      if (this.settling) {
-        e.preventDefault()
-        e.stopImmediatePropagation()
-        return
-      }
-      if (!this.sending) {
-        const caught = this.dictation?.settle?.()
+      // before the press goes with this message, not the next. The message
+      // is shown as sent at once, the box looks empty, and the last words
+      // join it there; it goes when the engine has caught up, or in a
+      // second whatever it hears. Waited for once: asked again as it went,
+      // in a noisy room or with someone still talking, it never went (Brad,
+      // 2026-12-26). Another press, a key, or leaving sends it right then.
+      // (That press carries it: a form asked to submit while it submits
+      // does nothing.)
+      const settled = this.settling || this.settled
+      this.settling = this.settled = null
+      form.removeAttribute("data-settling")
+      if (!settled && !this.sending && !this.retry && window.liveSocket.isConnected()) {
+        const caught = this.dictation?.settle?.(1000)
         if (caught) {
           e.preventDefault()
           e.stopImmediatePropagation()
-          this.settling = true
-          form.setAttribute("data-settling", "")
           const submitter = e.submitter
-          caught.finally(() => {
-            this.settling = false
-            form.removeAttribute("data-settling")
-            if (!this.gone) form.requestSubmit(submitter?.isConnected ? submitter : undefined)
-          })
+          const settling = this.settling = {
+            stamp: newStamp(),
+            go: () => {
+              if (this.settling !== settling) return
+              this.settling = null
+              form.removeAttribute("data-settling")
+              if (this.gone) return
+              this.settled = settling
+              form.requestSubmit(submitter?.isConnected ? submitter : undefined)
+            }
+          }
+          form.setAttribute("data-settling", "")
+          echo({stamp: settling.stamp, text: box.value})
+          caught.finally(settling.go)
           return
         }
       }
@@ -1192,19 +1260,25 @@ Hooks.Composer = {
       if (!window.liveSocket.isConnected()) {
         e.preventDefault()
         e.stopImmediatePropagation()
+        if (settled) unecho(settled.stamp)
         this.owe(box.value.trim() !== "")
         return
       }
+      // One at a time: pressed while the one before is on its way, this one
+      // follows it (`sent`). Ignored, a press on a slow link did nothing.
       if (this.sending != null) {
         e.preventDefault()
         e.stopImmediatePropagation()
+        if (settled) unecho(settled.stamp)
+        this.follows(box.value.trim() !== "")
         return
       }
       this.owe(false)
+      this.follows(false)
       const retry = this.retry
       this.retry = null
       this.sending = retry || {
-        stamp: crypto.randomUUID ? crypto.randomUUID() : String(Date.now()) + Math.random(),
+        stamp: settled?.stamp || newStamp(),
         text: box.value,
         command: this.commands.match()
       }
@@ -1221,7 +1295,7 @@ Hooks.Composer = {
       }
     }, true)
   },
-  updated() { this.commands.updated() },
+  updated() { this.commands.updated(); this.attached() },
   destroyed() {
     this.gone = true
     this.commands.close()
@@ -1230,6 +1304,7 @@ Hooks.Composer = {
     removeEventListener("pointerup", this.up)
     removeEventListener("touchstart", this.touchStart)
     removeEventListener("touchmove", this.touchMove)
+    document.removeEventListener("visibilitychange", this.hid)
     this.clearEchoes()
     document.getElementById("outgoing")?.removeEventListener("click", this.stalledClick)
     clearInterval(this.watch)
@@ -1239,6 +1314,11 @@ Hooks.Composer = {
   owe(on) {
     this.owed = on
     const word = this.el.querySelector("[data-owed]")
+    if (word) word.hidden = !on
+  },
+  follows(on) {
+    this.following = on
+    const word = this.el.querySelector("[data-follows]")
     if (word) word.hidden = !on
   },
   // The link went with a message on its way: it is owed, and sent again on

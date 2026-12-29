@@ -1,25 +1,27 @@
 defmodule LoopyardWeb.RemoteSubscriptionLive do
   @moduledoc """
-  Remote access, sold: working on this Loopyard from anywhere. Each person
-  subscribes for themselves (their Apple Account), and it covers them on
-  all their devices and their other Loopyard servers.
+  Loopyard Pro, sold: working on this Loopyard from anywhere. It belongs to
+  this Loopyard, so one person subscribes (with their Apple Account) and
+  everyone who uses it is covered. "Pro" is said where money is; the
+  feature is still remote access.
 
   Remote access goes on here when Loopyard's relay has no place for this
-  Loopyard (`LoopyardWeb.RemoteLive`), a person arriving through the relay
-  who is not covered is brought here (`LoopyardWeb.RemoteGate`), and
+  Loopyard (`LoopyardWeb.RemoteLive`), someone arriving through the relay
+  while it has none is brought here (`LoopyardWeb.RemoteGate`), and
   anyone may open it to subscribe. It takes the whole page to say what
   it is before the plans.
 
   The plans are the App Store's, in its own words (`LoopyardWeb.RemoteStore`):
   bought in the app, through the system's sheet; a browser is told so and
-  shown the way to the app. Once the shop says the person is covered,
+  shown the way to the app. Once the shop says this Loopyard is covered,
   remote access is turned on if it was not (by an owner), and the page
   goes back to Remote access.
   """
   use LoopyardWeb, :live_view
 
   alias Loopyard.{People, Remote}
-  alias LoopyardWeb.{RemoteGate, RemoteLive, RemoteStore}
+  alias Loopyard.Remote.Shop
+  alias LoopyardWeb.{RemoteLive, RemoteStore}
 
   @impl true
   def mount(_params, _session, socket) do
@@ -28,18 +30,18 @@ defmodule LoopyardWeb.RemoteSubscriptionLive do
 
     socket =
       socket
-      |> assign(page_title: "Remote access", name: Flow.name())
+      |> assign(page_title: "Loopyard Pro", name: Flow.name())
       |> assign(owner?: People.owner?(person))
       |> assign(app: LoopyardWeb.Shell.app?(socket))
       # Brought here by the gate: away, and not covered.
-      |> assign(away?: LoopyardWeb.Remote.relayed?(socket) and not RemoteGate.covered?(person))
+      |> assign(away?: LoopyardWeb.Remote.relayed?(socket) and not Shop.covered?())
       |> RemoteStore.init()
       # The plan chosen, the system's sheet open, and how a purchase that
       # gave no receipt ended.
       |> assign(chosen: nil, buying: nil, bought: nil)
 
-    # Already theirs: nothing to sell.
-    if RemoteStore.yours?(person),
+    # It has it already: nothing to sell.
+    if Shop.runs?(),
       do: {:ok, push_navigate(socket, to: ~p"/remote")},
       else: {:ok, socket}
   end
@@ -48,7 +50,7 @@ defmodule LoopyardWeb.RemoteSubscriptionLive do
   def handle_info({:shop, {:ok, %{place: place}} = said}, socket) when place != nil do
     socket = RemoteStore.heard(socket, said)
 
-    if RemoteStore.yours?(socket.assigns.person) do
+    if Shop.runs?() do
       # Covered: on, if it was not already and this is an owner, and back
       # to Remote access.
       if socket.assigns.owner? and Remote.config() == nil do
@@ -149,13 +151,13 @@ defmodule LoopyardWeb.RemoteSubscriptionLive do
             id="subscribe-away"
             class={["pb-mid text-body md:text-center", soft_class()]}
           >
-            You are away from {@name}'s network. To use it from here, subscribe.
+            You are away from {@name}'s network. Using it from here needs Loopyard Pro.
           </p>
           <h1 id="subscribe-head" class="text-display font-semibold tracking-tight md:text-center">
             Code with your agents from anywhere
           </h1>
           <p class={["pt-near text-lead md:text-center", soft_class()]}>
-            Subscribe, and the Loopyard app connects to {@name} from any network.
+            Loopyard Pro connects the Loopyard app to {@name} from any network, for everyone who uses it.
           </p>
 
           <%!-- The store, where there is one (the app). Draws nothing. --%>
@@ -211,7 +213,7 @@ defmodule LoopyardWeb.RemoteSubscriptionLive do
               Loopyard: the shop's reason, and the system's page for it. --%>
               <div :if={@said && @receipts != []} class="space-y-mid">
                 <p id="subscribe-said">
-                  {@said.reason || "Your subscription does not cover #{@name}."}
+                  {@said.reason || "Your Loopyard Pro does not cover #{@name}."}
                 </p>
                 <.button id="subscribe-manage" phx-click="manage">Manage subscription</.button>
               </div>
@@ -283,7 +285,7 @@ defmodule LoopyardWeb.RemoteSubscriptionLive do
             Mobile data, a hotel's Wi-Fi, an office.
           </.good>
           <.good icon={:phone} title="All your devices">
-            Every phone, tablet and Mac you use Loopyard on.
+            Every phone, tablet and Mac, and the machines agents run on.
           </.good>
           <.good icon={:plug} title="Nothing to set up">
             No router settings, no ports to open.
@@ -291,8 +293,8 @@ defmodule LoopyardWeb.RemoteSubscriptionLive do
           <.good icon={:lock} title="Private">
             Loopyard carries what you do, sealed, and cannot read it.
           </.good>
-          <.good icon={:key} title="Yours">
-            It covers you on your other Loopyard servers too. Everyone else on {@name} subscribes for themselves.
+          <.good icon={:key} title="One for everyone">
+            One subscription covers everyone who uses {@name}. Nobody else pays.
           </.good>
           <.good icon={:check} title="Cancel any time">
             In your App Store account.

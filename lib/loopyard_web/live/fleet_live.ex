@@ -4,6 +4,10 @@ defmodule LoopyardWeb.FleetLive do
   status, account, model and the Claude process behind it; every account with
   its limits; every machine. It keeps itself current, and every row opens the
   thing it is about at that thing's own address.
+
+  The same page is one machine's agents (`/machines/:id/agents`) and one
+  account's (`/accounts/:id/agents`): only those, their own spend, said in
+  the title, with the way to them all.
   """
   use LoopyardWeb, :live_view
 
@@ -16,7 +20,7 @@ defmodule LoopyardWeb.FleetLive do
   @settle 250
 
   @impl true
-  def mount(_params, _session, socket) do
+  def mount(params, _session, socket) do
     if connected?(socket) do
       Agents.subscribe()
       Accounts.subscribe()
@@ -24,21 +28,81 @@ defmodule LoopyardWeb.FleetLive do
       Process.send_after(self(), :tick, @every)
     end
 
-    {:ok, socket |> assign(due: false) |> look()}
+    {:ok, socket |> assign(due: false, of: params["id"]) |> look()}
   end
 
   defp look(socket) do
-    fleet = Fleet.snapshot()
-    assign(socket, fleet: fleet, due: false, page_title: title(fleet.agents))
+    all = Fleet.snapshot()
+
+    case scope(socket.assigns.live_action, socket.assigns.of, all) do
+      :gone ->
+        # Removed, or never there: the list it would be in.
+        push_navigate(socket,
+          to: if(socket.assigns.live_action == :account, do: ~p"/inference", else: ~p"/machines")
+        )
+
+      scope ->
+        fleet = if scope, do: Fleet.only(all, scope.keep?), else: all
+
+        assign(socket,
+          fleet: fleet,
+          all: length(all.agents),
+          scope: scope,
+          due: false,
+          page_title: title(fleet.agents, scope)
+        )
+    end
   end
 
+  # What the page is kept to: a machine's agents, an account's, or nothing.
+  defp scope(:machine, id, all) do
+    case Enum.find(all.machines, &(&1.machine.id == id)) do
+      nil ->
+        :gone
+
+      %{machine: machine} ->
+        %{
+          name: machine.name,
+          whose: "this machine's",
+          back: ~p"/machines/#{id}",
+          new: ~p"/agents/new?machine=#{id}",
+          active: :machines,
+          keep?: &(&1.agent.machine_id == id)
+        }
+    end
+  end
+
+  defp scope(:account, id, all) do
+    case Enum.find(all.accounts, &(&1.account.id == id)) do
+      nil ->
+        :gone
+
+      %{account: account} ->
+        %{
+          name: account.name,
+          whose: "this account's",
+          back: ~p"/accounts/#{id}",
+          new: ~p"/agents/new",
+          active: :accounts,
+          keep?: &(&1.agent.account_id == id)
+        }
+    end
+  end
+
+  defp scope(_action, _id, _all), do: nil
+
+  defp titled(nil), do: "Agents"
+  defp titled(scope), do: "Agents on #{scope.name}"
+
   # What a tab left in the background says about the fleet.
-  defp title(agents) do
+  defp title(agents, scope) do
+    heading = titled(scope)
+
     case {waiting(agents), working(agents)} do
-      {0, 0} -> "Agents"
-      {0, n} -> "Agents · #{n} working"
-      {1, _} -> "Agents · 1 needs you"
-      {n, _} -> "Agents · #{n} need you"
+      {0, 0} -> heading
+      {0, n} -> "#{heading} · #{n} working"
+      {1, _} -> "#{heading} · 1 needs you"
+      {n, _} -> "#{heading} · #{n} need you"
     end
   end
 
@@ -69,19 +133,32 @@ defmodule LoopyardWeb.FleetLive do
     ~H"""
     <.shell
       panes={assigns[:panes] == true}
-      active={:fleet}
+      active={if @scope, do: @scope.active, else: :fleet}
       socket={@socket}
       me={assigns[:person]}
       flash={@flash}
-      title="Agents"
-      tabs
-      add={~p"/agents/new"}
+      title={titled(@scope)}
+      tabs={!@scope}
+      back={@scope && @scope.back}
+      back_label={@scope && @scope.name}
+      add={if @scope, do: @scope.new, else: ~p"/agents/new"}
       add_label="New agent"
     >
+      <:sub :if={@scope}>
+        <.scope
+          to={~p"/activity"}
+          shown={@scope.whose}
+          all={if @all == 1, do: "every agent", else: "all #{@all} agents"}
+        />
+      </:sub>
       <LoopyardWeb.UI.Home.agents_day :if={@fleet.agents != []} fleet={@fleet} />
 
       <div id="fleet-agents">
-        <.empty :if={@fleet.agents == []} id="fleet-empty" title="No agents yet">
+        <.empty
+          :if={@fleet.agents == []}
+          id="fleet-empty"
+          title={if @scope, do: "None here yet", else: "No agents yet"}
+        >
           {if @fleet.accounts == [],
             do: "Connect an account to start your first agent.",
             else: "Start an agent to see its activity here."}
@@ -91,7 +168,11 @@ defmodule LoopyardWeb.FleetLive do
             </.link>
           </:action>
           <:action :if={@fleet.accounts != []}>
-            <.link navigate={~p"/agents/new"} data-shell="sheet" class={button_class()}>
+            <.link
+              navigate={if @scope, do: @scope.new, else: ~p"/agents/new"}
+              data-shell="sheet"
+              class={button_class()}
+            >
               New agent
             </.link>
           </:action>
@@ -101,12 +182,12 @@ defmodule LoopyardWeb.FleetLive do
           rows={@fleet.agents}
           prefix="fleet-agent-"
           at={@fleet.at}
-          accounts={@fleet.accounts}
-          machines={@fleet.machines}
+          accounts={if @live_action == :account, do: [], else: @fleet.accounts}
+          machines={if @live_action == :machine, do: [], else: @fleet.machines}
         />
       </div>
       <%!-- What every agent may do without asking: theirs, so here. --%>
-      <.rows class="mt-apart max-w-2xl">
+      <.rows :if={!@scope} class="mt-apart max-w-2xl">
         <.destination
           id="fleet-permissions"
           navigate={~p"/permissions"}

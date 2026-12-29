@@ -5,6 +5,8 @@
 # up. `rollback` does the same by hand.
 #
 #   bin/live deploy [FILE]   put FILE (default dist/loopyard-macos-arm64) on :4040
+#   bin/live deploy --restart [FILE]   the same, without asking the server to
+#                            take it as it runs: it is stopped and started
 #   bin/live rollback        put the build before this one back
 #   bin/live status          what is running, what keeps it, and the builds kept
 #
@@ -201,6 +203,8 @@ prune() {
 
 case "${1:-}" in
   deploy)
+    restart=no
+    if [ "${2:-}" = --restart ]; then restart=yes; shift; fi
     file="${2:-dist/loopyard-macos-arm64}"
     [ -f "$file" ] || fail "No build at $file. Make one: MIX_ENV=prod mix package"
     through_agent
@@ -221,7 +225,7 @@ case "${1:-}" in
     was=$(current)
     say "Deploying $name to :$PORT (now: ${was:-nothing})."
     took=0
-    take "$name" || took=$?
+    if [ "$restart" = yes ]; then took=10; else take "$name" || took=$?; fi
 
     case "$took" in
       0) ;;
@@ -292,6 +296,6 @@ case "${1:-}" in
     ;;
 
   *)
-    fail "usage: $(basename "$0") deploy [FILE] | rollback | status"
+    fail "usage: $(basename "$0") deploy [--restart] [FILE] | rollback | status"
     ;;
 esac

@@ -1,18 +1,20 @@
-# The public demo of Loopyard, for people (and App Review) to try the apps
-# against. Made-up work, a scripted stand-in for Claude, no tokens, no
-# password. It stops when idle and starts fresh each time.
-app = "loopyard-demo"
+# The Loopyard Apple's App Review tries the apps against, and nobody else is
+# told of. Made-up work, a scripted stand-in for Claude, no tokens, no
+# password. It starts fresh each time.
+app = "ly-b4d37f37dcd9bd390d"
 primary_region = "sjc"
 kill_signal = "SIGTERM"
 
 [http_service]
   internal_port = 8080
   force_https = true
-  auto_stop_machines = "stop"
+  # On all the time while Apple may look at it: a reviewer who meets a server
+  # still waking, or one that forgot them, thinks the app is broken.
+  auto_stop_machines = "off"
   auto_start_machines = true
-  min_machines_running = 0
+  min_machines_running = 1
 
 [[vm]]
-  memory = "1gb"
+  memory = "2gb"
   cpu_kind = "shared"
-  cpus = 1
+  cpus = 2
