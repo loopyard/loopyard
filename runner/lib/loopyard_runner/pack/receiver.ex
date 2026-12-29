@@ -308,8 +308,9 @@ defmodule LoopyardRunner.Pack.Receiver do
     path = Path.join(s.temp, name)
 
     # From an earlier try, and one file with the one it came from
-    # (`seeded/4`): writing to it here would change that one.
-    if s.seeds != [] and match?({:ok, %{links: n}} when n > 1, File.lstat(path)),
+    # (`seeded/4`): writing to it here would change that one. Whatever this
+    # try is put together from: that one may have been for another place.
+    if match?({:ok, %{links: n}} when n > 1, File.lstat(path)),
       do: File.rm(path)
 
     case s.driver.lstat(path) do
