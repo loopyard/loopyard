@@ -36,6 +36,7 @@ defmodule LoopyardWeb.AgentLive do
           Agents.subscribe(id)
           Accounts.subscribe()
           Ports.subscribe()
+          Loopyard.Moves.Sources.subscribe()
 
           # With no left column to say so, the page itself says who is here.
           if socket.assigns.live_action == :chat and socket.assigns[:person],
@@ -242,6 +243,13 @@ defmodule LoopyardWeb.AgentLive do
 
   defp at(_params), do: nil
 
+  # Only one of its own.
+  defp source(socket, id, what) do
+    if Enum.any?(socket.assigns.sources, &(&1["id"] == id)),
+      do: act(socket, apply(Loopyard.Moves.Sources, what, [id])),
+      else: {:noreply, socket}
+  end
+
   defp summary(socket, view) do
     {agent, effort_now} = for_session(view)
 
@@ -257,6 +265,8 @@ defmodule LoopyardWeb.AgentLive do
       proposals: Enum.map(view[:proposals] || [], &proposal_expiry/1),
       # A move to another machine, as it happens (`Loopyard.Moves`).
       move: view[:move],
+      # What an earlier move left where the agent was, until it is removed.
+      sources: Loopyard.Moves.Sources.for_agent(agent.id),
       spent: view.spent,
       # A window left open says what its agent is doing in its tab.
       page_title: "#{view.agent.name} · #{view.status |> status_words() |> elem(0)}"
@@ -366,6 +376,9 @@ defmodule LoopyardWeb.AgentLive do
   def handle_info({:agent_archived, _id}, socket), do: {:noreply, leave(socket)}
 
   # What the Attach sheet kept for this person's next message.
+  def handle_info(:sources, socket),
+    do: {:noreply, assign(socket, sources: Loopyard.Moves.Sources.for_agent(socket.assigns.id))}
+
   def handle_info({:attached, _id}, socket),
     do:
       {:noreply,
@@ -674,6 +687,9 @@ defmodule LoopyardWeb.AgentLive do
 
   def handle_event("move_hurry", _params, socket),
     do: act(socket, Agents.move_hurry(socket.assigns.id))
+
+  def handle_event("source_keep", %{"source" => id}, socket), do: source(socket, id, :keep)
+  def handle_event("source_remove", %{"source" => id}, socket), do: source(socket, id, :remove)
 
   def handle_event("move_seen", _params, socket),
     do: act(socket, Agents.move_seen(socket.assigns.id))
@@ -998,6 +1014,7 @@ defmodule LoopyardWeb.AgentLive do
         model_now={@model_now}
         effort_now={@effort_now}
         going={@going}
+        sources={@sources}
         spent={@spent}
         links={@links}
         ports={@ports}
@@ -1040,6 +1057,7 @@ defmodule LoopyardWeb.AgentLive do
         model_now={@model_now}
         effort_now={@effort_now}
         going={@going}
+        sources={@sources}
         spent={@spent}
         links={@links}
         ports={@ports}
@@ -1073,6 +1091,7 @@ defmodule LoopyardWeb.AgentLive do
         model_now={@model_now}
         effort_now={@effort_now}
         going={@going}
+        sources={@sources}
         spent={@spent}
         links={@links}
         ports={@ports}
@@ -1242,6 +1261,7 @@ defmodule LoopyardWeb.AgentLive do
           model_now={@model_now}
           effort_now={@effort_now}
           going={@going}
+          sources={@sources}
           spent={@spent}
           links={@links}
           ports={@ports}
@@ -1314,7 +1334,7 @@ defmodule LoopyardWeb.AgentLive do
         <%!-- A move to another machine, its steps as they happen: over the
         box, where what the agent is doing is looked for. --%>
         <div :if={assigns[:move]} class="chat-column pb-near">
-          <LoopyardWeb.MoveParts.move_steps move={@move} />
+          <LoopyardWeb.MoveParts.move_steps move={@move} sources={@sources} />
         </div>
         <.asks :if={assigns[:asks] not in [nil, []] and not @alone} asks={@asks} id={@id} />
         <%!-- What Claude waits on the person to allow takes the box's place
@@ -2057,6 +2077,7 @@ defmodule LoopyardWeb.AgentLive do
   attr :model_now, :string, default: nil
   attr :effort_now, :string, default: nil
   attr :going, :list, default: []
+  attr :sources, :list, default: [], doc: "what its moves left on other machines"
   attr :spent, :list, default: []
   attr :links, :map, default: %{}
   attr :ports, :list, default: []
@@ -2211,6 +2232,17 @@ defmodule LoopyardWeb.AgentLive do
           container: {:div, class: "pt-apart empty:hidden"}
         )}
       </div>
+      <%!-- What a move left on the machine it came from. --%>
+      <.panel_group
+        :if={@sources != [] and @view in ~w(both machine)}
+        id={"sources-" <> @at}
+        label="Left behind"
+        class="pt-apart"
+      >
+        <ul class="col-span-full space-y-mid px-mid">
+          <LoopyardWeb.MoveParts.source :for={source <- @sources} source={source} at={@at} />
+        </ul>
+      </.panel_group>
       <%!-- What it draws on: the account, named on the group's line, opens
       every account, where the agent is moved. Beside the conversation on a
       wide screen; in the panel only where there is no right column. --%>

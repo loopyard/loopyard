@@ -11,8 +11,13 @@ defmodule LoopyardWeb.MoveParts do
   import LoopyardWeb.UI.Look
   import LoopyardWeb.UI.Display, only: [line_icon: 1]
 
+  alias Loopyard.Moves
+  alias Loopyard.Moves.Sources
+  alias LoopyardWeb.UI.Words
+
   attr :move, :map, required: true, doc: "as `Loopyard.Agents.view/1` gives it (`move`)"
   attr :id, :string, default: "move-steps"
+  attr :sources, :list, default: [], doc: "what the agent left (`Loopyard.Moves.Sources`)"
 
   @doc """
   The steps of a move, numbered, one line each: done ones ticked with how
@@ -32,9 +37,16 @@ defmodule LoopyardWeb.MoveParts do
         {@move.from_name}, <span class="literal">{@move.from_path}</span>
         to {@move.to_name}, <span class="literal">{@move.to_path}</span>
       </p>
-      <p :if={@move[:waiting]} id="move-waiting" role="status" class="pt-mid text-body">
-        {@move[:waiting]}
-      </p>
+      <%!-- What it is at now, and how far all of it is. --%>
+      <div :if={@move[:line]} class="pt-mid">
+        <p id="move-line" data-stage={@move[:stage]} role="status" class="text-body">
+          {@move[:line]}
+          <span :if={@move[:until]}>
+            If not {Words.until(div(@move[:until], 1000))}, everything is put back.
+          </span>
+        </p>
+        <.how_far :if={@move[:all]} all={@move[:all]} rate={@move[:rate]} left_ms={@move[:left_ms]} />
+      </div>
       <ol class="space-y-near pt-mid">
         <li
           :for={step <- @move.steps}
@@ -75,9 +87,10 @@ defmodule LoopyardWeb.MoveParts do
       >
         {elem(@move.outcome, 1)}
       </p>
-      <p :if={@move[:cancelling]} class={["pt-mid text-meta", quiet_class()]}>
-        Cancelling: what was sent is being taken away again.
-      </p>
+      <%!-- What is kept where it came from, and until when. --%>
+      <ul :if={@move.outcome == :done and @sources != []} class="space-y-mid pt-mid">
+        <.source :for={source <- @sources} source={source} at="move" />
+      </ul>
       <%!-- The one thing to press and the one that undoes are far apart. --%>
       <div :if={@move.outcome == :going} class="flex items-center justify-between gap-major pt-mid">
         <button
@@ -114,12 +127,106 @@ defmodule LoopyardWeb.MoveParts do
     """
   end
 
+  attr :all, :map, required: true, doc: "`bytes` of `of`, `files` of `of_files`"
+  attr :rate, :integer, default: 0
+  attr :left_ms, :integer, default: nil
+
+  @doc "How far all of a move is: a bar, and the same in figures, with how fast it goes now."
+  def how_far(assigns) do
+    share = min(assigns.all["bytes"] / max(assigns.all["of"], 1), 1)
+    assigns = assign(assigns, pct: Float.round(share * 100.0, 1))
+
+    ~H"""
+    <div class="pt-near">
+      <span
+        role="progressbar"
+        aria-label="How much of it is there"
+        aria-valuenow={round(@pct)}
+        aria-valuemin="0"
+        aria-valuemax="100"
+        class="block h-1.5 w-full overflow-hidden rounded-full bg-black/10 dark:bg-white/15"
+      >
+        <span class={["block h-full rounded-full", lamp_class(:good)]} style={"width: #{@pct}%"}></span>
+      </span>
+      <p data-how-far class={["pt-minor text-meta tabular-nums", quiet_class()]}>
+        {how_far_words(@all, @rate, @left_ms)}
+      </p>
+    </div>
+    """
+  end
+
+  @doc "How far a move is, in words: `40 MB of 200 MB, 12 of 300 files, 8 MB a second, about 20 s left`."
+  def how_far_words(all, rate, left_ms) do
+    [
+      "#{Moves.size(all["bytes"])} of #{Moves.size(all["of"])}",
+      "#{all["files"]} of #{all["of_files"]} files",
+      if(is_integer(rate) and rate > 0, do: "#{Moves.size(rate)} a second"),
+      if(is_integer(left_ms), do: "about #{span(max(left_ms, 1_000))} left")
+    ]
+    |> Enum.reject(&is_nil/1)
+    |> Enum.join(", ")
+  end
+
+  attr :source, :map, required: true, doc: "an entry of `Loopyard.Moves.Sources.list/0`"
+  attr :at, :string, required: true, doc: "where on the page, for its ids"
+  attr :named, :boolean, default: false, doc: "say whose it was"
+
+  @doc """
+  A folder a move left behind: what becomes of it, and what can be done
+  about that. Takes the events `source_keep` and `source_remove`.
+  """
+  def source(assigns) do
+    ~H"""
+    <li id={"source-" <> @at <> "-" <> @source["id"]} data-source={@source["stage"]}>
+      <p :if={@named} class="truncate text-body font-semibold">{@source["name"]}</p>
+      <p class="break-words text-body">{Sources.line(@source)}</p>
+      <p class={["literal break-all text-meta", quiet_class()]}>{@source["path"]}</p>
+      <div class="flex flex-wrap items-center gap-x-major">
+        <button
+          :if={Sources.keepable?(@source)}
+          type="button"
+          phx-click="source_keep"
+          phx-value-source={@source["id"]}
+          class={source_action()}
+        >
+          Keep it
+        </button>
+        <button
+          :if={Sources.removable?(@source)}
+          type="button"
+          phx-click="source_remove"
+          phx-value-source={@source["id"]}
+          class={source_action()}
+        >
+          Remove it now
+        </button>
+        <.link
+          :if={Sources.there?(@source)}
+          navigate={"/agents/#{@source["agent"]}/move?to=#{@source["machine"]}"}
+          data-shell="sheet"
+          class={source_action()}
+        >
+          Move it back
+        </.link>
+      </div>
+    </li>
+    """
+  end
+
+  defp source_action,
+    do: [
+      "focus-ring inline-flex min-h-11 items-center rounded-full text-body underline underline-offset-4",
+      hover_class()
+    ]
+
   defp outcome(%{outcome: :going}), do: "going"
   defp outcome(%{outcome: :done}), do: "done"
   defp outcome(_move), do: "failed"
 
   defp heading(%{waiting: waiting} = move) when is_binary(waiting),
     do: "Waiting to move to #{move.to_name}"
+
+  defp heading(%{cancelling: true} = move), do: "Not moving to #{move.to_name}"
 
   defp heading(%{outcome: :going} = move), do: "Moving to #{move.to_name}"
   defp heading(%{outcome: :done} = move), do: "Continued on #{move.to_name}"

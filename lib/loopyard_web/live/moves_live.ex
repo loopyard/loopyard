@@ -13,12 +13,14 @@ defmodule LoopyardWeb.MovesLive do
   use LoopyardWeb, :live_view
 
   alias Loopyard.{Agents, Machines, Moves}
-  alias Loopyard.Moves.Queue
+  alias Loopyard.Moves.{Queue, Sources}
+  import LoopyardWeb.MoveParts, only: [how_far: 1, source: 1]
 
   @impl true
   def mount(params, _session, socket) do
     if connected?(socket) do
       Queue.subscribe()
+      Sources.subscribe()
       Machines.subscribe()
     end
 
@@ -35,8 +37,51 @@ defmodule LoopyardWeb.MovesLive do
     machines = for %{machine: machine} <- Machines.list(), do: machine
     # Archived agents too: a pile of projects at rest is what moves first.
     agents = Agents.list() ++ Agents.archived()
-    assign(socket, machines: machines, agents: agents, queue: Queue.get())
+    queue = Queue.get()
+
+    # How far the one under way is comes from its own server.
+    running? = queue != nil and queue["running"] == true
+
+    if connected?(socket) and running? and not (socket.assigns[:looking] == true),
+      do: Process.send_after(self(), :look, 1_000)
+
+    assign(socket,
+      machines: machines,
+      agents: agents,
+      queue: queue,
+      sources: Sources.list(),
+      looking: running?,
+      progress: queue && progress(queue)
+    )
   end
+
+  # `%{line:, all:, rate:, left_ms:}` of the agent being moved, or nil.
+  defp progress(queue) do
+    with %{} = item <- Enum.find(queue["items"], &(&1["state"] == "moving")) do
+      case {item["archived"], item["progress"]} do
+        {true, %{} = p} ->
+          rate = get_in(p, ["send", "rate"]) || 0
+          %{line: waits(p), all: p["all"], rate: rate, left_ms: p["left_ms"]}
+
+        {true, _} ->
+          nil
+
+        _ ->
+          move = Agents.view(item["agent"])[:move]
+          if match?(%{outcome: :going}, move), do: move
+      end
+    end
+  catch
+    # Busy: said the next time.
+    :exit, _ -> nil
+  end
+
+  defp waits(%{"paused" => [_ | _] = names, "until" => until}),
+    do:
+      "Waiting for #{Enum.join(names, " and ")}, #{until |> div(1000) |> LoopyardWeb.UI.Words.until()} at most."
+
+  defp waits(%{"turn" => true}), do: "Other moves of these machines go first."
+  defp waits(_progress), do: nil
 
   # The machine to move from, and its agents: those at rest are chosen.
   defp from(socket, id) do
@@ -128,6 +173,23 @@ defmodule LoopyardWeb.MovesLive do
     {:noreply, load(socket)}
   end
 
+  def handle_event("cancel", %{"agent" => id}, socket) do
+    error =
+      with true <- Loopyard.id?(id), {:error, why} <- Queue.cancel(id), do: why, else: (_ -> nil)
+
+    {:noreply, socket |> assign(error: error) |> load()}
+  end
+
+  def handle_event("source_keep", %{"source" => id}, socket) do
+    Sources.keep(id)
+    {:noreply, load(socket)}
+  end
+
+  def handle_event("source_remove", %{"source" => id}, socket) do
+    error = with {:error, why} <- Sources.remove(id), do: why, else: (_ -> nil)
+    {:noreply, socket |> assign(error: error) |> load()}
+  end
+
   def handle_event("clear", _params, socket) do
     Queue.clear()
     {:noreply, load(socket)}
@@ -142,6 +204,7 @@ defmodule LoopyardWeb.MovesLive do
       {:noreply, assign(socket, working: false, error: "It could not be worked out. Try again.")}
 
   @impl true
+  def handle_info(:look, socket), do: {:noreply, socket |> assign(looking: false) |> load()}
   def handle_info(_changed, socket), do: {:noreply, load(socket)}
 
   @impl true
@@ -208,6 +271,30 @@ defmodule LoopyardWeb.MovesLive do
                   </span>
                 </span>
               </span>
+              <div :if={item["state"] == "moving" and @progress != nil}>
+                <p :if={@progress.line} class={["break-words text-meta", quiet_class()]}>
+                  {@progress.line}
+                </p>
+                <.how_far
+                  :if={@progress.all}
+                  all={@progress.all}
+                  rate={@progress.rate}
+                  left_ms={@progress.left_ms}
+                />
+              </div>
+              <button
+                :if={item["state"] in ["waiting", "moving"]}
+                type="button"
+                phx-click="cancel"
+                phx-value-agent={item["agent"]}
+                data-cancel={item["agent"]}
+                class={[
+                  "focus-ring inline-flex min-h-11 items-center rounded-full text-body",
+                  quiet_class()
+                ]}
+              >
+                {if item["state"] == "moving", do: "Cancel this move", else: "Leave it where it is"}
+              </button>
               <button
                 :if={archived?(@agents, item["agent"]) and item["state"] == "done"}
                 type="button"
@@ -227,6 +314,18 @@ defmodule LoopyardWeb.MovesLive do
         <div :if={!@queue["running"]} class="flex justify-end">
           <.button id="moves-clear" phx-click="clear">Put away</.button>
         </div>
+      </section>
+
+      <%!-- What moves left where the agents were. --%>
+      <section
+        :if={@sources != [] and @plan == nil and not @working}
+        id="moves-sources"
+        class={["pb-major", @queue && "pt-major"]}
+      >
+        <h2 class={["pb-near text-meta font-semibold", quiet_class()]}>Left behind</h2>
+        <ul class="space-y-mid">
+          <.source :for={source <- @sources} source={source} at="moves" named />
+        </ul>
       </section>
 
       <%!-- 1. Where from. --%>
@@ -376,7 +475,8 @@ defmodule LoopyardWeb.MovesLive do
           {total_line(@plan)}
         </p>
         <p class={["text-body", soft_class()]}>
-          They move one after another. The folders on {@from.name} are left as they are.
+          They move one after another. The folder of each stays on {@from.name} until its agent
+          has started on {@plan["to_name"]}, and for a day after.
         </p>
         <div class="flex items-center justify-between gap-major pt-mid">
           <button
@@ -420,6 +520,7 @@ defmodule LoopyardWeb.MovesLive do
 
   defp archived?(agents, id), do: Enum.any?(agents, &(&1.id == id and &1.archived))
 
+  defp result_line(%{"looking" => true}, _queue), do: "Looking at both machines."
   defp result_line(%{"state" => "waiting"}, _queue), do: "Waiting its turn."
   defp result_line(%{"state" => "moving", "archived" => true}, _queue), do: "Moving now."
   defp result_line(%{"state" => "moving"}, _queue), do: "Moving now. Its page shows each step."
