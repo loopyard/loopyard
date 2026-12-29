@@ -165,7 +165,7 @@ defmodule LoopyardRunner.Pack.Survey do
       with {:ok, sources} <- Pack.sources(%{"kind" => "folder", "path" => path}),
            do: Pack.size(driver, sources, deadline)
 
-    row = %{"path" => rel, "wrote" => wrote?, "git" => git(path)}
+    row = %{"path" => rel, "wrote" => wrote?, "git" => git(path), "mode" => mode(path)}
 
     # A worktree: whose it is, what identifies that repository, and how
     # much is the worktree's own (what travels if the repository is on
@@ -194,6 +194,14 @@ defmodule LoopyardRunner.Pack.Survey do
 
       {:error, why} ->
         Map.merge(row, %{"files" => nil, "bytes" => nil, "problem" => to_string(why)})
+    end
+  end
+
+  # The pack is what is in the folder; this is the folder's own.
+  defp mode(path) do
+    case File.stat(path) do
+      {:ok, %{mode: mode}} -> Bitwise.band(mode, 0o7777)
+      _ -> nil
     end
   end
 

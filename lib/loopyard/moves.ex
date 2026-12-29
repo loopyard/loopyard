@@ -823,7 +823,7 @@ defmodule Loopyard.Moves do
     folders =
       for rel <- plan["going"] do
         from = if rel == ".", do: plan["from_base"], else: Path.join(plan["from_start"], rel)
-        to = folder(goes_to(plan, rel))
+        to = Map.put(folder(goes_to(plan, rel)), "mode", units[rel]["mode"])
         size = units[rel]["bytes"]
 
         to = if units[rel]["over"], do: over(to, plan), else: to

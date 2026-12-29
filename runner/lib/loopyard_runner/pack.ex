@@ -613,7 +613,7 @@ defmodule LoopyardRunner.Pack do
       end
 
     with :ok <- inside(path) do
-      place = %{dir: path, how: :new, attach: attach}
+      place = %{dir: path, how: :new, attach: attach, mode: mode(unit["mode"])}
 
       cond do
         not taken?(path) -> {:ok, place}
@@ -641,6 +641,11 @@ defmodule LoopyardRunner.Pack do
   end
 
   def place(_unit), do: {:error, :not_understood}
+
+  # As it was where it came from, or, from a runner that does not say, as a
+  # folder is made.
+  defp mode(mode) when is_integer(mode) and mode in 0..0o7777, do: mode
+  defp mode(_), do: 0o755
 
   # `"others"`: where other agents here work, as `Source.stays/3` has it.
   defp over(unit), do: %{over: unit["over"], others: List.wrap(unit["others"])}
@@ -699,6 +704,7 @@ defmodule LoopyardRunner.Pack do
               "how" => Atom.to_string(place.how),
               "cwd" => place[:cwd] && Tuple.to_list(place[:cwd]),
               "attach" => place[:attach],
+              "mode" => place[:mode],
               "over" => place[:over],
               "seal" => got.seal
             })
@@ -786,6 +792,9 @@ defmodule LoopyardRunner.Pack do
       if place[:attach],
         do: __MODULE__.Git.attach(temp, dir, place[:attach], note),
         else: %{placed: [], refs: []}
+
+    # Only this user could look in while it was written.
+    File.chmod(temp, place[:mode] || 0o755)
 
     case File.rename(temp, dir) do
       :ok ->
@@ -1289,7 +1298,8 @@ defmodule LoopyardRunner.Pack do
       dir: part["dir"],
       how: String.to_existing_atom(part["how"]),
       cwd: part["cwd"] && List.to_tuple(part["cwd"]),
-      attach: part["attach"]
+      attach: part["attach"],
+      mode: part["mode"]
     }
 
     note = fn placed ->

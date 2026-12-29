@@ -323,6 +323,27 @@ defmodule Loopyard.MovesSourcesTest do
     end
   end
 
+  test "the folder itself has the mode it had, there and back", ctx do
+    for {mode, n} <- Enum.with_index([0o755, 0o750, 0o555]) do
+      from = Path.join(ctx.tmp, "modes#{n}/old/shop")
+      File.mkdir_p!(from)
+      File.write!(Path.join(from, "a"), "a")
+      File.chmod!(from, mode)
+      ctx = %{ctx | from: from, to: Path.join(ctx.tmp, "modes#{n}/new/shop")}
+      agent = agent(ctx, %{"folder" => from, "name" => "shop"})
+      assert :ok = Agents.move_machine(agent.id, plan(agent, ctx))
+      eventually(fn -> Agents.get(agent.id).machine_id == ctx.second.id end)
+      assert Bitwise.band(File.stat!(ctx.to).mode, 0o7777) == mode
+
+      back = Agents.move_plan(agent.id, ctx.machine.id)
+      assert back["ok"], inspect(back["checks"])
+      assert :ok = Agents.move_machine(agent.id, back)
+      eventually(fn -> Agents.get(agent.id).machine_id == ctx.machine.id end)
+      assert Bitwise.band(File.stat!(from).mode, 0o7777) == mode
+      for dir <- [from, ctx.to], do: File.chmod(dir, 0o755)
+    end
+  end
+
   describe "moving back" do
     setup ctx do
       # Not to be squeezed, so that what is sent shows in the bytes.
