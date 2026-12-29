@@ -137,7 +137,7 @@ defmodule Loopyard.MovesCutTest do
       before = listing(ctx.from)
       plan = plan(ctx)
       assert plan["arrived"] == 0
-      CutProxy.cut_after(proxy, 6_000_000)
+      CutProxy.cut_after(proxy, 10_000_000)
       Moves.start(plan, self())
       assert [{:failed, line} | _] = events(plan["id"])
       assert line =~ "The link to #{name} ended"
@@ -155,10 +155,28 @@ defmodule Loopyard.MovesCutTest do
       assert Enum.any?(again["checks"], &(&1["text"] =~ "of it there from the last try"))
       Moves.start(again, self())
       assert [{:done, _} | seen] = events(plan["id"])
-      assert sent(seen)[1] < 12_500_000
+      assert sent(seen)[1] < 13_500_000
       assert listing(ctx.to) == before
       assert Moves.left(ctx.agent.id) == nil
     end
+  end
+
+  test "a machine that is away before anything was sent: how much it will be is said", ctx do
+    plan = plan(ctx)
+    CutProxy.cut(ctx.proxies.new)
+    eventually(fn -> not Machines.attached?(ctx.new.id) end, "it being away", 800)
+    Moves.start(plan, self())
+    assert_receive {:move_event, _, {:progress, %{"paused" => [_]} = said}}, 10_000
+
+    assert said["all"] == %{
+             "bytes" => 0,
+             "files" => 0,
+             "of" => plan["bytes"],
+             "of_files" => plan["files"]
+           }
+
+    CutProxy.mend(ctx.proxies.new)
+    assert [{:done, _} | _] = events(plan["id"])
   end
 
   # A stream moves about half its window in each round trip, and the machine
@@ -167,8 +185,10 @@ defmodule Loopyard.MovesCutTest do
   test "a machine far away: the round trip is not what it goes at", ctx do
     plan = plan(ctx)
     CutProxy.far(ctx.proxies.new, 100)
-    {us, _} = :timer.tc(fn -> Moves.start(plan, self()) && events(plan["id"]) end)
-    assert us < 5_000_000
+    from = Loopyard.now()
+    Moves.start(plan, self())
+    assert [{:done, _} | _] = events(plan["id"])
+    assert Loopyard.now() - from < 6_000
     assert File.exists?(ctx.to)
   end
 

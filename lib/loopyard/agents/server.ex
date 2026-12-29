@@ -3992,8 +3992,8 @@ defmodule Loopyard.Agents.Server do
 
   defp waits_for([]), do: "Trying again in a moment."
 
-  defp waits_for([_ | _] = names),
-    do: "Waiting for #{Enum.join(names, " and ")}. It goes on from here by itself."
+  # The line above the steps says the rest (`stage_line/4`).
+  defp waits_for([_ | _] = names), do: "Waiting for #{Enum.join(names, " and ")}."
 
   defp waits_for(_none), do: nil
 

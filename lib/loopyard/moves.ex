@@ -994,7 +994,8 @@ defmodule Loopyard.Moves do
           "at" => "packing",
           "pack" => zero,
           "send" => %{"bytes" => 0, "rate" => 0},
-          "unpack" => zero
+          "unpack" => zero,
+          "all" => Map.merge(zero, %{"of" => plan["bytes"], "of_files" => plan["files"]})
         }
 
     progress(

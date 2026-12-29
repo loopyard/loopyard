@@ -192,6 +192,9 @@ defmodule Loopyard.MovesWalkTest do
     eventually(
       fn ->
         if phase(id) == :working, do: Agents.interrupt(id)
+        # Stopped as "not its own" by the second runner, which came back a
+        # moment after both were here (`both_here/1`): it starts again.
+        if phase(id) == :idle, do: Agents.send_message(id, "still there?")
         Enum.any?(said(id), &(&1 =~ "echo:"))
       end,
       "an answer where it was",
