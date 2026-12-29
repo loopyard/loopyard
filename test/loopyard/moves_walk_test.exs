@@ -202,6 +202,292 @@ defmodule Loopyard.MovesWalkTest do
     )
   end
 
+  # The folder an agent leaves is in use by another one, or comes to be; it is
+  # kept, removed and moved back to, all at once. Whatever comes of it, each
+  # agent's folder holds what that agent has in it: no file of one is ever
+  # taken away or replaced, but by a move of its own that has put the same
+  # elsewhere first.
+  test "a random walk there and back, with another agent in the folder", ctx do
+    walks = String.to_integer(System.get_env("LOOPYARD_WALKS", "12"))
+    first = String.to_integer(System.get_env("LOOPYARD_WALK_SEED", "#{:rand.uniform(1_000_000)}"))
+
+    seen =
+      for n <- 1..walks do
+        seed = first + n - 1
+        :rand.seed(:exsss, {seed, seed, seed})
+
+        try do
+          back_walk(ctx, n)
+        rescue
+          error ->
+            IO.puts("\nLOOPYARD_WALK_SEED=#{seed}: #{inspect(Process.get(:walked), limit: 200)}")
+            IO.inspect(Sources.list(), limit: 80)
+            reraise error, __STACKTRACE__
+        end
+      end
+
+    if System.get_env("LOOPYARD_TIMES"),
+      do: seen |> List.flatten() |> Enum.frequencies() |> IO.inspect(label: "there and back")
+  end
+
+  @there_and_back [:keep, :remove, :due, :back, :back, :cancel, :robin, :robin_writes] ++
+                    [:work, :cut, :mend, :server, :started, :pause]
+
+  defp back_walk(ctx, n) do
+    CutProxy.mend(ctx.proxy)
+    both_here(ctx)
+    from = Path.join(ctx.tmp, "back#{n}/old/shop")
+    File.mkdir_p!(Path.dirname(from))
+    {_, 0} = System.cmd("cp", ["-Rp", ctx.from, from])
+    ctx = %{ctx | from: from, to: Path.join(ctx.tmp, "back#{n}/new/shop")}
+    agent = agent(ctx, %{"folder" => from, "name" => "shop"})
+    Process.put(:walked, [])
+    # Whose files are what: `:shop` those of the one that moves.
+    Process.put(:files, %{shop: listing(from), robin: nil})
+    if :rand.uniform(3) == 1, do: robin_comes(agent.id, ctx)
+    assert :ok = Agents.move_machine(agent.id, plan(agent, ctx))
+    settled(agent.id)
+    assert Agents.get(agent.id).machine_id == ctx.second.id
+    whole(agent.id, ctx)
+    if :rand.uniform(4) > 1, do: Sources.started(agent.id, ctx.second.id)
+
+    for _ <- 1..(6 + :rand.uniform(10)) do
+      event = Enum.random(@there_and_back)
+      came = there_and_back(event, agent.id, ctx)
+      Process.put(:walked, [{event, came} | Process.get(:walked)])
+      # Whatever goes on just now, both have what is theirs.
+      if :rand.uniform(3) == 1, do: whole(agent.id, ctx)
+      Process.sleep(Enum.random([0, 0, 5, 40, 200]))
+    end
+
+    CutProxy.mend(ctx.proxy)
+    both_here(ctx)
+    settled(agent.id)
+    # What was being removed is, or is not.
+    eventually(
+      fn ->
+        GenServer.cast(Sources, :look)
+        for e <- Sources.for_agent(agent.id), e["stage"] in ["going", "removing"], do: hurry(e)
+        not Enum.any?(Sources.for_agent(agent.id), &(&1["stage"] in ["going", "removing"]))
+      end,
+      "nothing being removed any more",
+      800
+    )
+
+    whole(agent.id, ctx)
+    # What was to be kept is.
+    for %{"asked" => true, "folders" => folders} <- Sources.for_agent(agent.id),
+        folder <- folders,
+        do: assert(File.dir?(folder["path"]))
+
+    out = Path.wildcard(Path.join(ctx.tmp, "back#{n}/**/.loopyard-*"), match_dot: true)
+    let_go(agent.id, %{ctx | second: ctx.machine, machine: ctx.second})
+
+    if out != [],
+      do:
+        eventually(
+          fn ->
+            Path.wildcard(Path.join(ctx.tmp, "back#{n}/**/.loopyard-*"), match_dot: true) == []
+          end,
+          "nothing being left aside",
+          800
+        )
+
+    Agents.archive(agent.id)
+    if robin = Process.get(:robin), do: Agents.archive(robin)
+    Process.delete(:robin)
+    for {event, came} <- Process.get(:walked), do: {event, came}
+  end
+
+  defp settled(id),
+    do:
+      eventually(
+        fn -> not match?(%{outcome: :going}, Agents.view(id).move) end,
+        "the move being over",
+        2_400
+      )
+
+  # As when its time has come.
+  defp hurry(entry) do
+    Moves.edit(Loopyard.path(["moves", "sources.json"]), [], fn entries ->
+      for e <- entries do
+        if e["id"] == entry["id"] and e["stage"] in ["kept", "stays", "going", "removing"],
+          do: Map.put(e, "look_at", 1),
+          else: e
+      end
+    end)
+  end
+
+  # Every agent's folder is there and holds what is in it by its own doing.
+  # A folder is out of the way for a moment while it is looked at, and is
+  # changed for another in two steps.
+  defp whole(id, ctx) do
+    files = Process.get(:files)
+
+    eventually(
+      fn -> seen(Agents.full_folder(Agents.get(id))) == files.shop end,
+      "the agent that moves having its files",
+      800
+    )
+
+    if files.robin,
+      do:
+        eventually(
+          fn -> seen(ctx.from) == files.robin end,
+          "the other agent having its files",
+          800
+        )
+  end
+
+  defp going?(id), do: match?(%{outcome: :going}, Agents.view(id).move)
+
+  # What is there, or nil as it is changed for another.
+  defp seen(folder) do
+    if File.dir?(folder), do: listing(folder)
+  rescue
+    _ -> nil
+  end
+
+  defp left(id), do: Enum.find(Sources.for_agent(id), &(&1["stage"] != "gone"))
+  defp files(who, files), do: Process.put(:files, Map.put(Process.get(:files), who, files))
+
+  # An agent that comes to work in the folder. What it then finds there is its own.
+  defp robin_comes(id, ctx) do
+    was = seen(ctx.from)
+
+    new = %{
+      "folder" => ctx.from,
+      "name" => "Robin",
+      "machine_id" => ctx.machine.id,
+      "account_id" => ctx.a.id
+    }
+
+    with nil <- Process.get(:robin), {:ok, robin} <- Agents.create(new) do
+      Process.put(:robin, robin.id)
+      # A move back that was in the middle of taking the place has it, or not.
+      if going?(id) do
+        CutProxy.mend(ctx.proxy)
+        settled(id)
+      end
+
+      LoopyardRunner.Pack.placing(fn -> :ok end)
+
+      if File.dir?(ctx.from) do
+        now = listing(ctx.from)
+        assert now in [was, Process.get(:files).shop]
+        files(:robin, now)
+        :came
+      else
+        Agents.archive(robin.id)
+        :nothing_there
+      end
+    else
+      {:error, _} -> :refused
+      _ -> :here
+    end
+  end
+
+  defp there_and_back(:robin, id, ctx), do: robin_comes(id, ctx)
+
+  # Not while the other one's move reads or takes the same folder: both are
+  # at work in it then, and whose a file is could not be told.
+  defp there_and_back(:robin_writes, id, ctx) do
+    here? = Agents.full_folder(Agents.get(id)) == ctx.from
+
+    if Process.get(:files).robin && not (here? and going?(id)) do
+      File.write!(Path.join(ctx.from, "robin#{:rand.uniform(3)}"), "#{:rand.uniform(1_000)}")
+      files(:robin, listing(ctx.from))
+      if here?, do: files(:shop, listing(ctx.from))
+      :wrote
+    end
+  end
+
+  defp there_and_back(:keep, id, _ctx) do
+    with %{} = entry <- left(id) do
+      case Sources.keep(entry["id"]) do
+        :ok -> :kept
+        {:error, _} -> :too_late
+      end
+    end
+  end
+
+  defp there_and_back(:remove, id, _ctx) do
+    with %{} = entry <- left(id),
+         do: if(Sources.remove(entry["id"]) == :ok, do: :asked, else: :refused)
+  end
+
+  defp there_and_back(:due, id, _ctx) do
+    with %{} = entry <- left(id) do
+      Moves.edit(Loopyard.path(["moves", "sources.json"]), [], fn entries ->
+        for e <- entries,
+            do:
+              if(e["id"] == entry["id"],
+                do: Map.merge(e, %{"until" => 1, "look_at" => 1}),
+                else: e
+              )
+      end)
+
+      GenServer.cast(Sources, :look)
+      :due
+    end
+  end
+
+  defp there_and_back(:back, id, ctx) do
+    agent = Agents.get(id)
+
+    to =
+      if agent.machine_id == ctx.second.id,
+        do: {ctx.machine.id, ctx.from},
+        else: {ctx.second.id, ctx.to}
+
+    {machine, path} = to
+
+    if going?(id) do
+      :moving
+    else
+      plan = Agents.move_plan(id, machine, %{"path" => path})
+      # Somebody comes, or it is removed, after it was worked out.
+      if :rand.uniform(3) == 1 and machine == ctx.machine.id, do: robin_comes(id, ctx)
+      if :rand.uniform(3) == 1, do: there_and_back(:due, id, ctx)
+
+      if plan["ok"] and Agents.move_machine(id, plan) == :ok,
+        do: {:began, machine == ctx.machine.id},
+        else: :not_ok
+    end
+  end
+
+  defp there_and_back(:cancel, id, _ctx), do: Agents.move_cancel(id) == :ok
+
+  # Work is done where the agent is, when it is not on its way.
+  defp there_and_back(:work, id, _ctx) do
+    if going?(id) do
+      :moving
+    else
+      folder = Agents.full_folder(Agents.get(id))
+
+      # Where the two share it, it is the work of both.
+      if folder != nil and File.dir?(folder) and not shared?(folder) do
+        File.write!(Path.join(folder, "work#{:rand.uniform(3)}"), "#{:rand.uniform(1_000)}")
+        files(:shop, listing(folder))
+        :worked
+      end
+    end
+  end
+
+  defp there_and_back(:cut, _id, ctx), do: CutProxy.cut(ctx.proxy) && nil
+  defp there_and_back(:mend, _id, ctx), do: CutProxy.mend(ctx.proxy) && nil
+  defp there_and_back(:server, id, _ctx), do: restart(id) && nil
+
+  defp there_and_back(:started, id, _ctx),
+    do: Enum.find([Sources.started(id, Agents.get(id).machine_id)], &(&1 != :ok))
+
+  defp there_and_back(:pause, _id, _ctx), do: Process.sleep(300) && nil
+
+  defp shared?(folder) do
+    robin = Process.get(:robin)
+    robin != nil and Agents.full_folder(Agents.get(robin)) == folder
+  end
+
   describe "how long it takes until the agent is at work again" do
     setup ctx do
       for d <- 1..40 do

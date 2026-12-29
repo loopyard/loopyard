@@ -265,6 +265,10 @@ defmodule Loopyard.MovesSourcesTest do
       assert {:error, line} = Sources.keep(ctx.id)
       assert line =~ "is being removed"
       assert %{"stage" => "removing"} = entry(ctx.agent)
+      # Nor may an agent be made there.
+      new = %{"folder" => ctx.from, "machine_id" => ctx.machine.id, "account_id" => ctx.a.id}
+      assert {:error, line} = Agents.create(new)
+      assert line =~ "is being removed"
       send(holding.pid, :go)
       Task.await(holding)
       becomes(ctx.agent, "gone")

@@ -143,6 +143,12 @@ defmodule Loopyard.Agents do
       not allowed?(attrs["machine_id"], folder) ->
         {:error, outside(attrs["machine_id"], folder)}
 
+      Loopyard.Moves.Sources.going?(
+        attrs["machine_id"],
+        full_folder(%Agent{folder: folder, machine_id: attrs["machine_id"]})
+      ) ->
+        {:error, "#{folder} is being removed: its agent moved to another machine."}
+
       true ->
         agent = %Agent{
           id: Loopyard.new_id(),

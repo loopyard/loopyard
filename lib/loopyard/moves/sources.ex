@@ -183,6 +183,14 @@ defmodule Loopyard.Moves.Sources do
 
   def there?(entry), do: entry["stage"] in ["waits", "kept", "stays"]
 
+  @doc "Whether `path` on `machine` is, or is in, a folder that is being removed right now."
+  def going?(machine, path) do
+    Enum.any?(list(), fn entry ->
+      entry["stage"] == "removing" and entry["machine"] == machine and
+        Enum.any?(entry["folders"], &within?(path, &1["path"]))
+    end)
+  end
+
   @doc "What is to be said of one, in a line or two."
   def line(%{"stage" => "gone"} = e), do: "The folder on #{e["machine_name"]} was removed."
 
