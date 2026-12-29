@@ -382,6 +382,16 @@ defmodule Loopyard.Agents.Server do
 
   defp reconcile(%{proc: nil} = state), do: maybe_start(state)
 
+  # Ending for a move to another machine: what it said meanwhile is asked
+  # for, and it is told once more to end, which may never have reached it.
+  defp reconcile(%{move: %{stage: stage, machine: %{}}} = state)
+       when stage in [:stopping, :cancelling] do
+    send_runner(state, {:resume, state.proc, state.seq})
+    send_runner(state, {:stop, state.proc})
+    # Its time to end is from now.
+    if stage == :cancelling, do: hold(state), else: state
+  end
+
   defp reconcile(%{phase: :starting} = state) do
     # The start may never have reached the runner, or its answer may never
     # have reached here. Asking again is safe: a runner starts a name once.
@@ -1672,6 +1682,12 @@ defmodule Loopyard.Agents.Server do
   def handle_info({:timeout, timer, :interrupt}, %{interrupt: timer} = state),
     do: {:noreply, publish(%{state | interrupt: :delayed})}
 
+  # A move to another machine has its own time for this, and does not take
+  # the process to have ended (`stop_again/1`).
+  def handle_info({:stop_timeout, _proc}, %{move: %{stage: stage, machine: %{}}} = state)
+      when stage in [:stopping, :cancelling],
+      do: {:noreply, state}
+
   def handle_info({:stop_timeout, proc}, %{proc: proc, phase: :stopping} = state),
     do: {:noreply, state |> gone() |> publish()}
 
@@ -1701,6 +1717,12 @@ defmodule Loopyard.Agents.Server do
     {:noreply, state |> stay("It stopped unexpectedly on the way.") |> publish(true)}
   end
 
+  def handle_info(
+        {:pause_timeout, ref},
+        %{pause: %{ref: ref, stage: :stopping}, move: %{machine: %{}}} = state
+      ),
+      do: {:noreply, state}
+
   def handle_info({:pause_timeout, ref}, %{pause: %{ref: ref, stage: :stopping}} = state),
     do: {:noreply, state |> gone() |> publish()}
 
@@ -1723,6 +1745,12 @@ defmodule Loopyard.Agents.Server do
     else
       {:noreply, state |> too_long(kind, stage) |> publish(true)}
     end
+  end
+
+  # It has not said that it ended: told again, for as long as it is waited for.
+  def handle_info({:stop_again, ref}, %{move: %{ref: ref}} = state) do
+    if state.online, do: send_runner(state, {:stop, state.proc})
+    {:noreply, stop_again(state)}
   end
 
   def handle_info(:move_turn, state), do: {:noreply, state |> its_turn() |> publish(true)}
@@ -3240,10 +3268,25 @@ defmodule Loopyard.Agents.Server do
     if Stage.may?(kind, move.stage, to) do
       ref = make_ref()
       Process.send_after(self(), {:move_timeout, ref, to}, Stage.timeout(kind, to))
-      %{state | move: %{move | stage: to, ref: ref, heard: Loopyard.now()}}
+      state = %{state | move: %{move | stage: to, ref: ref, heard: Loopyard.now()}}
+      if kind == :machine and to in [:stopping, :cancelling], do: stop_again(state), else: state
     else
       wrong_stage(%{state | move: move}, to)
     end
+  end
+
+  defp stop_again(state) do
+    ms = Application.get_env(:loopyard, :move_stop_again_ms, 15_000)
+    Process.send_after(self(), {:stop_again, state.move.ref}, ms)
+    state
+  end
+
+  # A cancelled move whose agent has not ended has its time again.
+  defp hold(state) do
+    ms = Stage.timeout(:machine, :cancelling)
+    ref = make_ref()
+    Process.send_after(self(), {:move_timeout, ref, :cancelling}, ms)
+    stop_again(put_in(state.move.ref, ref))
   end
 
   # The same for one that has not begun: it waits for an update.
@@ -3375,10 +3418,19 @@ defmodule Loopyard.Agents.Server do
     if asked?, do: carry_on_here(state, plan, noting?), else: written_meanwhile(state)
   end
 
-  defp cancel_move(state, :wait), do: stage(state, :cancelling, state.move)
+  defp cancel_move(state, :wait), do: give_up(state, "Cancelled.")
   defp cancel_move(state, :put_back), do: put_back(state, "Cancelled.")
   # It is being cancelled.
   defp cancel_move(state, nil), do: state
+
+  # Given up as the agent ends: written down first, or a restart would go on
+  # with the move. The agent starts again once its machine has said that it
+  # ended.
+  defp give_up(%{move: move} = state, line) do
+    plan = with {plan, _stage} <- Moves.kept(state.id), do: plan, else: (_ -> move.machine)
+    Moves.keep(state.id, Map.put(plan, "ended", line), "cancelled")
+    stage(state, :cancelling, %{move | machine: Map.put(move.machine, "ended", line)})
+  end
 
   defp unchanged(plan),
     do: "The move to #{plan["to_name"]} was cancelled. Nothing was changed."
@@ -3397,11 +3449,17 @@ defmodule Loopyard.Agents.Server do
     case Stage.spec(kind, stage).over do
       :stop -> stop_for_move(state)
       :gone -> gone(state)
+      :cancel -> give_up(state, Stage.late(kind, stage, state.move.machine))
+      :hold -> if(ending_there?(state), do: hold(state), else: gone(state))
       :arrived -> over(state, :arrived)
       :put_back -> put_back(state, Stage.late(kind, stage, state.move.machine))
       :stay -> not_settled(state)
     end
   end
+
+  # Its machine is away, so the process may well still run there.
+  defp ending_there?(state),
+    do: not state.online and Machines.get(state.agent.machine_id) != nil
 
   defp not_settled(%{move: %{machine: plan}} = state) do
     state
@@ -3421,8 +3479,8 @@ defmodule Loopyard.Agents.Server do
 
   defp after_stop(%{move: %{machine: nil}} = state, restart?), do: switch_account(state, restart?)
 
-  defp after_stop(%{move: %{stage: :cancelling}} = state, _restart?),
-    do: stay(state, "Cancelled.")
+  defp after_stop(%{move: %{stage: :cancelling, machine: plan}} = state, _restart?),
+    do: stay(state, plan["ended"] || "Cancelled.")
 
   defp after_stop(%{move: %{machine: plan} = move} = state, _restart?) do
     move = move |> step("stop", :done) |> step("pack", :live)
@@ -3630,7 +3688,7 @@ defmodule Loopyard.Agents.Server do
   # running again if it was working when it was stopped for this.
   defp stay(%{move: %{machine: plan} = move} = state, line) do
     from = plan["from_name"]
-    cancelled? = move.stage == :cancelling or line == "Cancelled."
+    cancelled? = line == "Cancelled."
 
     text =
       if cancelled?,
@@ -3709,6 +3767,11 @@ defmodule Loopyard.Agents.Server do
       # The stop had been asked for: it goes on when the process has ended.
       {%{"stopped" => %{}, "from" => ^here} = plan, "carrying"} ->
         stage(state, :stopping, going_on(plan))
+
+      # Given up as it ended: it goes on where it is once that has happened.
+      {%{"stopped" => %{}, "from" => ^here} = plan, "cancelled"} ->
+        state = stage(state, :cancelling, going_on(plan))
+        if state.proc, do: state, else: after_stop(state)
 
       {%{"from" => ^here} = plan, _stage} ->
         text =
@@ -3845,12 +3908,16 @@ defmodule Loopyard.Agents.Server do
     going? = outcome == :going
     progress = (going? && Stage.carries?(move.stage) && move.progress) || %{}
 
-    # A start on a machine that is away waits for it, for as long as a start may take.
-    away? = going? and move.stage == :starting and not state.online
+    # A start on a machine that is away waits for it, for as long as a start
+    # may take; so does an end on one.
+    away? =
+      going? and move.stage in [:starting, :stopping, :cancelling] and not state.online
 
     until =
       cond do
-        away? -> move.heard + Stage.timeout(:machine, :starting)
+        # Given up already: it takes as long as that machine is away.
+        away? and move.stage == :cancelling -> nil
+        away? -> move.heard + Stage.timeout(:machine, move.stage)
         going? and move.stage == :finishing -> move.until
         true -> progress["until"]
       end
@@ -3873,6 +3940,8 @@ defmodule Loopyard.Agents.Server do
       hurry: going? and move.stage == :finishing
     })
   end
+
+  defp given_up(move), do: move.machine["ended"] || "Cancelled."
 
   defp view_of(plan) do
     %{
@@ -3897,6 +3966,17 @@ defmodule Loopyard.Agents.Server do
       hurry: false
     }
   end
+
+  defp stage_line(_state, %{stage: :stopping}, plan, true),
+    do:
+      "Waiting for #{plan["from_name"]} to say that the agent has ended there. Nothing is sent before that."
+
+  defp stage_line(_state, %{stage: :cancelling} = move, plan, true),
+    do:
+      "#{given_up(move)} The agent goes on on #{plan["from_name"]} as soon as that machine is back."
+
+  defp stage_line(_state, %{stage: :cancelling} = move, plan, _away?),
+    do: "#{given_up(move)} #{Stage.line(:machine, :cancelling, plan)}"
 
   defp stage_line(_state, _move, plan, true),
     do: "All of it is in place. The agent starts as soon as #{plan["to_name"]} is back."

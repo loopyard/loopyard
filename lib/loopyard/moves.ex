@@ -1446,7 +1446,9 @@ defmodule Loopyard.Moves do
   restart: `"waiting"` (not begun: it waits for an update), `"carrying"`
   (nothing has changed for the agent's record yet: a
   restart goes on with it, if its `"stopped"` says that the agent had been
-  stopped for it) or `"placed"` (all of it is on the new machine,
+  stopped for it), `"cancelled"` (given up while the agent was ending, for
+  the line in its `"ended"`: a restart only waits for that, and starts the
+  agent again) or `"placed"` (all of it is on the new machine,
   with what arrived as the plan's `"result"`: a restart finishes it), or
   `"starting"` (its record says the new machine, `"back"` is what it said
   before, and it has not started there yet).

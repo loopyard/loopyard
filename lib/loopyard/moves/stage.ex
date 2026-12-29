@@ -22,8 +22,12 @@ defmodule Loopyard.Moves.Stage do
   # `:put_back` (at once: the carrying is stopped, and what is on the new
   # machine is taken away as soon as that machine hears), or nil.
   #
-  # `over`, when the time is up: `:put_back`, `:stay`, or `:gone` (its
-  # process is taken to have ended, which leads on).
+  # `over`, when the time is up: `:put_back`, `:stay`, `:cancel` (given up as
+  # Cancel does it), or `:gone` (its process is taken to have ended, which
+  # leads on). To another machine nothing is ever packed on that: the machine
+  # itself has to say that the process ended, or the folder that is packed may
+  # still be written to. `:hold`: it is, once its machine is there and still
+  # does not say so; nothing is packed then, and the agent starts again.
   #
   # `restart`, when this server starts again: `:again` (the same stage from
   # its beginning), `:on` (it goes on from there), or `:put_back`.
@@ -68,19 +72,19 @@ defmodule Loopyard.Moves.Stage do
     stopping: %{
       line: "The agent is ending on %{from}.",
       cancel: :wait,
-      ms: 60_000,
-      over: :gone,
-      late: nil,
+      ms: :wait,
+      over: :cancel,
+      late: "%{from} did not say that the agent had ended there, so nothing was sent.",
       restart: :on,
       next: [:carrying, :cancelling]
     },
     cancelling: %{
-      line: "Cancelled. The agent starts again on %{from} as soon as it has ended.",
+      line: "The agent starts again on %{from} as soon as it has ended.",
       cancel: nil,
       ms: 60_000,
-      over: :gone,
+      over: :hold,
       late: nil,
-      restart: :put_back,
+      restart: :on,
       next: [:put_back]
     },
     carrying: %{
@@ -162,10 +166,19 @@ defmodule Loopyard.Moves.Stage do
     }
   ]
 
-  # Where a move may begin; `:stopping`, `:placing` and `:starting` as a
+  # Where a move may begin; `:stopping` to `:starting` as a
   # server that starts again goes on with one that was there.
   @begins %{
-    machine: [:queued, :waiting, :finishing, :stopping, :carrying, :placing, :starting],
+    machine: [
+      :queued,
+      :waiting,
+      :finishing,
+      :stopping,
+      :cancelling,
+      :carrying,
+      :placing,
+      :starting
+    ],
     account: [:interrupting, :stopping]
   }
 

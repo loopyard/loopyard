@@ -19,9 +19,13 @@ defmodule Loopyard.MovesStageTest do
         assert Stage.timeout(kind, stage) in 1_000..50_000_000, who
         assert Map.has_key?(spec, :cancel), who
         assert spec.cancel in [:drop, :stay, :wait, :put_back, nil], who
-        assert spec.over in [:put_back, :stay, :gone, :stop, :arrived], who
+        assert spec.over in [:put_back, :stay, :gone, :hold, :cancel, :stop, :arrived], who
+        # Nothing is packed because a process is only taken to have ended.
+        refute kind == :machine and spec.over == :gone, who
         assert spec.restart in [:again, :on, :put_back, :arrived], who
-        if spec.over in [:put_back, :stay], do: assert(Stage.late(kind, stage, plan), who)
+
+        if spec.over in [:put_back, :stay, :cancel],
+          do: assert(Stage.late(kind, stage, plan), who)
       end
 
       # Only a move that is being cancelled cannot be.
@@ -245,6 +249,87 @@ defmodule Loopyard.MovesStageTest do
       :sys.resume(LoopyardRunner.Link)
       at(agent.id, :starting)
       assert %{"stop" => :done} = Map.new(Agents.view(agent.id).move.steps, &{&1.id, &1.state})
+    end
+
+    test "cancelled as it ends, and the server starts again: it stays cancelled", ctx do
+      agent = working(ctx)
+      plan = plan(agent, ctx)
+      :sys.suspend(LoopyardRunner.Link)
+      assert :ok = Agents.move_machine(agent.id, plan, :now)
+      assert :ok = Agents.move_cancel(agent.id)
+      restart(agent.id)
+      assert %{stage: :cancelling, line: "Cancelled." <> _} = Agents.view(agent.id).move
+      :sys.resume(LoopyardRunner.Link)
+      put_back(agent.id, ctx)
+      assert said?(agent.id, "was cancelled. Everything was put back")
+      goes_on(agent)
+    end
+
+    # The agent on the machine that can be cut off, moving to the first one.
+    defp ending_there(ctx) do
+      setting(:loopyard, :move_stop_again_ms, 100)
+      agent = agent(ctx, %{"folder" => ctx.from, "name" => "shop", "machine_id" => ctx.second.id})
+      :ok = Agents.send_message(agent.id, "hello")
+      eventually(fn -> phase(agent.id) == :starting end)
+      up_there(agent.id, ctx)
+      eventually(fn -> phase(agent.id) in [:ready, :working] end, "it being up")
+      plan = Agents.move_plan(agent.id, ctx.machine.id, %{"path" => ctx.to})
+      assert plan["ok"], inspect(plan["checks"] || plan["problem"])
+      CutProxy.cut(ctx.proxy)
+      assert :ok = Agents.move_machine(agent.id, plan, :now)
+      eventually(fn -> not Machines.attached?(ctx.second.id) end, "it being away", 800)
+      eventually(fn -> not Agents.view(agent.id).status.online end)
+      agent
+    end
+
+    test "its machine is away: nothing is packed until it has said that the agent ended",
+         ctx do
+      agent = ending_there(ctx)
+      pid = server(agent.id)
+      view = Agents.view(agent.id).move
+      assert view.stage == :stopping and view.cancel
+      assert view.line =~ "Waiting for #{ctx.second.name} to say that the agent has ended there"
+      assert view.until > Loopyard.now()
+
+      # What was taken for its end before: that nothing was heard for a while.
+      send(pid, {:pause_timeout, :sys.get_state(pid).pause.ref})
+      send(pid, {:stop_timeout, :sys.get_state(pid).proc})
+      Process.sleep(300)
+      assert stage(agent.id) == :stopping
+
+      # Back, it says so, asked again.
+      CutProxy.mend(ctx.proxy)
+      eventually(fn -> Agents.get(agent.id).machine_id == ctx.machine.id end, "it moved", 1_600)
+      assert listing(ctx.to) == listing(ctx.from)
+    end
+
+    test "its machine stays away: given up, said, and it goes on once that is back", ctx do
+      stages(%{stopping: 1_500, cancelling: 100})
+      agent = ending_there(ctx)
+      at(agent.id, :cancelling)
+      Process.sleep(500)
+      view = Agents.view(agent.id).move
+      assert view.stage == :cancelling and view.until == nil
+      assert view.line =~ "did not say that the agent had ended there, so nothing was sent."
+      assert view.line =~ "as soon as that machine is back"
+      stages(%{})
+      CutProxy.mend(ctx.proxy)
+
+      eventually(
+        fn -> not match?(%{outcome: :going}, Agents.view(agent.id).move) end,
+        "over",
+        800
+      )
+
+      assert Agents.get(agent.id).machine_id == ctx.second.id
+
+      assert said?(
+               agent.id,
+               "It was not moved to #{ctx.machine.name}: #{ctx.second.name} did not"
+             )
+
+      assert Moves.kept(agent.id) == nil
+      refute File.exists?(ctx.to)
     end
 
     test "the server starts again once it was interrupted: put back, and it is told", ctx do
