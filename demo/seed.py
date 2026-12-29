@@ -2,7 +2,10 @@
 """
 Lays out a demo Loopyard: a made-up home folder with projects in it, two
 accounts whose tokens are not real, and the agents of demo/scenes.py.
-Usage: seed.py DIR   (DIR/home is the made-up home, DIR/state is --home)
+With --review, what App Review's demo needs too: each agent but one has a
+finished conversation to read (the first turn of its scene), and answers what
+it is sent. ios-app has none: its first message brings a question to answer.
+Usage: seed.py DIR [--review]   (DIR/home is the made-up home, DIR/state is --home)
 """
 import random
 import hashlib
@@ -12,8 +15,9 @@ import secrets
 import sys
 import time
 
-from scenes import DEMO_ACCOUNTS
+from scenes import DEMO_ACCOUNTS, SCENES
 
+review = "--review" in sys.argv
 root = os.path.abspath(sys.argv[1])
 home, state = os.path.join(root, "home"), os.path.join(root, "state")
 now = int(time.time() * 1000)
@@ -83,6 +87,49 @@ for i, (id, name, group, folder, account, model) in enumerate(AGENTS):
                "folder": folder, "account_id": account, "model": model, "incarnation": 0},
               open(os.path.join(state, "agents", id, "agent.json"), "w"))
 
+ASKED = {"agcheckout1": "A $52 cart with a $10 coupon still ships free. It shouldn't. Can you fix it?",
+         "agdocs00001": "Build the API docs and tell me what changed.",
+         "aginfra0001": "We're on Postgres 16. What stands between us and 17?",
+         "agflaky0001": "The search test fails now and then. Find out why.",
+         "agbilling01": "Acme says they were overcharged $40 in March. Find out why."}
+# How three of them end here, where the scene goes on to what a visitor could
+# not open or would wait on: a port, a sub-agent, a deploy to approve.
+ENDS = {"agdocs00001": "The docs are built.\n\nThe orders endpoints changed most: `POST /orders` now takes "
+                       "an idempotency key, and `GET /orders/:id` includes the refund history.",
+        "aginfra0001": "Only `postgis` stands in the way: 3.4.2 does not build against 17, and 3.5 does. "
+                       "The others move with Postgres or already support it.\n\n"
+                       "I'd upgrade `postgis` first, on its own, then Postgres."}
+
+
+def played(id, folder, account, at):
+    """The scene's first turn as its log would hold it, what is left open aside."""
+    scene = SCENES[os.path.basename(folder)]
+    turn = scene["turns"][0]
+    out = lambda m: {"k": "out", "i": 1, "t": at, "m": m}
+    said = lambda c: out({"type": "assistant", "message": {"id": "msg_" + secrets.token_hex(8),
+                          "role": "assistant", "content": [c]}})
+    yield {"k": "note", "e": "started", "i": 1, "account": account, "t": at}
+    yield out({"type": "system", "subtype": "init", "session_id": "history-" + id, "model": "opus"})
+    yield {"k": "in", "i": 1, "t": at, "m": {"type": "user", "message": {
+        "role": "user", "content": [{"type": "text", "text": ASKED[id]}]}}}
+    steps = turn["steps"]
+    if id in ENDS:
+        steps = [s for s in steps if s[0] == "tool"] + [("say", ENDS[id])]
+    for step in steps:
+        at += 9000
+        if step[0] == "say":
+            yield said({"type": "text", "text": step[1]})
+        elif step[0] == "tool" and step[3] is not None:
+            tid = "toolu_" + secrets.token_hex(11)
+            yield said({"type": "tool_use", "id": tid, "name": step[1], "input": step[2]})
+            yield out({"type": "user", "message": {"role": "user", "content": [
+                {"type": "tool_result", "tool_use_id": tid, "content": step[3]}]}})
+    yield out({"type": "result", "subtype": "success", "is_error": False, "result": "ok",
+               "session_id": "history-" + id, "total_cost_usd": turn.get("cost", 0.4), "queued_turn_count": 0,
+               "usage": {"input_tokens": 12, "output_tokens": turn.get("tokens", 4000)}})
+    yield {"k": "note", "e": "exited", "i": 1, "why": "stop", "t": at + 1000}
+
+
 # A week of work before today's conversations, so the charts have a fleet's
 # worth of history: turns through each day, busiest in working hours, each
 # agent at its own pace. Only finished turns, which the conversation does
@@ -91,7 +138,7 @@ rng = random.Random(7)
 PACE = {"agcheckout1": 1.0, "agdocs00001": 0.5, "agios000001": 0.7,
         "aginfra0001": 0.8, "agflaky0001": 0.6, "agbilling01": 0.45}
 hour = 3600 * 1000
-for id, _, _, _, account, _ in AGENTS:
+for id, _, _, folder, account, _ in AGENTS:
     lines, total, n = [], 0.0, 0
     def line(entry):
         global n
@@ -118,5 +165,11 @@ for id, _, _, _, account, _ in AGENTS:
             "usage": {"input_tokens": 12, "output_tokens": out,
                       "cache_read_input_tokens": out * 4, "cache_creation_input_tokens": 0}}})
     line({"k": "note", "e": "exited", "i": 0, "why": "stop", "t": at + 1000})
+    if review and id in ASKED:
+        for entry in played(id, folder, account, now - 6 * 60 * 1000):
+            line(entry)
+        open(os.path.join(home, folder[2:], ".demo-turn"), "w").write("1")
     open(os.path.join(state, "agents", id, "log.jsonl"), "w").write("\n".join(lines) + "\n")
+if review:
+    open(os.path.join(home, ".demo-review"), "w").close()
 print("seeded", root)

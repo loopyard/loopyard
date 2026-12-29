@@ -58,6 +58,14 @@ def usage(context):
     }
 
 
+# What App Review's demo (demo/fly) says once a scene has been played, so no
+# turn is left open there and nobody wonders whether an AI is answering.
+REVIEW = {"context": 41000, "cost": 0.02, "tokens": 90, "pace": 0.6, "steps": [
+    ("say", "Got your message. This is Loopyard's demo server, so this is a scripted reply, "
+            "with no AI behind it. On your own Loopyard, Claude Code would start on this now, "
+            "on your own Mac, and you would watch it work here.")]}
+
+
 def assistant(content, context, parent=None):
     out({
         "type": "assistant",
@@ -296,9 +304,14 @@ for line in sys.stdin:
         current["busy"] = False
         assistant([{"type": "text", "text": "Thanks. Going with that."}], 40000)
         finish(current["turn"])
+    elif kind == "user" and "Loopyard's record of the conversation so far" in line:
+        play({"steps": []})  # the history of a made-up session: read, not answered
+        finish({"cost": 0, "tokens": 0})
     elif kind == "user":
         n = turn_number()
         turn = scene["turns"][min(n, len(scene["turns"]) - 1)]
+        if (n > 0 or scene is scenes.DEFAULT) and os.path.exists(os.path.expanduser("~/.demo-review")):
+            turn = REVIEW
         current["turn"] = turn
         current["busy"] = True
         if play(turn):

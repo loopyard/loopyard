@@ -1479,7 +1479,7 @@ defmodule LoopyardWeb.AgentLive do
                   rows="1"
                   placeholder="Message"
                   aria-label="Message"
-                  enterkeyhint="send"
+                  enterkeyhint="enter"
                   class="block max-h-64 min-h-11 w-full resize-none rounded-t-[1.6rem] border-0 bg-transparent px-near pt-major pb-near text-lead leading-6 outline-none focus:outline-none focus:ring-0"
                 ></textarea>
                 <%!-- Shown by the Composer hook while a send waits for the connection. --%>
