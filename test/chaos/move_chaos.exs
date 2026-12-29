@@ -1370,7 +1370,8 @@ defmodule Chaos.Cases do
     up = Proxy.total(scene.from, :up)
     down = Proxy.total(scene.to, :down)
     IO.puts("   the pack is #{mb(@packed)}; passed: #{mb(up)} up, #{mb(down)} down")
-    true = up < @packed + extra and down < @packed + extra
+    {more_up, more_down} = if is_tuple(extra), do: extra, else: {extra, extra}
+    true = up < @packed + more_up and down < @packed + more_down
     scene
   end
 
@@ -1401,7 +1402,10 @@ defmodule Chaos.Cases do
     end
 
     :done = settled(scene, 300_000)
-    only_rest(scene, 6 * 1_500_000)
+    # Nothing that arrived goes to the new machine again. From the old one
+    # up to a window more for each cut: what this server held then was not
+    # there yet.
+    only_rest(scene, {6 * 16_777_216, 6 * 1_500_000})
   end
 
   defp too_long(side, opts \\ []) do
