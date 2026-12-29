@@ -37,6 +37,7 @@ defmodule LoopyardWeb.AgentLive do
           Accounts.subscribe()
           Ports.subscribe()
           Loopyard.Moves.Sources.subscribe()
+          Loopyard.Moves.Sources.look_again(agent: id)
 
           # With no left column to say so, the page itself says who is here.
           if socket.assigns.live_action == :chat and socket.assigns[:person],
@@ -703,6 +704,7 @@ defmodule LoopyardWeb.AgentLive do
 
   def handle_event("source_keep", %{"source" => id}, socket), do: source(socket, id, :keep)
   def handle_event("source_remove", %{"source" => id}, socket), do: source(socket, id, :remove)
+  def handle_event("source_forget", %{"source" => id}, socket), do: source(socket, id, :forget)
 
   def handle_event("move_seen", _params, socket),
     do: act(socket, Agents.move_seen(socket.assigns.id))

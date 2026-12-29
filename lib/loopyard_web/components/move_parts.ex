@@ -192,7 +192,8 @@ defmodule LoopyardWeb.MoveParts do
 
   @doc """
   A folder a move left behind: what becomes of it, and what can be done
-  about that. Takes the events `source_keep` and `source_remove`.
+  about that. Takes the events `source_keep`, `source_remove` and
+  `source_forget`.
   """
   def source(assigns) do
     ~H"""
@@ -220,13 +221,22 @@ defmodule LoopyardWeb.MoveParts do
           Remove it now
         </button>
         <.link
-          :if={Sources.there?(@source)}
+          :if={Sources.movable?(@source)}
           navigate={"/agents/#{@source["agent"]}/move?to=#{@source["machine"]}"}
           data-shell="sheet"
           class={source_action()}
         >
           Move it back
         </.link>
+        <button
+          :if={Sources.forgettable?(@source)}
+          type="button"
+          phx-click="source_forget"
+          phx-value-source={@source["id"]}
+          class={source_action()}
+        >
+          Forget it
+        </button>
       </div>
     </li>
     """

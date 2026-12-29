@@ -21,6 +21,7 @@ defmodule LoopyardWeb.MovesLive do
     if connected?(socket) do
       Queue.subscribe()
       Sources.subscribe()
+      Sources.look_again()
       Machines.subscribe()
     end
 
@@ -187,6 +188,11 @@ defmodule LoopyardWeb.MovesLive do
 
   def handle_event("source_remove", %{"source" => id}, socket) do
     error = with {:error, why} <- Sources.remove(id), do: why, else: (_ -> nil)
+    {:noreply, socket |> assign(error: error) |> load()}
+  end
+
+  def handle_event("source_forget", %{"source" => id}, socket) do
+    error = with {:error, why} <- Sources.forget(id), do: why, else: (_ -> nil)
     {:noreply, socket |> assign(error: error) |> load()}
   end
 

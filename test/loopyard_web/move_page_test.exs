@@ -59,6 +59,9 @@ defmodule LoopyardWeb.MovePageTest do
     moves |> element("#source-moves-#{entry["id"]} button", "Remove it now") |> render_click()
     eventually(fn -> has_element?(page, "[data-source=gone]", "was removed") end)
     eventually(fn -> not File.exists?(ctx.from) end)
+    refute has_element?(page, "[data-source] a", "Move it back")
+    page |> element("[data-source=gone] button", "Forget it") |> render_click()
+    eventually(fn -> not has_element?(moves, "#source-moves-#{entry["id"]}") end)
   end
 
   test "one that is put back says what happened, and that everything is where it was", ctx do

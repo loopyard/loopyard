@@ -323,6 +323,174 @@ defmodule Loopyard.MovesSourcesTest do
     end
   end
 
+  describe "a reason that passes" do
+    # What it left is due, and the machine it is on cannot say it has it.
+    defp cannot_say(ctx) do
+      agent = agent(ctx, %{"folder" => ctx.from, "name" => "shop"})
+      assert :ok = Agents.move_machine(agent.id, plan(agent, ctx))
+      eventually(fn -> match?([_], Sources.for_agent(agent.id)) end)
+      Sources.started(agent.id, ctx.second.id)
+      becomes(agent, "kept")
+      looked(agent)
+      updated = before_lists(ctx.second.id)
+      due(agent)
+      assert Sources.line(becomes(agent, "stays")) =~ "#{ctx.second.name} needs its update"
+      {agent, updated}
+    end
+
+    test "is not said of the machine the agent has left; it has its day, and can be removed",
+         ctx do
+      {agent, _} = cannot_say(ctx)
+      assert Sources.removable?(entry(agent)) and Sources.keepable?(entry(agent))
+      {third, link} = joined("third-#{System.unique_integer([:positive])}")
+      start_supervised!({LoopyardRunner.Link, Keyword.put(link, :name, :third_link)}, id: :third)
+      eventually(fn -> Machines.attached?(third.id) end)
+      on_exit(fn -> Machines.remove(third.id) end)
+      on = Agents.move_plan(agent.id, third.id, %{"path" => Path.join(ctx.tmp, "third/shop")})
+      assert :ok = Agents.move_machine(agent.id, on)
+      eventually(fn -> Agents.get(agent.id).machine_id == third.id end)
+      mine = fn -> Enum.find(Sources.for_agent(agent.id), &(&1["machine"] == ctx.machine.id)) end
+      eventually(fn -> mine.()["stage"] == "kept" end)
+      refute Sources.line(mine.()) =~ ctx.second.name
+      assert Sources.removable?(mine.())
+      assert :ok = Sources.remove(mine.()["id"])
+      eventually(fn -> mine.()["stage"] == "gone" end)
+      refute File.exists?(ctx.from)
+      assert File.exists?(Path.join(ctx.tmp, "third/shop/lib/shop.ex"))
+    end
+
+    test "is looked at again as that machine comes back from its update", ctx do
+      {agent, updated} = cannot_say(ctx)
+      updated.()
+      restart_runner(:second, ctx)
+      becomes(agent, "kept")
+      assert File.exists?(ctx.from)
+    end
+
+    test "and as a page that shows it is opened", ctx do
+      {agent, updated} = cannot_say(ctx)
+      updated.()
+      # Not again and again: it was looked at a moment ago.
+      Sources.look_again(agent: agent.id)
+      Process.sleep(300)
+      assert %{"stage" => "stays"} = entry(agent)
+      setting(:loopyard, :move_look_again_ms, 0)
+      Sources.look_again(agent: agent.id)
+      becomes(agent, "kept")
+    end
+
+    test "Remove it now looks at once, and says again why not", ctx do
+      {agent, updated} = cannot_say(ctx)
+      assert :ok = Sources.remove(entry(agent)["id"])
+      assert Sources.line(becomes(agent, "stays")) =~ "#{ctx.second.name} needs its update"
+      assert File.exists?(ctx.from)
+      updated.()
+      assert :ok = Sources.remove(entry(agent)["id"])
+      becomes(agent, "gone")
+      refute File.exists?(ctx.from)
+    end
+  end
+
+  describe "what is left to say of it" do
+    setup do
+      setting(:loopyard, :move_look_again_ms, 0)
+    end
+
+    test "one that was removed is said for an hour", ctx do
+      agent = moved(ctx)
+      becomes(agent, "kept")
+      assert :ok = Sources.remove(entry(agent)["id"])
+      becomes(agent, "gone")
+
+      hour = fn ago ->
+        Moves.edit(Loopyard.path(["moves", "sources.json"]), [], fn entries ->
+          for e <- entries, do: Map.put(e, "at", Loopyard.now() - ago)
+        end)
+
+        GenServer.cast(Sources, :look)
+        :sys.get_state(Sources)
+        Sources.for_agent(agent.id)
+      end
+
+      assert [_] = hour.(3_500_000)
+      assert [] = hour.(3_700_000)
+    end
+
+    test "one whose folder was removed by hand is said to be gone, whatever kept it", ctx do
+      for how <- [:asked, :changed, :waits] do
+        from = Path.join(ctx.tmp, "hand-#{how}/shop")
+        File.mkdir_p!(Path.dirname(from))
+        {_, 0} = System.cmd("cp", ["-Rp", ctx.from, from])
+        ctx = %{ctx | from: from, to: Path.join(ctx.tmp, "hand-#{how}/new")}
+        agent = agent(ctx, %{"folder" => from, "name" => "shop"})
+        assert :ok = Agents.move_machine(agent.id, plan(agent, ctx))
+        eventually(fn -> match?([_], Sources.for_agent(agent.id)) end)
+
+        case how do
+          :asked ->
+            :ok = Sources.keep(entry(agent)["id"])
+
+          :changed ->
+            Sources.started(agent.id, ctx.second.id)
+            becomes(agent, "kept")
+            looked(agent)
+            File.write!(Path.join(from, "new"), "someone's")
+            due(agent)
+            becomes(agent, "stays")
+
+          :waits ->
+            :ok
+        end
+
+        :ok = Agents.archive(agent.id)
+        File.rm_rf!(from)
+        Sources.look_again()
+        assert Sources.line(becomes(agent, "gone")) =~ "is not there any more."
+        assert Sources.forgettable?(entry(agent))
+        assert :ok = Sources.forget(entry(agent)["id"])
+        assert Sources.for_agent(agent.id) == []
+      end
+    end
+
+    test "of an archived agent: kept, removed or forgotten, and never what the look would keep",
+         ctx do
+      agent = agent(ctx, %{"folder" => ctx.from, "name" => "shop"})
+      assert :ok = Agents.move_machine(agent.id, plan(agent, ctx))
+      eventually(fn -> match?([_], Sources.for_agent(agent.id)) end)
+      refute Sources.removable?(entry(agent))
+      assert {:error, _} = Sources.forget(entry(agent)["id"])
+      :ok = Agents.archive(agent.id)
+      assert Sources.line(entry(agent)) =~ "is archived, so it is not removed by itself"
+      refute Sources.movable?(entry(agent))
+      assert Sources.keepable?(entry(agent)) and Sources.removable?(entry(agent))
+
+      # Asked for, and looked at all the same.
+      File.write!(Path.join(ctx.from, "new"), "someone's")
+      assert :ok = Sources.remove(entry(agent)["id"])
+      assert Sources.line(becomes(agent, "stays")) =~ "it changed since the move (new)"
+      assert File.exists?(ctx.from)
+      refute Sources.removable?(entry(agent))
+
+      # Nothing else is to become of it: forgotten, and the folder stays.
+      assert Sources.forgettable?(entry(agent))
+      assert :ok = Sources.forget(entry(agent)["id"])
+      assert Sources.for_agent(agent.id) == []
+      assert File.read!(Path.join(ctx.from, "new")) == "someone's"
+      eventually(fn -> not Enum.any?(Moves.told(), &match?([_, "source_forget", _], &1)) end)
+    end
+
+    test "of an archived agent, one that is as it was is removed when asked", ctx do
+      agent = agent(ctx, %{"folder" => ctx.from, "name" => "shop"})
+      assert :ok = Agents.move_machine(agent.id, plan(agent, ctx))
+      eventually(fn -> match?([_], Sources.for_agent(agent.id)) end)
+      :ok = Agents.archive(agent.id)
+      assert :ok = Sources.remove(entry(agent)["id"])
+      becomes(agent, "gone")
+      refute File.exists?(ctx.from)
+      assert File.exists?(Path.join(ctx.to, "lib/shop.ex"))
+    end
+  end
+
   test "the folder itself has the mode it had, there and back", ctx do
     for {mode, n} <- Enum.with_index([0o755, 0o750, 0o555]) do
       from = Path.join(ctx.tmp, "modes#{n}/old/shop")

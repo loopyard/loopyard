@@ -620,6 +620,9 @@ defmodule Loopyard.Agents do
 
     # What a move that did not finish left to take away there.
     Loopyard.Moves.attached(machine_id)
+    # And what could not be said of folders left behind while it was away, or
+    # before its update.
+    Loopyard.Moves.Sources.look_again(machine: machine_id)
     :ok
   end
 

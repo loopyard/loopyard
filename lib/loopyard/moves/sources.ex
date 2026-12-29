@@ -24,7 +24,17 @@ defmodule Loopyard.Moves.Sources do
     * `"removing"`: its machine was told to. Until here it can be kept;
       from here on its machine decides (`LoopyardRunner.Pack.Source.remove/1`),
       and is asked again until it has said how it ended;
-    * `"gone"`: removed; said for a day.
+    * `"gone"`: removed (or, `"by_hand"`, found gone); said for an hour.
+
+  Why one stays is of two kinds. What passes (`@passing`: a machine is away
+  or needs its update) is looked at again as a machine attaches, as the agent
+  moves on, and as a page that shows it is opened (`look_again/1`), and it can
+  be removed all the same, which looks at once. What is about the folder
+  itself (it changed, someone else works in it) only the hourly look clears.
+
+  A folder that is no longer there, whoever took it away, is said to be gone
+  for an hour, and then not at all. A person can have Loopyard forget one
+  that nothing else is to become of (`forget/1`): the folder stays.
 
   All of it is in `moves/sources.json`, read and written each time, so a
   server that starts again goes on with it; this process only sees to it
@@ -40,6 +50,9 @@ defmodule Loopyard.Moves.Sources do
 
   @topic "moves:sources"
   @hour 3_600_000
+  # These say nothing of the folder itself.
+  @passing ~w(old fixed moving to_away to_old to_gone)
+  @of_the_new_one ~w(to_away to_old to_gone)
 
   def start_link(_opts), do: GenServer.start_link(__MODULE__, nil, name: __MODULE__)
   def subscribe, do: Loopyard.subscribe(@topic)
@@ -99,6 +112,8 @@ defmodule Loopyard.Moves.Sources do
 
       if entry["folders"] == [], do: entries, else: [entry | entries]
     end)
+
+    GenServer.cast(__MODULE__, :look)
   end
 
   defp place(base, _start, "."), do: base
@@ -114,7 +129,12 @@ defmodule Loopyard.Moves.Sources do
         end
       end
 
-    %{entry | "folders" => folders}
+    entry = %{entry | "folders" => folders}
+
+    # What was said of the machine it has just left is no longer so.
+    if entry["stage"] == "stays" and entry["why"] in @of_the_new_one,
+      do: Map.merge(entry, day()),
+      else: entry
   end
 
   defp moved_on(entry, _id, _plan, _went), do: entry
@@ -176,12 +196,71 @@ defmodule Loopyard.Moves.Sources do
 
   defp find(id), do: Enum.find(list(), &(&1["id"] == id))
 
-  def keepable?(entry), do: entry["stage"] in ["waits", "kept", "going"]
+  @doc """
+  Look again at what may have passed since: of agent `:agent`, or what has to
+  do with machine `:machine`, or all. A page asks as it is opened; what was
+  looked at a moment ago is not looked at again for that.
+  """
+  def look_again(which \\ []), do: GenServer.cast(__MODULE__, {:look_again, Map.new(which)})
 
-  def removable?(entry),
-    do: entry["stage"] == "kept" or (entry["stage"] == "stays" and entry["asked"] == true)
+  @doc """
+  Say no more of it. What Loopyard knows of the folder goes, on its machine
+  too; the folder itself stays.
+  """
+  def forget(id) do
+    case find(id) do
+      nil ->
+        :ok
+
+      entry ->
+        me = make_ref()
+
+        change(fn entries ->
+          Enum.reject(entries, fn e ->
+            gone? = e["id"] == id and forgettable?(e)
+            if gone?, do: Process.put(me, true)
+            gone?
+          end)
+        end)
+
+        if Process.delete(me) do
+          if entry["stage"] != "gone", do: Moves.forget_sent(entry["machine"], id)
+          :ok
+        else
+          {:error, line(find(id) || entry)}
+        end
+    end
+  end
+
+  # Not asked to stay yet: also what stays by itself goes once it may.
+  def keepable?(entry),
+    do:
+      entry["stage"] in ["waits", "kept", "going"] or
+        (entry["stage"] == "stays" and entry["asked"] != true)
+
+  def removable?(entry) do
+    case entry["stage"] do
+      "kept" -> true
+      # Its agent will not start there by itself.
+      "waits" -> at_rest?(entry)
+      "stays" -> entry["asked"] == true or (passing?(entry) and entry["why"] != "to_gone")
+      _ -> false
+    end
+  end
+
+  def forgettable?(entry) do
+    entry["stage"] == "gone" or
+      (entry["stage"] == "stays" and (not passing?(entry) or entry["why"] == "to_gone"))
+  end
 
   def there?(entry), do: entry["stage"] in ["waits", "kept", "stays"]
+
+  @doc "Whether its agent could move back there: one that is archived is brought back first."
+  def movable?(entry), do: there?(entry) and not at_rest?(entry)
+
+  defp passing?(entry), do: entry["asked"] != true and entry["why"] in @passing
+
+  defp at_rest?(entry), do: not match?(%Agent{archived: false}, Agents.get(entry["agent"]))
 
   @doc "Whether `path` on `machine` is, or is in, a folder that is being removed right now."
   def going?(machine, path) do
@@ -192,6 +271,9 @@ defmodule Loopyard.Moves.Sources do
   end
 
   @doc "What is to be said of one, in a line or two."
+  def line(%{"stage" => "gone", "by_hand" => true} = e),
+    do: "The folder on #{e["machine_name"]} is not there any more."
+
   def line(%{"stage" => "gone"} = e), do: "The folder on #{e["machine_name"]} was removed."
 
   def line(%{"stage" => stage} = e) when stage in ["going", "removing"] do
@@ -205,7 +287,10 @@ defmodule Loopyard.Moves.Sources do
 
     case e do
       %{"stage" => "waits"} ->
-        "#{there}, as it was. It is kept until #{e["name"]} has started on #{e["to_name"]}, and for a day after."
+        if at_rest?(e),
+          do: "#{there}, as it was. #{e["name"]} is archived, so it is not removed by itself.",
+          else:
+            "#{there}, as it was. It is kept until #{e["name"]} has started on #{e["to_name"]}, and for a day after."
 
       %{"stage" => "kept"} ->
         "#{there}, as it was. It is removed #{until(e)}."
@@ -227,7 +312,7 @@ defmodule Loopyard.Moves.Sources do
 
   @doc false
   def why(%{"why" => why} = e) do
-    names = Enum.join(e["names"] || [], ", ")
+    names = Enum.join(if(why in @of_the_new_one, do: went_to(e), else: e["names"] || []), ", ")
     machine = e["machine_name"]
 
     case why do
@@ -246,6 +331,14 @@ defmodule Loopyard.Moves.Sources do
     end
   end
 
+  # Where what was carried is by now, by name.
+  defp went_to(entry) do
+    for folder <- entry["folders"],
+        [id, _path] = folder["there"] || there_now(entry),
+        uniq: true,
+        do: (Machines.get(id) || %{name: entry["to_name"]}).name
+  end
+
   # --- seeing to it ---
 
   @impl true
@@ -256,6 +349,46 @@ defmodule Loopyard.Moves.Sources do
 
   @impl true
   def handle_cast(:look, state), do: {:noreply, look(state)}
+
+  def handle_cast({:look_again, which}, state) do
+    now = Loopyard.now()
+    lately = now - Application.get_env(:loopyard, :move_look_again_ms, 30_000)
+
+    # Up on the new machine without a word of it having come here.
+    for %{"stage" => "waits"} = e <- list(),
+        up_elsewhere?(e),
+        do: started(e["agent"], Agents.get(e["agent"]).machine_id)
+
+    again? = fn e ->
+      e["stage"] in ["waits", "kept", "stays"] and
+        case which do
+          %{machine: id} -> passing?(e) and (e["machine"] == id or id in where(e))
+          %{agent: id} -> e["agent"] == id and (e["looked"] || 0) < lately
+          _ -> (e["looked"] || 0) < lately
+        end
+    end
+
+    if Enum.any?(list(), again?) do
+      change(fn entries ->
+        for e <- entries, do: if(again?.(e), do: Map.put(e, "look_at", now), else: e)
+      end)
+    end
+
+    {:noreply, look(state)}
+  end
+
+  defp where(entry), do: for(%{"there" => [id, _path]} <- entry["folders"], do: id)
+
+  defp up_elsewhere?(entry) do
+    case Agents.get(entry["agent"]) do
+      %Agent{archived: false} = agent ->
+        agent.machine_id != entry["machine"] and
+          Agents.status(agent).phase in [:ready, :working]
+
+      _ ->
+        false
+    end
+  end
 
   @impl true
   def handle_info(:tick, state) do
@@ -300,11 +433,15 @@ defmodule Loopyard.Moves.Sources do
   end
 
   # Said for long enough; or its machine was taken away from Loopyard.
-  defp over?(%{"stage" => "gone", "at" => at}, now), do: now - at > keep_ms()
+  defp over?(%{"stage" => "gone", "at" => at}, now),
+    do: now - at > Application.get_env(:loopyard, :move_gone_ms, @hour)
+
   defp over?(entry, _now), do: Machines.get(entry["machine"]) == nil
 
   defp due?(entry, now) do
-    entry["stage"] in ["kept", "stays", "going", "removing"] and entry["asked"] != true and
+    # One that waits is looked at when someone asks (`look_again/1`).
+    (entry["stage"] in ["kept", "stays", "going", "removing"] or
+       (entry["stage"] == "waits" and is_integer(entry["look_at"]))) and
       (entry["look_at"] || 0) <= now and Machines.attached?(entry["machine"]) and
       Moves.kept(entry["agent"]) == nil
   end
@@ -312,7 +449,33 @@ defmodule Loopyard.Moves.Sources do
   # When its time has come: every file is read first, for as long as that
   # takes, and until then it can still be kept. Then its machine is told, and
   # looks once more as it takes it.
-  defp see_to(entry) do
+  defp see_to(%{"stage" => stage} = entry) do
+    cond do
+      gone?(entry) -> seen(entry, :gone)
+      # Only whether it is there: a person has said that it stays, or it is
+      # known to.
+      stage == "waits" or entry["asked"] == true -> later(entry)
+      true -> see_whether(entry)
+    end
+  end
+
+  # Asked first, and of every one: also a folder that stays for a reason of
+  # its own may have been removed by hand.
+  defp gone?(entry) do
+    paths = Enum.map(entry["folders"], & &1["path"])
+
+    match?(
+      {:ok, %{"ok" => true, "there" => []}},
+      Moves.ask(entry["machine"], "source_there", %{"paths" => paths}, 60_000, true)
+    )
+  end
+
+  defp later(entry) do
+    now = now()
+    claim(entry["id"], &same?(&1, entry), %{"look_at" => now + @hour, "looked" => now})
+  end
+
+  defp see_whether(entry) do
     due? =
       entry["stage"] in ["going", "removing"] or
         (entry["stage"] == "kept" and entry["until"] <= now())
@@ -408,7 +571,8 @@ defmodule Loopyard.Moves.Sources do
     changes =
       case stays do
         :gone ->
-          %{"stage" => "gone", "at" => now()}
+          mine? = entry["stage"] in ["going", "removing"]
+          %{"stage" => "gone", "at" => now(), "by_hand" => not mine?}
 
         [] ->
           if entry["stage"] == "stays", do: day(), else: %{"look_at" => entry["until"]}
@@ -429,8 +593,8 @@ defmodule Loopyard.Moves.Sources do
           }
       end
 
-    # Unless a person said something else of it meanwhile.
-    claim(entry["id"], &(&1["stage"] == entry["stage"]), changes)
+    # Unless a person said something else of it meanwhile, or its agent moved on.
+    claim(entry["id"], &same?(&1, entry), Map.put(changes, "looked", now()))
   end
 
   @doc """
