@@ -1,5 +1,5 @@
 // node shot.js STATEFILE URL OUTPREFIX SCOPE [ACTIONS_JSON]
-// Opens URL at phone (light, dark) and desktop sizes in WebKit, does the
+// Opens URL at phone and desktop sizes, light and dark, in WebKit, does the
 // actions, measures inside SCOPE as ui-build says, and takes a screenshot.
 const { webkit } = require(process.env.PW);
 const SCALE = { phone: [14, 16, 18, 20, 24, 30], desktop: [13, 15, 17, 20, 24, 34] };
@@ -40,7 +40,7 @@ const measure = (scope) => {
   const [state, url, out, scope, actions] = process.argv.slice(2);
   const browser = await webkit.launch();
   const results = [];
-  for (const [w, h, tag, scheme] of [[402, 874, 'phone', 'light'], [402, 874, 'phone-dark', 'dark'], [1440, 900, 'desktop', 'light']]) {
+  for (const [w, h, tag, scheme] of [[402, 874, 'phone', 'light'], [402, 874, 'phone-dark', 'dark'], [1440, 900, 'desktop', 'light'], [1440, 900, 'desktop-dark', 'dark']]) {
     const ctx = await browser.newContext({ storageState: state, viewport: { width: w, height: h }, deviceScaleFactor: 2, colorScheme: scheme,
       // A phone is touched: the pointer is coarse, and controls are a finger's height.
       hasTouch: w < 800, isMobile: w < 800 });
@@ -67,7 +67,7 @@ const measure = (scope) => {
     const scale = SCALE[tag.startsWith('phone') ? 'phone' : 'desktop'];
     const off = Object.keys(m.sizes || {}).filter((k) => !scale.includes(Number(k)));
     results.push({ tag, note, innerWidth: m.innerWidth, found: m.found, overflow: m.overflow, sizes: m.sizes, off_scale: off,
-      past: m.past, clipped: m.clipped, taps: tag === 'desktop' ? [] : m.taps, emdash: m.emdash });
+      past: m.past, clipped: m.clipped, taps: tag.startsWith('desktop') ? [] : m.taps, emdash: m.emdash });
     await ctx.close();
   }
   await browser.close();

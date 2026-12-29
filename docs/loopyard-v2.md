@@ -2020,9 +2020,10 @@ and must be the listed one; then everything on the list is looked at where
 it lies (kind, size, mode) and there may be nothing else; and once more,
 right before it is renamed into place in one step, nothing may have changed
 since. It never writes over a folder that holds something: the summary says
-so first and offers another path. The folder on the old machine is never
-changed. A file that is not what was listed when its turn comes stops the
-move, naming it: the copy would be of something that never was.
+so first and offers another path. The folder on the old machine is not
+touched until the agent has started on the new one, and for a day after. A file that is not what was
+listed when its turn comes stops the move, naming it: the copy would be of
+something that never was.
 
 A move goes on by itself when a link drops, or a runner, a machine or this
 server stops. There is one way of doing that: the same thing again from the
@@ -2044,12 +2045,69 @@ The rules of that:
 |---|---|
 | How long it waits | Ten minutes from the drop, and again from the next one if more had arrived by then, so a runner that ends at the same file each time does not go on for ever. The step that waits says "Waiting for studio. It goes on from here by itself.", with Cancel. |
 | After that | It is put back: the agent goes on where it was (as soon as that machine is there, if that was the one away), nothing is in place, and what arrived stays for a day. The same move made again to that machine has the same id (`moves/left.json`), so it too sends only the rest; the summary says how much is there already, and counts it as room. |
-| Cancel | Takes everything away, what an earlier try left included. A machine that is away is told when it is back (`moves/owed.json`). |
+| Cancel | Works in every stage until the agent has started on the new machine, and at once: the process that carries is stopped and the agent goes on where it was, while the new machine takes everything away, what an earlier try left included. A machine that is away is told when it is back, and one that did not answer is asked again every minute (`moves/owed.json`; what it is told once a move is over is owed the same way, `moves/told.json`). |
+| It does not start there | A start that fails, a coding agent that ends as it starts, or ten minutes without one: put back like a cancelled one, with what the agent's record said before. |
 | Another machine chosen | What the first try left is taken away there. |
 | The disk fills | Everything of the move is taken away at once: a full disk is worse than sending again. So is all of it when nothing had arrived yet, or when someone took the arriving folder away. |
 | The new machine is removed | Its runner takes everything away before it stops. |
 | What is kept, and how long | A day after anything of the move last came. A runner looks as it starts and once an hour (`Pack.sweep/1`). |
-| This server restarts | A move whose agent had been stopped for it goes on. The plan is on disk already (`moves/<agent>.json`); with it goes what is needed to start the agent again (whether it was at work, what was cut short, its steps so far). One still finishing up had changed nothing, and is said not to have happened. |
+| This server restarts | A move whose agent had been told to stop goes on, one that waited for an update still waits, and one that was starting on the new machine goes on starting. The plan is on disk already (`moves/<agent>.json`); with it goes what is needed to start the agent again (whether it was at work, what was cut short, its steps so far) and what its record said before. One still finishing up is said not to have happened, and an agent that had been interrupted or asked for its note is told so. |
+
+Every stage a move can be in is named in one place, `Loopyard.Moves.Stage`:
+what the page says of it, what Cancel does, how long it may last, what
+happens when that is over, what a restart does with it, and which stages may
+follow. `Loopyard.Agents.Server` changes a stage in one function that asks it
+first; a change it does not name stops a test, and on a server puts the
+whole move back. There are two ends: arrived, or put back. The agent's record
+says the new machine as soon as everything is in place, but the move is over,
+and settled there, only when the agent's process is up. One that was not at
+work has nothing to start: it has arrived when all of it is in place.
+
+| Stage | Until | Cancel | Too long | This server restarts |
+|---|---|---|---|---|
+| queued | others at either machine are over | not begun | twelve hours: not moved | looks again |
+| waiting | its machine's update is over | not begun | an hour: not moved | waits on |
+| looking | both machines were looked at again | not begun | ten minutes: not moved | waits again, then looks |
+| finishing | the drain is over | it stays | the drain's own waits and half a minute: it stays | put back |
+| stopping | its process has ended | cancelling | a minute: taken as ended | goes on |
+| cancelling | its process has ended | | a minute: taken as ended | put back |
+| carrying | every part is there | put back | five minutes without a word: put back | goes on |
+| paused | the machine is back | put back | ten minutes since anything more came: put back | goes on |
+| placing | the new machine says it is in place | put back | five minutes: put back | goes on |
+| starting | its process is up there | put back | ten minutes: put back | goes on |
+
+At most two moves go on at one machine, sending or receiving
+(`Loopyard.Moves.Turns`). The rest wait in the order they were asked for,
+before their agent is stopped, so it goes on working until its own folder is
+next. That also bounds what moves take of a link: a stream each, of the 128
+that terminals, ports and screens share. What waited is looked at again when
+its turn comes, the room there included.
+
+The stages live in the agent's own server and not in a process per move,
+since nearly each of them is about that agent's process, its queued messages
+and its record, which only that server may change. What takes long is outside
+it: the carrying is a process of its own that says how far it is, and can be
+stopped at any moment.
+
+The folder a move leaves is `Loopyard.Moves.Sources`' (`moves/sources.json`).
+It is kept until the agent has started on the new machine and a day from
+then, and is then removed. The agent's page and the Move agents page say
+so, with "Keep it", "Remove it now" and "Move it back". It is not removed by
+itself, and the page says why, when something in it was not carried, another
+agent (archived ones too) works in it or in a folder in it, worktrees
+elsewhere hang off its repository, git was told to keep it, agents may start
+in it, or it changed since. The old machine says which
+(`LoopyardRunner.Pack.Source`): its sender wrote down the list of what it
+sent (`moves/sent/<part>`), and a folder is removed only right after every
+file was read and is on that list. A removed worktree is removed as git
+would: its branch and repository stay. One that stays is looked at every
+hour, and has a day from when nothing keeps it.
+
+Moving back goes to the folder that was left unless another place is typed.
+If it is still what was left, the new folder is put together from it (a file
+that is the same is linked, so no bytes and no room are needed), and only what
+differs is sent. The folder that was there is put aside until the agent has
+started, so a move back that is given up leaves it as it was.
 
 A runner keeps a small ledger of what a move has there (`moves/<move>.json`
 in its folder). What it takes away is first renamed to a name of its own
@@ -2113,8 +2171,7 @@ through the same code (`Loopyard.Agents.Pause`, the pause marked as the
 move's): its turn is given a while to finish by itself, and one that does is
 never interrupted; what it left going is given a while; only then is it
 interrupted and asked for a note, each wait bounded, and "Stop now" ends the
-waiting. One at rest skips that. Cancel works until it is being put in
-place, and whenever a machine is waited for. A move asked for while the
+waiting. One at rest skips that. A move asked for while the
 agent's machine is being updated waits, saying so on the agent's page, and
 is worked out again and begun when the update is over. On arrival the agent
 is told where it now runs and that tools, runtimes, services and paths may
@@ -2123,7 +2180,7 @@ differ (`Loopyard.Inference.Handoff.arrival_prompt/7`).
 Agents that are stopped or never ran move without being started, and
 start on the new machine with the next message. Archived agents move too,
 from the Move agents page, which lists them marked: one has no server of
-its own, so the queue carries it (`Loopyard.Moves.move_archived/2`), its
+its own, so the queue carries it (`Loopyard.Moves.move_archived/3`), its
 record says where it now is, and it stays archived. "Bring it back" in the
 list of what moved (`Loopyard.Agents.unarchive/1`) makes it an agent again,
 and it starts there with the next message, told that it moved.

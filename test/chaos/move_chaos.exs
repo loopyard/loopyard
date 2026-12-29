@@ -1764,6 +1764,20 @@ defmodule Chaos.Cases do
        %{moves: false, refused: true, no_rerun: true, said: "all of it worked"},
        fn -> main_server(fn -> across("one") end) end},
 
+      # ---- 15. what a move leaves on the old machine
+      {"Remove it now: the old folder goes, the new one is as it was", %{moves: true},
+       fn -> left_behind(fn _scene, _id -> :ok end) end},
+      {"Remove it now, the old machine's link cut meanwhile: it goes once it is back",
+       %{moves: true},
+       fn -> left_behind(fn _scene, _id -> pulled("one", 3_000) end, away: true) end},
+      {"a file changed there since: it is not removed", %{moves: true}, &left_changed/0},
+      {"moved back, a repository with work in it: nothing that is there is sent", %{moves: true},
+       fn -> back(:repo) end},
+      {"moved back, a worktree: nothing that is there is sent", %{moves: true},
+       fn -> back(:worktree) end},
+      {"moved back, cancelled on the way: both folders are as they were",
+       %{moves: false, target_kept: true}, &back_cancelled/0},
+
       # ---- last, since the old machine does not come back
       {"old machine removed from Loopyard after the move", %{moves: true, no_rerun: true},
        &source_removed/0}
@@ -1844,6 +1858,113 @@ defmodule Chaos.Cases do
 
     m(queue, :clear)
     {%{a | target: Path.join(under, a.name)}, %{}}
+  end
+
+  # ---- what a move leaves on the old machine
+
+  defp left_of(scene) do
+    wait(
+      fn ->
+        Enum.find(
+          m(Loopyard.Moves.Sources, :for_agent, [scene.id]),
+          &(&1["stage"] in ["kept", "stays"])
+        )
+      end,
+      "what it left there looked at",
+      30_000
+    )
+  end
+
+  # Looked at once the checks that every move gets are made, since they
+  # compare the two folders.
+  defp left_behind(fault, opts \\ []) do
+    scene = go(scene("l#{n()}", :repo))
+
+    also = fn ->
+      there = Folders.hash(scene.target)
+      %{"id" => id} = left_of(scene)
+      if opts[:away], do: Proxy.set("one", :down)
+      :ok = m(Loopyard.Moves.Sources, :remove, [id])
+      fault.(scene, id)
+      wait(fn -> not File.exists?(scene.folder) end, "the old folder gone", 90_000)
+      wait(fn -> arriving() == [] and ledgers() == [] end, "nothing left of it", 60_000)
+      Folders.hash(scene.target) == there and talk(scene, "still here") != nil
+    end
+
+    {scene, %{also: also}}
+  end
+
+  defp left_changed do
+    scene = go(scene("l#{n()}", :repo))
+
+    also = fn ->
+      %{"id" => id} = left_of(scene)
+      File.write!(Path.join(scene.folder, "since.txt"), "written after the move\n")
+      m(Loopyard.Moves.Sources, :remove, [id])
+
+      stays =
+        wait(
+          fn ->
+            Enum.find(
+              m(Loopyard.Moves.Sources, :for_agent, [scene.id]),
+              &(&1["stage"] == "stays")
+            )
+          end,
+          "it staying",
+          60_000
+        )
+
+      IO.puts("   #{m(Loopyard.Moves.Sources, :line, [stays])}")
+      stays["why"] == "changed" and File.exists?(Path.join(scene.folder, "since.txt"))
+    end
+
+    {scene, %{also: also}}
+  end
+
+  # The scene of the way back: from where it was moved to, to where it was.
+  defp returning(kind) do
+    scene = go(scene("b#{n()}", kind, bytes: 20_000_000, files: 400))
+    :done = outcome(scene.id)
+    # Its day begins once it has started there.
+    talk(scene, "there")
+    left_of(scene)
+    m(@agents, :move_seen, [scene.id])
+    File.write!(Path.join(scene.target, "written-there.txt"), "new since the move\n")
+
+    back = %{
+      scene
+      | from: scene.to,
+        to: scene.from,
+        folder: scene.target,
+        target: scene.folder,
+        watched: [scene.target]
+    }
+
+    Proxy.zero()
+    back |> Map.put(:before, snapshot(back)) |> Map.put(:before_trees, trees(back))
+  end
+
+  defp back(kind) do
+    scene = go(returning(kind))
+    sent = Proxy.total(scene.from, :up)
+    IO.puts("   20 MB there; #{mb(sent)} sent back")
+    true = sent < 3_000_000
+    scene
+  end
+
+  defp back_cancelled do
+    scene = returning(:repo)
+    # Enough that is new for the cancel to come while it is sent.
+    File.write!(Path.join(scene.folder, "new.bin"), :crypto.strong_rand_bytes(30_000_000))
+    scene = scene |> Map.put(:before, snapshot(scene)) |> Map.put(:before_trees, trees(scene))
+    was = Folders.hash(scene.target)
+    Proxy.set(scene.from, {:slow, 4_000_000})
+    :ok = move(scene)
+    at(scene, "send")
+    wait(fn -> Proxy.passed(scene.from) > 4_000_000 end, "bytes on their way", 60_000)
+    :ok = m(@agents, :move_cancel, [scene.id])
+    {:failed, _} = settled(scene)
+    {scene, %{also: fn -> Folders.hash(scene.target) == was end}}
   end
 
   defp source_removed do
@@ -2521,7 +2642,7 @@ defmodule Chaos.Pages do
   @moduledoc """
   The move's pages in a real browser (WebKit, by Playwright), on this
   run's own server, with busy data: `test/chaos/run pages`. Each state is
-  opened at 402x874 (light and dark) and 1440x900, measured inside its own
+  opened at 402x874 and 1440x900, light and dark, measured inside its own
   part (font sizes against the scale, anything past the window's edge,
   tap targets under 44 px on the phone), and saved to `LOOPYARD_SHOTS`
   (default /tmp/lymove-shots). The scripts are `test/chaos/pages/*.js`.
@@ -2612,11 +2733,26 @@ defmodule Chaos.Pages do
 
   defp agent_page(scene), do: "/agents/#{scene.id}"
 
+  defp source(id), do: Enum.find(m(Loopyard.Moves.Sources, :list, []), %{}, &(&1["id"] == id))
+
+  # The stand-in takes its time to come up.
+  defp slow_start(fun) do
+    file = dir("claude-cmd")
+    was = File.read!(file)
+    File.write!(file, String.replace(was, "\n", "\nsleep 90\n", global: false))
+
+    try do
+      fun.()
+    after
+      File.write!(file, was)
+    end
+  end
+
   def run do
     one = machine("one").id
     two = machine("two").id
     # Names as long as people give machines.
-    m(Loopyard.Machines, :rename, [one, "Brad's MacBook Pro 16 (studio, upstairs)"])
+    m(Loopyard.Machines, :rename, [one, "MacBook Pro 16 (studio, upstairs)"])
     m(Loopyard.Machines, :rename, [two, "mac-mini-build-farm-07.local"])
     sign_in()
     IO.puts("| state | size | width | font sizes | measured |")
@@ -2706,6 +2842,53 @@ defmodule Chaos.Pages do
 
     # 7. Done.
     shot("7-steps-done", agent_page(busy), "#move-steps")
+
+    # 7b. What it left on the machine it came from: on its page, beside the
+    # conversation, and the summary of moving it back.
+    [left] = m(Loopyard.Moves.Sources, :for_agent, [busy.id])
+    wait(fn -> source(left["id"])["stage"] == "kept" end, "what it left being kept", 30_000)
+    shot("7b-left-behind", agent_page(busy), "#move-steps [data-source]")
+    machine_view = [%{click: ~s|#details-sheet [phx-value-view="machine"]|}]
+    shot("7c-left-behind-details", agent_page(busy) <> "/details", "[data-source]", machine_view)
+
+    shot("7d-moving-back", "/agents/#{busy.id}/move?to=#{one}", "#move-sheet", [
+      %{wait: "#move-go", ms: 120_000}
+    ])
+
+    # 7e. Changed since: it stays. And one asked away while its machine is
+    # not there.
+    File.write!(Path.join(busy.folder, "notes-written-since.txt"), "later\n")
+    :ok = m(Loopyard.Moves.Sources, :remove, [left["id"]])
+    wait(fn -> source(left["id"])["stage"] == "stays" end, "it staying", 60_000)
+    gone = scene("press-kit", :plain)
+    :ok = move(gone)
+    settled(gone)
+    talk(gone, "hello there")
+    [away] = m(Loopyard.Moves.Sources, :for_agent, [gone.id])
+    wait(fn -> source(away["id"])["stage"] == "kept" end, "it being kept", 30_000)
+    Proxy.set("one", :down)
+    wait(fn -> not attached?("one") end, "the old machine away", 60_000)
+    :ok = m(Loopyard.Moves.Sources, :remove, [away["id"]])
+    kept = scene("handbook", :plain, on: "two")
+    Proxy.set("one", :pass)
+    wait(fn -> attached?("one") end, "the old machine back", 60_000)
+    :ok = move(kept)
+    settled(kept)
+    wait(fn -> source(away["id"])["stage"] == "gone" end, "it gone", 60_000)
+    shot("7e-left-behind-all", "/moves", "#moves-sources")
+
+    # 7f. In place there, and not up yet.
+    starting = scene("release-notes", :plain, state: :working)
+
+    slow_start(fn ->
+      :ok = move(starting)
+      :ok = m(@agents, :move_hurry, [starting.id])
+      wait(fn -> view(starting.id).move[:stage] == :starting end, "it starting there", 120_000)
+      shot("7f-steps-starting", agent_page(starting), "#move-steps")
+      :ok = m(@agents, :move_cancel, [starting.id])
+      settled(starting)
+      shot("7g-steps-put-back", agent_page(starting), "#move-steps")
+    end)
 
     # 8. Waiting for its machine's update.
     held = scene("ios-app-release-train", :plain)

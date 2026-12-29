@@ -116,6 +116,26 @@ is ten one-minute bars drawn **newest on the left** (`UI.Graph.spark/1`), and
 an agent whose turn is over with sub-agents or commands still going is at
 work (`status_words/1`, the turn bar's `busy`).
 
+## Testing a move to another machine
+
+`test/support/moving.ex` has two machines in one VM, the second behind a
+`CutProxy` that can be cut and mended. What a process prints goes out by the
+first machine's link only, so an agent is never seen running on the second:
+`up_there/2` says what its runner would. Agents' supervisor gives up at more
+than three restarts in five seconds, so `restart/1` spaces them.
+
+A stage is declared in `Loopyard.Moves.Stage` and changed through `stage/3`
+in the agent's server. A test that finds one the declaration does not allow
+raises. `LOOPYARD_WALKS=200 mix test test/loopyard/moves_walk_test.exs` makes
+random moves; one that fails prints its `LOOPYARD_WALK_SEED`. With
+`LOOPYARD_TIMES=1` it prints how long giving a move up takes.
+
+`test/chaos/run` does the same with three real programs, and
+`test/chaos/run pages` opens every state in WebKit with busy data and saves
+the screenshots (`LOOPYARD_SHOTS`). Run `mix assets.build` first. An idle
+agent is not started by a move: its folder on the old machine stays until it
+gets a message there, and for a day after.
+
 ## A sheet that flashes and replaces the conversation
 
 Check the rendered opener and the destination together. A link with
