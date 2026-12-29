@@ -1300,6 +1300,9 @@ defmodule LoopyardRunner.Link do
     |> put_fact("services", LoopyardRunner.Abilities.offered())
     # An agent started again has its ports again (`Ports.proc_started/1`).
     |> put_fact("ports_stay", true)
+    # In the hello, before any agent is asked about: whether the machine
+    # restarted under it decides if it is started again.
+    |> put_fact("booted_at", OS.booted_at())
   end
 
   defp facts(%{on: :direct, link: {host, _port} = link} = state) do
