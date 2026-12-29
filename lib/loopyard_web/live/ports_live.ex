@@ -1,14 +1,16 @@
 defmodule LoopyardWeb.PortsLive do
   @moduledoc """
   The dev servers agents registered, each at a port of Loopyard's own that
-  opens it from wherever this page was opened (`Loopyard.Ports`). Each says
-  where it opens, what listens on the far side, its agent and its machine,
-  a row each in the one list every set of things is drawn as
-  (`LoopyardWeb.UI.Listing`). It keeps itself current.
+  opens it from wherever this page was opened (`Loopyard.Ports`). A row each
+  in the one list every set of things is drawn as (`LoopyardWeb.UI.Listing`):
+  its name, which opens it, over its address and what serves it; how busy it
+  was in the last hour (`Ports.visits/0`, real requests only); its agent and
+  its machine. Everything else is in its menu (`UI.PortMenu`) or on its own
+  page. It keeps itself current.
 
-  An owner also sees each machine's own named ports there, a machine's
-  screen (`Loopyard.Screens`): "Screen sharing" on that machine, opening
-  its Screen page.
+  An owner also sees the machines' screens that can be opened
+  (`Loopyard.Screens`), each opening its Screen page. One whose Screen
+  Sharing is off is not an open port, and its machine's page says so.
 
   The same page is one machine's ports (`/machines/:id/ports`): only those,
   said in the title, with the way to them all.
@@ -21,6 +23,8 @@ defmodule LoopyardWeb.PortsLive do
   def mount(params, _session, socket) do
     if connected?(socket) do
       Ports.subscribe()
+      Ports.subscribe_visits()
+      :timer.send_interval(60_000, :visits)
       Machines.subscribe()
       Agents.subscribe()
     end
@@ -72,24 +76,24 @@ defmodule LoopyardWeb.PortsLive do
       scope: scope,
       ports: if(of, do: Enum.filter(ports, &(&1.machine_id == of)), else: ports),
       all: length(ports),
+      visits: Ports.visits(),
       agents: agents,
       statuses: Map.new(agents, fn {id, agent} -> {id, Agents.status(agent)} end),
       machines: Map.new(Machines.list(), &{&1.machine.id, &1}),
-      screens: for(s <- screens(socket.assigns.person), of in [nil, s.machine.id], do: s)
+      screens: for(m <- screens(socket.assigns.person), of in [nil, m.id], do: m)
     )
   end
 
   defp titled(nil), do: "Ports"
   defp titled(machine), do: "Ports on #{machine.name}"
 
-  # The machines whose screen an owner can open from here, and those whose
-  # Screen Sharing is off there (said, not hidden).
+  # The machines whose screen an owner can open from here.
   defp screens(person) do
     if People.owner?(person) do
       for %{machine: machine} <- Machines.list(),
           machine.screen != false,
-          (service = Screens.service(machine.id)) in ["available", "off"],
-          do: %{machine: machine, off: service == "off"}
+          Screens.service(machine.id) == "available",
+          do: machine
     else
       []
     end
@@ -97,6 +101,11 @@ defmodule LoopyardWeb.PortsLive do
 
   @impl true
   def handle_info(:tick, socket), do: {:noreply, tick(socket)}
+
+  # A request to a port, or a minute gone by: only the graphs move.
+  def handle_info(said, socket) when said in [:visits, {:ports, :visited}],
+    do: {:noreply, assign(socket, visits: Ports.visits())}
+
   def handle_info(_changed, socket), do: {:noreply, load(socket)}
 
   @impl true
@@ -132,11 +141,13 @@ defmodule LoopyardWeb.PortsLive do
         :if={@ports != [] or @screens != []}
         id="ports"
         lead="Port"
-        cols={["Opens at", "Serving", "Agent"] ++ if(@of, do: [], else: ["Machine"])}
+        cols={["Last hour", "Agent"] ++ if(@of, do: [], else: ["Machine"])}
+        acts
       >
         <.port_row
           :for={port <- @ports}
           port={port}
+          visits={@visits[port.listen]}
           host={@host}
           agent={@agents[port.agent_id]}
           status={@statuses[port.agent_id] || %{}}
@@ -145,14 +156,13 @@ defmodule LoopyardWeb.PortsLive do
           tick={@tick}
           of?={@of != nil}
         />
-        <.screen_row :for={s <- @screens} machine={s.machine} off={s.off} of?={@of != nil} />
+        <.screen_row :for={machine <- @screens} machine={machine} of?={@of != nil} />
       </.listing>
     </.shell>
     """
   end
 
   attr :machine, :map, required: true
-  attr :off, :boolean, required: true
   attr :of?, :boolean, required: true, doc: "on its machine's own page of ports"
 
   # A machine's screen, a port of the machine itself: where an agent's port
@@ -162,29 +172,19 @@ defmodule LoopyardWeb.PortsLive do
     ~H"""
     <.listing_row id={"screen-#{@machine.id}"}>
       <:mark>
-        <.line_icon name={:laptop} class={["size-9 flex-none", quiet_class()]} weight="1.25" />
+        <.line_icon name={:laptop} class={["size-7 flex-none", quiet_class()]} weight="1.5" />
       </:mark>
       <:title>
-        <.listing_link navigate={~p"/machines/#{@machine.id}"}>Screen sharing</.listing_link>
+        <.opens
+          id={"screen-#{@machine.id}-open"}
+          href={~p"/machines/#{@machine.id}/screen"}
+          data-shell="window"
+        >
+          Screen sharing
+        </.opens>
       </:title>
       <:sub>{@machine.name}'s screen</:sub>
-      <:cell label="Opens at">
-        <a
-          :if={!@off}
-          href={~p"/machines/#{@machine.id}/screen"}
-          target="_blank"
-          rel="noopener"
-          data-shell="window"
-          id={"screen-#{@machine.id}-open"}
-          class={button_class(:plain)}
-        >
-          Open
-        </a>
-        <span :if={@off} class={["block truncate", quiet_class()]}>Off on the machine</span>
-      </:cell>
-      <:cell label="Serving">
-        <span class={["block truncate", quiet_class()]}>The machine's own</span>
-      </:cell>
+      <:cell label="Last hour" blank={true}></:cell>
       <:cell label="Agent" blank={true}></:cell>
       <:cell :if={!@of?} label="Machine">
         <.listing_link navigate={~p"/machines/#{@machine.id}"} block>
@@ -195,7 +195,20 @@ defmodule LoopyardWeb.PortsLive do
     """
   end
 
+  attr :rest, :global, include: ~w(href)
+  slot :inner_block, required: true
+
+  # A row's name, where pressing it opens the thing itself in a window.
+  defp opens(assigns) do
+    ~H"""
+    <a target="_blank" rel="noopener" class="focus-ring rounded hover:underline" {@rest}>
+      {render_slot(@inner_block)}
+    </a>
+    """
+  end
+
   attr :port, :map, required: true
+  attr :visits, :list, default: nil, doc: "requests in the last hour, twelve counts; nil for none"
   attr :host, :string, required: true
   attr :agent, :map, default: nil
   attr :status, :map, required: true
@@ -204,21 +217,29 @@ defmodule LoopyardWeb.PortsLive do
   attr :tick, :integer, required: true
   attr :of?, :boolean, required: true, doc: "on its machine's own page of ports"
 
-  # A port in the list of them: its name, which opens its own page, and the
-  # port it leads to on its machine; then where it opens from here, what
-  # serves it, and the agent and machine it is with. Only what keeps it from
-  # being reached has colour: its machine away, its agent in trouble.
+  # A port in the list of them. Only what keeps it from being reached has
+  # colour: its machine away, its agent in trouble.
   defp port_row(assigns) do
     {word, tone} = status_words(assigns.status)
     away = assigns.m == nil or not assigns.m.attached
+    %{host: host, port: %{listen: listen}} = assigns
+    at = Ports.reach(host, listen)
 
     assigns =
       assign(assigns,
         word: word,
         tone: exceptional(tone),
         away: away,
-        at: Loopyard.Ports.reach(assigns.host, assigns.port.listen),
-        app_opens: Loopyard.Ports.in_app?(assigns.host, assigns.port.listen)
+        menu: "port-#{listen}-pop",
+        open: if(at && !away, do: Ports.open_link(host, listen, assigns.person, assigns.tick)),
+        # Read through the relay: the app opens it there only if the relay
+        # carries its number; else only this server's network does.
+        where: at && URI.parse(at).authority,
+        elsewhere:
+          if(Ports.in_app?(host, listen),
+            do: "Opens in the Loopyard app",
+            else: "Only on this server's network"
+          )
       )
 
     ~H"""
@@ -226,43 +247,38 @@ defmodule LoopyardWeb.PortsLive do
       <:mark>
         <.line_icon
           name={:plug}
-          class={["size-9 flex-none", if(@away, do: tone_class(:bad), else: quiet_class())]}
-          weight="1.25"
+          class={["size-7 flex-none", if(@away, do: tone_class(:bad), else: quiet_class())]}
+          weight="1.5"
         />
       </:mark>
       <:title>
-        <.listing_link navigate={~p"/ports/#{@port.listen}"}>
+        <.opens :if={@open} id={"port-#{@port.listen}-open"} href={@open}>
+          {@port.name || "Port #{@port.port}"}
+        </.opens>
+        <.listing_link :if={!@open} navigate={~p"/ports/#{@port.listen}"}>
           {@port.name || "Port #{@port.port}"}
         </.listing_link>
       </:title>
       <:sub>
-        <span :if={@away} class={tone_class(:bad)}>Unreachable · </span>Port {@port.port} on its machine
+        <span :if={@away} class={tone_class(:bad)}>Unreachable · </span><span
+          :if={@where}
+          class="literal"
+        >{@where}</span><span :if={!@where}>{@elsewhere}</span><span :if={@port.command}> · {@port.command}</span>
       </:sub>
-      <:cell label="Opens at">
-        <span :if={@at} class="literal block truncate">{URI.parse(@at).authority}</span>
-        <div class="pt-near">
-          <.browser_actions
-            id={"port-#{@port.listen}-browser"}
-            host={@host}
-            listen={@port.listen}
-            person={@person}
-            tick={@tick}
-            public_until={@port.public_until}
+      <:act>
+        <span style={"anchor-name: --#{@menu}"} class="block">
+          <.icon_button
+            id={@menu <> "-button"}
+            label={"More for #{@port.name || "port #{@port.port}"}"}
+            icon={:more}
+            popovertarget={@menu}
+            aria-haspopup="menu"
           />
-        </div>
-        <%!-- Read through the relay: the app opens it there only if the
-             relay carries its number; else only this server's network does. --%>
-        <span :if={!@at and @app_opens} class={["block truncate", quiet_class()]}>
-          In the Loopyard app
         </span>
-        <span :if={!@at and !@app_opens} class={["block truncate", quiet_class()]}>
-          Only on this server's network
-        </span>
-      </:cell>
-      <:cell label="Serving">
-        <span :if={@port.command} class="literal block truncate">{@port.command}</span>
-        <span :if={!@port.command} class={["block truncate", quiet_class()]}>Not known</span>
-        <.listing_note :if={@port.pid}>pid <span class="literal">{@port.pid}</span></.listing_note>
+        <.port_menu id={@menu} port={@port} host={@host} person={@person} tick={@tick} />
+      </:act>
+      <:cell label="Last hour">
+        <.busy visits={@visits} />
       </:cell>
       <:cell label="Agent" blank={!@agent}>
         <.listing_link :if={@agent} navigate={~p"/agents/#{@agent.id}"} block>
@@ -281,6 +297,33 @@ defmodule LoopyardWeb.PortsLive do
         </.listing_link>
       </:cell>
     </.listing_row>
+    """
+  end
+
+  attr :visits, :list, required: true
+
+  # How busy a port was: a bar for each five minutes of the hour, against
+  # its own busiest, in colour while something is asking it for pages.
+  defp busy(assigns) do
+    visits = assigns.visits || List.duplicate(0, 12)
+    top = Enum.max(visits)
+
+    assigns =
+      assign(assigns,
+        bars: Enum.map(visits, &if(top > 0, do: &1 / top, else: 0)),
+        total: Enum.sum(visits),
+        now: visits |> Enum.take(-2) |> Enum.any?(&(&1 > 0))
+      )
+
+    ~H"""
+    <.spark bars={@bars} look={if @now, do: :vivid, else: :still} class="h-5 w-full max-w-40" />
+    <.listing_note>
+      {case @total do
+        0 -> "Quiet"
+        1 -> "1 request"
+        n -> "#{n} requests"
+      end}
+    </.listing_note>
     """
   end
 end
