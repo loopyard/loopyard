@@ -81,9 +81,14 @@ defmodule Loopyard.Agents do
   def unarchive(id) do
     case get(id) do
       %Agent{archived: true} = agent ->
-        Store.put(%{agent | archived: false})
-        Loopyard.broadcast("agents", {:agents, :changed})
-        :ok
+        # Its record is about to say another machine.
+        if Loopyard.Moves.kept(id) do
+          {:error, "It is being moved to another machine. Bring it back when that is over."}
+        else
+          Store.put(%{agent | archived: false})
+          Loopyard.broadcast("agents", {:agents, :changed})
+          :ok
+        end
 
       %Agent{} ->
         :ok
@@ -402,6 +407,10 @@ defmodule Loopyard.Agents do
   # worked out again as things are now, the same choices, and begun. Said
   # in the conversation if it can no longer be made.
   def move_waited(id, plan, mode) do
+    # Its runner was started again by the update, or this server was: both
+    # machines are most likely on their way.
+    here(plan, 120)
+
     opts =
       %{"path" => plan["to_path"], "chosen" => plan["going"], "ride" => plan["ride"]}
       |> Map.reject(fn {_key, value} -> is_nil(value) end)
@@ -410,18 +419,27 @@ defmodule Loopyard.Agents do
 
     result =
       if again["ok"] == true,
-        do: move_machine(id, again, mode),
+        do: move_machine(id, Map.put(again, "waited", plan["id"]), mode),
         else: {:error, again["problem"] || Loopyard.Moves.first_problem(again)}
 
     with {:error, line} <- result do
-      call(id, {:move_not_begun, plan["to_name"], line})
+      call(id, {:move_not_begun, plan["id"], line})
+    end
+  end
+
+  defp here(_plan, 0), do: :ok
+
+  defp here(plan, tries) do
+    if Enum.any?(["from", "to"], &(Loopyard.Moves.why_not(plan[&1]) != nil)) do
+      Process.sleep(1_000)
+      here(plan, tries - 1)
     end
   end
 
   @doc "Stop waiting for an agent that is finishing up before a move: stop it as it is."
   def move_hurry(id), do: call(id, :move_hurry)
 
-  @doc "Cancel a move that has not been put in place yet: everything is put back."
+  @doc "Cancel a move, until its agent has started on the new machine: everything is put back."
   def move_cancel(id), do: call(id, :move_cancel)
 
   @doc "Put away what the page shows of a move that is over."

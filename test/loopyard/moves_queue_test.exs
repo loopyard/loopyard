@@ -290,10 +290,12 @@ defmodule Loopyard.MovesQueueTest do
 
     # As a server that stopped mid-move leaves it.
     Loopyard.Moves.keep(shelved.id, plan, "carrying")
-    test = self()
-    assert :ok = Loopyard.Moves.recover_archived(&send(test, {:over, &1, &2}))
     id = shelved.id
-    assert_receive {:over, ^id, :ok}, 20_000
+    assert [{^id, run}] = Loopyard.Moves.recover_archived()
+    assert {:error, "It is being moved" <> _} = Agents.unarchive(id)
+    test = self()
+    assert :ok = run.(&send(test, {:progress, &1}))
+    assert_received {:progress, %{"all" => %{"of" => _}}}
     assert Loopyard.Moves.kept(shelved.id) == nil
     assert %{archived: true, machine_id: to} = Agents.get(shelved.id)
     assert to == ctx.machine.id
@@ -303,7 +305,7 @@ defmodule Loopyard.MovesQueueTest do
     Loopyard.Store.put(%{Agents.get(shelved.id) | machine_id: ctx.second.id})
     result = %{"folder" => "/there", "resumed" => false, "left" => [], "beside" => []}
     Loopyard.Moves.keep(shelved.id, Map.put(plan, "result", result), "placed")
-    assert :ok = Loopyard.Moves.recover_archived()
+    assert [] = Loopyard.Moves.recover_archived()
     assert %{machine_id: to, folder: "/there"} = Agents.get(shelved.id)
     assert to == ctx.machine.id
   end

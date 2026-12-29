@@ -662,7 +662,9 @@ defmodule Loopyard.MovesTest do
     assert %{"stop" => :done, "place" => :done} = steps(agent.id)
     assert Agents.get(agent.id).incarnation == 2
     assert Agents.get(agent.id).arrival_note == nil
-    eventually(fn -> Moves.kept(agent.id) == nil end, "the kept move forgotten")
+    # Kept until it has started there: until then it can still be put back.
+    assert {%{"back" => %{"folder" => was}}, "starting"} = Moves.kept(agent.id)
+    assert was == ctx.from
   end
 
   test "a server that stops when all of it is in place but has not kept that: it goes on, and it is moved once",

@@ -4,7 +4,7 @@ defmodule Loopyard.CutProxy do
   connections can be cut: at once (`cut/1`), or once so many more bytes
   have been carried (`cut_after/2`, which tells the caller `{:cut, proxy}`).
   While it is cut nothing gets through and new connections are closed,
-  until `mend/1`.
+  until `mend/1`, after which nothing more is cut either.
   """
   use GenServer
 
@@ -28,7 +28,7 @@ defmodule Loopyard.CutProxy do
   @impl true
   def handle_call(:address, _from, s), do: {:reply, {"127.0.0.1", s.port}, s}
   def handle_call(:cut, _from, s), do: {:reply, :ok, cut_now(s)}
-  def handle_call(:mend, _from, s), do: {:reply, :ok, %{s | open?: true}}
+  def handle_call(:mend, _from, s), do: {:reply, :ok, %{s | open?: true, left: nil}}
   def handle_call({:cut_after, n, pid}, _from, s), do: {:reply, :ok, %{s | left: {n, pid}}}
 
   def handle_call({:carrier, pid}, _from, %{open?: true} = s),
