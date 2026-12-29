@@ -74,3 +74,13 @@ The real CLIs run under Loopyard with no account against `test/support/fake_infe
 Run [the verification checklist](../../../plans/inference-composition.md#regression-checks) from this worktree. Start with the registry and headless provider, then the adapters, then a real runner and two viewers. Use a fresh test home on an unused port. Never redeem a live owner link, read production credentials or browse the live service for a test.
 
 Write down which responses were scripted, which binaries were installed, which accounts answered real prompts and which devices were used. A CLI handshake proves the catalog. A successful one-way reply proves only that direction. Check both moves, one supported same-process change, a stale permission, a lost connection, rollback and retained history. Record the tested build, limits and any gaps in the issue and design record.
+
+## An agent behind the ACP bridge
+
+ACP is where it starts, not the most it does. Give it a harness in the runner beside the one on the server: `LoopyardRunner.Acp.<Agent>` with `Harness.compose/2`, its parts in `runner/lib/loopyard_runner/acp/<agent>/` (see `codex.ex`, `antigravity.ex`). Never write `if` the agent in `Translate`, `Tools` or `Form`: what is only its own is a part, and `Acp.Steps` can take any event over whole. The table in `plans/inference-composition.md` says what each does; add a column.
+
+Find out what it does by recording it, not from its documentation. The real CLI against a stand-in for its API that makes the tool call a message names, each ability once, and then the pairs that meet: a message during a permission, during a command, during a sub-agent; Stop with something in the background; a command that outlives its turn; a tool that waits longer than the CLI's own limit. Keep each recording as a fixture and play it through the bridge (`runner/test/antigravity_abilities_test.exs`).
+
+What Antigravity taught: a second prompt answers the first at once, sometimes with tokens (add them up); tools handed to a session are cut off after three minutes unless its own config file names them, and that file is shared by the account's agents, so whose tools they are goes in the environment; servers in that file are not waited for, so a first message can find no tools, and the session is also given a small entry of the same name that ends when the tools have been listed (`runner mcp --ready FILE`); words said after a daemon ends have no result and no usage; a command that exits with an error is "completed".
+
+An agent's session moves with it only if `LoopyardRunner.Pack.session/1` knows where the CLI keeps it.

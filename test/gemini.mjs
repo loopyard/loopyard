@@ -30,7 +30,7 @@ const fits = async page =>
 // The turn is over: nothing left to stop.
 const idle = async page => {
   await page.waitForTimeout(500)
-  await page.waitForFunction(() => ![...document.querySelectorAll("[aria-label=Stop]")].some(e => e.offsetParent),
+  await page.waitForFunction(() => ![...document.querySelectorAll("[aria-label=Stop]")].some(e => e.offsetParent && !e.disabled),
     null, {timeout: 20000})
 }
 

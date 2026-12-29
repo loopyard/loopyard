@@ -36,24 +36,27 @@ cannot own the same setting. `Inference.Features` narrows the result for
 the current session. The model picker, agent API and MCP actions use
 the same model and effort choices.
 
-| Feature | Claude Code | OpenAI via Codex ACP |
-| --- | --- | --- |
-| Mid-turn input | Stream input | Acknowledged steering when negotiated |
-| Children | Local agents | ACP child sessions |
-| Stop task | Local agents and local shell tasks | Children advertising cancellation |
-| Background output | Validated task files | Streamed tool output only |
-| Questions | Structured questions | Supported ACP forms |
-| Native messages | Compatible Claude sessions on the same machine | No native recipient addressing registered |
-| Peer messages | Loopyard `send_message`, approved by the person; files go as attachments, carried as bytes and delivered like a person's | Same |
-| Permissions | Default, plan, accept edits | Live ACP mode choices |
-| Planning | Permission mode | Collaboration mode when advertised |
-| Speed | Fast with an eligible session and model | Only the tiers offered by the current model |
-| Commands | Slash commands and skills | Slash commands and `$` skills |
-| Plan updates | TodoWrite | ACP plan updates |
-| Tool repair | Targeted MCP reconnect | Explicit reconnect of disconnected servers when available |
-| Rewind | Fork compatible checkpoints, otherwise rebuild | Fork at an advertised end-of-turn cursor, otherwise rebuild |
-| Cost | Reported session deltas | Estimate for priced models |
-| Loopyard approvals | Manual or configured routine actions | Same rules, with MCP deadline |
+| Feature | Claude Code | OpenAI via Codex ACP | Gemini via Antigravity ACP |
+| --- | --- | --- | --- |
+| Mid-turn input | Stream input | Acknowledged steering when negotiated | A second prompt joins the turn; it waits while a permission or question is open |
+| Children | Local agents | ACP child sessions | Sub-agents by name and task; the CLI does not send what they say |
+| Stop task | Local agents and local shell tasks | Children advertising cancellation | None of its own: Stop ends the turn and all of them |
+| Background | Commands, with validated task files | Streamed tool output only | Commands, workflows and timers; a daemon outlives the turn |
+| Questions | Structured questions | Supported ACP forms | Forms, with several choices and an answer in one's own words |
+| Native messages | Compatible Claude sessions on the same machine | No native recipient addressing registered | None |
+| Peer messages | Loopyard `send_message`, approved by the person; files go as attachments, carried as bytes and delivered like a person's | Same | Same |
+| Permissions | Default, plan, accept edits | Live ACP mode choices | Default, plan, accept edits |
+| Planning | Permission mode | Collaboration mode when advertised | Permission mode |
+| Speed | Fast with an eligible session and model | Only the tiers offered by the current model | None |
+| Commands | Slash commands and skills | Slash commands and `$` skills | Slash commands |
+| Plan updates | TodoWrite | ACP plan updates | Its `update_steps` tool |
+| Files in a message | Pictures, PDFs, text | Pictures; others by path | Pictures, PDFs, text |
+| Pictures it reads | Tool results | `view_image` | `read_file` of a picture |
+| Tool repair | Targeted MCP reconnect | Explicit reconnect of disconnected servers when available | None |
+| Rewind | Fork compatible checkpoints, otherwise rebuild | Fork at an advertised end-of-turn cursor, otherwise rebuild | Rebuild: its fork is only of the whole conversation |
+| Session in a move | Its file and its sub-agents' | Its file | Its files and its sub-agents' |
+| Cost | Reported session deltas | Estimate for priced models | Estimate for priced models |
+| Loopyard approvals | Manual or configured routine actions | Same rules, with MCP deadline | Same rules, no deadline |
 
 The task adapter declares cancellation and background support. The task
 itself must also be stoppable, current and owned by the active process.
@@ -66,9 +69,22 @@ the current root turn. A mid-turn steer has no independent boundary.
 Missing or rejected checkpoints use Loopyard history. A fork that returns
 the original session is rejected before any prompt can be sent.
 
-The ACP translator dispatches to `Checkpoint`, `Tools`, `Plan`, `Prompt`, `Permission`,
-`Settings`, `Usage`, `Children`, `Steering`, `Form` and `Image`. Keep ACP
-payloads there. The server and screens consume the common conversation
+The runner's ACP bridge is composed the same way. `LoopyardRunner.Acp.Harness.compose/2`
+makes a harness of parts: launch, sign-in, opening, options, steering, steps,
+questions, checkpoints, limits, tokens, failures and media. `Acp.Codex` and
+`Acp.Antigravity` each compose theirs, from modules in a folder of their own.
+`Acp.Translate` keeps the session, its order, turns and requests, asks the
+parts, and never asks which agent it is. What several agents share is in
+`Tools`, `Plan`, `Prompt`, `Permission`, `Settings`, `Usage`, `Children`, `Form`
+and `Image`.
+
+The parts are not the least that all agents have in common. A part has the
+bridge's state in its hands. `steps` is a list, asked in order before
+anything shared: one of them can take over an event whole, draw a tool as
+what it is, start and end tasks, or begin a turn no prompt began. An ability
+only one agent has is a module only its harness names.
+
+Keep ACP payloads there. The server and screens consume the common conversation
 format. On model changes, clear the previous reasoning level until the
 new model supplies applicable choices.
 

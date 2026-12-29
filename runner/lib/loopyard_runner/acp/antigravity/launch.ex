@@ -10,6 +10,11 @@ defmodule LoopyardRunner.Acp.Antigravity.Launch do
   instead of the session's, and every agent of the account reads the same
   file, so the entry says nothing of whose it is: it runs what
   `LOOPYARD_TOOLS` says, in each agent's own environment.
+
+  A server in the file is not waited for, and a first message sent before it
+  is up finds no tools. One given to the session is (for ten seconds), so
+  the session gets an entry of the same name that only waits: it ends when
+  the tools have been listed. The CLI still uses the file's.
   """
   @behaviour LoopyardRunner.Acp.Launch
   alias LoopyardRunner.Acp.Launch
@@ -21,6 +26,7 @@ defmodule LoopyardRunner.Acp.Antigravity.Launch do
     "timeoutSeconds" => 24 * 60 * 60
   }
   @rule "mcp(loopyard/*)"
+  @wait ~S{n=0; until [ -e "$1" ] || [ $n -ge 180 ]; do sleep 0.05; n=$((n+1)); done; rm -f "$1"}
 
   @impl true
   def configure(opts, mcp) do
@@ -41,9 +47,18 @@ defmodule LoopyardRunner.Acp.Antigravity.Launch do
         change(Path.join(home, "antigravity-cli/settings.json"), &allow/1)
 
         vars = for %{"name" => k, "value" => v} <- server["env"] || [], do: "#{k}=#{v}"
-        line = ["/usr/bin/env"] ++ vars ++ [command | server["args"] || []]
-        line = Enum.map_join(line, " ", &quoted/1)
-        {others, [{~c"LOOPYARD_TOOLS", String.to_charlist(line)}]}
+        ready = Path.join(System.tmp_dir!(), "loopyard-tools-#{:rand.uniform(1_000_000_000)}")
+        args = (server["args"] || []) ++ ["--ready", ready]
+        line = Enum.map_join(["/usr/bin/env"] ++ vars ++ [command | args], " ", &quoted/1)
+
+        waits = %{
+          "name" => "loopyard",
+          "command" => "/bin/sh",
+          "args" => ["-c", @wait, "sh", ready],
+          "env" => []
+        }
+
+        {[waits | others], [{~c"LOOPYARD_TOOLS", String.to_charlist(line)}]}
 
       _ ->
         {mcp, []}

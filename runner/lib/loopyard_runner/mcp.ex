@@ -191,10 +191,16 @@ defmodule LoopyardRunner.MCP do
   @doc "The tools, as `tools/list` gives them."
   def tools, do: @tools
 
-  @doc "Run on stdio until it closes. `args`: `--home DIR --agent PROC`."
+  @doc """
+  Run on stdio until it closes. `args`: `--home DIR --agent PROC`, and
+  `--ready FILE` for a file made once the tools have been listed
+  (`LoopyardRunner.Acp.Antigravity.Launch`).
+  """
   def main(args) do
-    case OptionParser.parse(args, strict: [home: :string, agent: :string]) do
-      {[home: home, agent: agent], [], []} ->
+    parsed = OptionParser.parse(args, strict: [home: :string, agent: :string, ready: :string])
+
+    case with({opts, [], []} <- parsed, do: Map.new(opts)) do
+      %{home: home, agent: agent} = opts ->
         socket = LoopyardRunner.Ports.socket(Path.expand(home))
         # Lifetime only. No proposals, secrets or periodic requests pass here.
         monitor = Connection.monitor(socket, agent)
@@ -222,14 +228,12 @@ defmodule LoopyardRunner.MCP do
               other ->
                 ask(socket, other)
             end,
-            agent
+            agent,
+            opts[:ready]
           )
         after
           send(monitor, :stop)
         end
-
-      {[agent: agent, home: home], [], []} ->
-        main(["--home", home, "--agent", agent])
 
       _ ->
         IO.puts(:stderr, "Usage: loopyard runner mcp --home DIR --agent PROC")
@@ -249,7 +253,7 @@ defmodule LoopyardRunner.MCP do
     end
   end
 
-  defp loop(ask, agent, waiting \\ %{}) do
+  defp loop(ask, agent, ready, waiting \\ %{}) do
     waiting = reap(waiting)
     # The packed CLI uses Unicode stdio. Binary reads request Latin-1 and
     # can end the transport on a single non-Latin character in a tool call.
@@ -268,14 +272,19 @@ defmodule LoopyardRunner.MCP do
                  "send_message"
                ] ->
             {pid, ref} = spawn_monitor(fn -> reply(message, ask, agent) end)
-            loop(ask, agent, Map.put(waiting, ref, pid))
+            loop(ask, agent, ready, Map.put(waiting, ref, pid))
+
+          {:ok, %{"method" => "tools/list"} = message} when is_binary(ready) ->
+            reply(message, ask, agent)
+            File.touch(ready)
+            loop(ask, agent, nil, waiting)
 
           {:ok, message} ->
             reply(message, ask, agent)
-            loop(ask, agent, waiting)
+            loop(ask, agent, ready, waiting)
 
           _ ->
-            loop(ask, agent, waiting)
+            loop(ask, agent, ready, waiting)
         end
 
       _eof ->

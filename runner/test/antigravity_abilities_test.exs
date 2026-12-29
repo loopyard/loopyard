@@ -329,7 +329,7 @@ defmodule LoopyardRunner.AntigravityAbilitiesTest do
     test "allows Loopyard's tools, gives them time, and is the same for each agent", %{opts: opts} do
       other = %{"name" => "other"}
 
-      {:ok, [^other], env, args} =
+      {:ok, [waits, ^other], env, args} =
         Antigravity.Launch.configure(opts, [loopyard_tools("one"), other])
 
       home = List.last(args)
@@ -342,6 +342,15 @@ defmodule LoopyardRunner.AntigravityAbilitiesTest do
       {:ok, _, second, _} = Antigravity.Launch.configure(opts, [loopyard_tools("two")])
       assert was == for(f <- files, do: File.read!(Path.join(home, f)))
       assert env(env, ~c"LOOPYARD_TOOLS") =~ "'one'"
+
+      # What the session waits for ends when the tools say they are ready.
+      ready = List.last(waits["args"])
+      assert env(env, ~c"LOOPYARD_TOOLS") =~ "'--ready' '#{ready}'"
+      waiting = Task.async(fn -> System.cmd(waits["command"], waits["args"]) end)
+      refute Task.yield(waiting, 200)
+      File.touch!(ready)
+      assert {"", 0} = Task.await(waiting, 5_000)
+      refute File.exists?(ready)
       assert env(second, ~c"LOOPYARD_TOOLS") =~ "'two'"
     end
 
@@ -358,12 +367,19 @@ defmodule LoopyardRunner.AntigravityAbilitiesTest do
     end
 
     test "the line it runs keeps every argument whole", %{opts: opts} do
-      show = %{loopyard_tools("o'ne; x") | "command" => "/usr/bin/printenv", "args" => ["K"]}
+      show = %{
+        loopyard_tools("x")
+        | "command" => "/bin/sh",
+          "args" => ["-c", ~S(echo "$K|$1"), "sh", "o'ne; x $HOME"]
+      }
+
       {:ok, _, env, args} = Antigravity.Launch.configure(opts, [show])
       config = File.read!(Path.join(List.last(args), "config/mcp_config.json"))
       %{"command" => sh, "args" => sh_args} = JSON.decode!(config)["mcpServers"]["loopyard"]
       line = env(env, ~c"LOOPYARD_TOOLS")
-      assert {"it's\n", 0} = System.cmd(sh, sh_args, env: [{"LOOPYARD_TOOLS", line}])
+
+      assert {"it's|o'ne; x $HOME\n", 0} =
+               System.cmd(sh, sh_args, env: [{"LOOPYARD_TOOLS", line}])
     end
   end
 

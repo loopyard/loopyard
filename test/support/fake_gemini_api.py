@@ -23,6 +23,8 @@ CALLS = {
     "HELPER": ("invoke_subagent", {"TypeName": "research", "Role": "Page reader",
                                    "Prompt": "SLOWLY read the page"}),
     "LISTPORTS": ("call_mcp_tool", {"ServerName": "loopyard", "ToolName": "list_ports", "Arguments": {}}),
+    "CONFIRM": ("call_mcp_tool", {"ServerName": "loopyard", "ToolName": "confirm",
+                                  "Arguments": {"what": "Push the page"}}),
 }
 
 
@@ -48,8 +50,14 @@ class Gemini(BaseHTTPRequestHandler):
         last = json.dumps(asked.get("contents", [])[-1:])
         if "SLOWLY" in last and "functionResponse" not in last:
             time.sleep(5)
-        if "functionResponse" in last:
+        if "call_mcp_tool" in last and "functionResponse" in last:
+            given = asked["contents"][-1]["parts"][0]["functionResponse"]["response"]
+            parts = [{"text": "The tool said: "}, {"text": json.dumps(given)[:300]}]
+        elif "functionResponse" in last:
             parts = [{"text": "Done: "}, {"text": "the tool ran."}]
+        elif "RECALL" in last:
+            told = json.dumps(asked.get("contents", []))
+            parts = [{"text": "The word was "}, {"text": "heliotrope." if "heliotrope" in told else "not said."}]
         elif "stream" in self.path and (call := next((c for w, c in CALLS.items() if w in last), None)):
             parts = [{"text": "I will do it."}, {"functionCall": {"name": call[0], "args": call[1]}}]
         elif "ALSOTHIS" in last:
