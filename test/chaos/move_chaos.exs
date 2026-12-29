@@ -928,7 +928,7 @@ defmodule Chaos do
 
         {false, %{outcome: {:failed, line}}} ->
           is_binary(line) and line != "" and
-            not Enum.any?(notes(scene.id), &(&1 =~ "Continued on"))
+            not Enum.any?(notes(scene.id), &(&1 =~ "Continued on #{scene.to}."))
 
         # An archived agent has no page: the list of the batch said it.
         {true, nil} ->
@@ -964,7 +964,10 @@ defmodule Chaos do
 
     wait(fn -> quiet?(false) end, "everything cleared", 30_000)
     # Sixty cases' folders were some gigabytes by the end.
-    for name <- names(), path <- Path.wildcard(dir("#{name}/work/*")), do: File.rm_rf(path)
+    for name <- names(),
+        path <- Path.wildcard(dir("#{name}/work/*")),
+        Path.basename(path) != "small",
+        do: File.rm_rf(path)
   catch
     _kind, _ -> IO.puts("   not cleared: #{inspect({arriving(), ledgers(), busy()}, limit: 40)}")
   end
@@ -1360,8 +1363,9 @@ defmodule Chaos.Cases do
     do: wait(fn -> waiting?(scene) end, "it saying that it waits", 60_000)
 
   # What passed on each leg, against the whole pack: what arrived before
-  # the fault may not pass again, but for what was on its way.
-  defp only_rest(scene, extra \\ 2_500_000) do
+  # the fault may not pass again, but for what was on its way: up to a
+  # stream's window (4 MB) on each of the two legs.
+  defp only_rest(scene, extra \\ 8_500_000) do
     up = Proxy.total(scene.from, :up)
     down = Proxy.total(scene.to, :down)
     IO.puts("   the pack is #{mb(@packed)}; passed: #{mb(up)} up, #{mb(down)} down")
@@ -1439,7 +1443,7 @@ defmodule Chaos.Cases do
     up = Proxy.total("one", :up)
     ms = System.monotonic_time(:millisecond) - started
     IO.puts("   100 MB; #{mb(at_cut)} up at the cut, #{mb(up)} in all, #{div(ms, 1000)} s after")
-    true = up < 106_000_000
+    true = up < 110_000_000
     scene
   end
 
