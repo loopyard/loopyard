@@ -165,7 +165,7 @@ defmodule LoopyardRunner.Pack.Survey do
       with {:ok, sources} <- Pack.sources(%{"kind" => "folder", "path" => path}),
            do: Pack.size(driver, sources, deadline)
 
-    row = %{"path" => rel, "wrote" => wrote?, "git" => git(path)}
+    row = %{"path" => rel, "wrote" => wrote?, "git" => git(path), "mode" => mode(path)}
 
     # A worktree: whose it is, what identifies that repository, and how
     # much is the worktree's own (what travels if the repository is on
@@ -197,6 +197,14 @@ defmodule LoopyardRunner.Pack.Survey do
     end
   end
 
+  # The pack is what is in the folder; this is the folder's own.
+  defp mode(path) do
+    case File.stat(path) do
+      {:ok, %{mode: mode}} -> Bitwise.band(mode, 0o7777)
+      _ -> nil
+    end
+  end
+
   defp sized(driver, sources, deadline) do
     case Pack.size(driver, sources, deadline) do
       {:ok, counted} -> Map.take(counted, ["files", "bytes"])
@@ -220,7 +228,11 @@ defmodule LoopyardRunner.Pack.Survey do
   agents may start in, how much room the disk has, and for each unit
   whether something is in its place already, with a free name beside it.
   `"move"`, a move that did not get to its end, is how `"arrived"` counts what
-  is here of it.
+  is here of it. `"over"` (path under the start folder => part) are folders
+  the agent left here before (`"shas"`: the hash of all that was sent of each): `"left"` in the answer says whether one is still
+  what it left and nothing else keeps it (`"stays"`: why it does, as
+  `LoopyardRunner.Pack.Source.look/1` has it, `"others"` as there;
+  `"changed"` names what changed).
   """
   def room(%{"start" => start, "units" => units} = params)
       when is_binary(start) and is_list(units) do
@@ -229,6 +241,7 @@ defmodule LoopyardRunner.Pack.Survey do
     if driver == nil or Path.type(start) != :absolute do
       no(if(driver == nil, do: "unsupported", else: "not understood"))
     else
+      others = List.wrap(params["others"])
       inside? = Roots.check(LoopyardRunner.roots(), start) == :ok
 
       %{
@@ -245,7 +258,26 @@ defmodule LoopyardRunner.Pack.Survey do
             path = if rel == ".", do: start, else: Path.join(start, rel)
             taken? = Pack.taken?(path) or (File.exists?(path) and not File.dir?(path))
             row = %{"path" => rel, "taken" => taken?, "git" => git(path)}
-            if taken?, do: Map.put(row, "offer", offer(path)), else: row
+            row = if taken?, do: Map.put(row, "offer", offer(path)), else: row
+            over = is_map(params["over"]) && params["over"][rel]
+            sha = is_map(params["shas"]) && params["shas"][rel]
+            folder = %{"path" => path, "part" => over, "sha" => sha || nil}
+            stays = taken? && is_binary(over) && Pack.Source.stays(folder, others)
+
+            case stays do
+              [] ->
+                Map.put(row, "left", true)
+
+              [%{"why" => why, "names" => names} = stays] ->
+                Map.merge(row, %{
+                  "left" => false,
+                  "stays" => Map.delete(stays, "path"),
+                  "changed" => if(why == "changed", do: Enum.take(names, 3), else: [])
+                })
+
+              _ ->
+                row
+            end
           end
       }
     end

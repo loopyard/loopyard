@@ -624,6 +624,7 @@ defmodule LoopyardRunner.Link do
           max_frame_bytes: Shapes.max_frame_bytes(),
           max_casts: 50_000,
           max_streams: Shapes.max_streams(),
+          stream_window_bytes: Shapes.stream_window_bytes(),
           backoff_ms: {@backoff_min, @backoff_max}
         ]
     )
@@ -784,7 +785,21 @@ defmodule LoopyardRunner.Link do
     catch_up(state)
   end
 
-  defp act({:resume, id, seq}, state), do: gone(Proc.resume(id, seq), id, state)
+  # Asked for one this runner does not have. Its keeper gone too, it was
+  # killed with everything here, or the machine restarted: said as the end it
+  # is, so the server can start the agent again. Else only that it is unknown
+  # here: it may still run, and a second one would do its work twice.
+  defp act({:resume, id, seq}, state) do
+    with :gone <- Proc.resume(id, seq) do
+      keeper = LoopyardRunner.Systems.keeper()
+
+      if keeper && keeper.ended?(id),
+        do: send_term(state, {:exited, id, seq + 1, 137, ""}),
+        else: send_term(state, {:gone, id})
+    else
+      _ -> state
+    end
+  end
 
   defp act({:ack, id, seq}, state) do
     Proc.ack(id, seq)

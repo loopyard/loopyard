@@ -114,6 +114,29 @@ defmodule Loopyard.Inference.Handoff do
 
   # --- prompts around an update of the agent's machine (`Loopyard.Agents.Pause`) ---
 
+  @doc "What the agent is told once it runs again after its process was ended under its work."
+  def killed_prompt(interrupted, background) do
+    cut =
+      if interrupted == [],
+        do: "",
+        else:
+          " These were running when it stopped and may be half done: #{Enum.join(interrupted, ", ")}."
+
+    lost =
+      if background == [],
+        do: "",
+        else:
+          " These were running in the background and were stopped: " <>
+            Enum.join(background, "; ") <> ". Start them again if the work still needs them."
+
+    "Loopyard: your process ended unexpectedly part-way and was started again. The person did " <>
+      "not ask for that." <>
+      cut <>
+      lost <>
+      " Check what already finished before repeating anything, above all what cannot be " <>
+      "undone or reaches other people, then carry on."
+  end
+
   @doc "What a working agent is asked before its machine is updated."
   def update_drain_prompt do
     "Loopyard: this machine is about to be updated. This conversation carries on right after, " <>

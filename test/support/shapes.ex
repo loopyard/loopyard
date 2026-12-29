@@ -10,7 +10,13 @@ defmodule Loopyard.Shapes do
 
   import ExUnit.Callbacks, only: [on_exit: 1]
 
-  @modules [Loopyard.Agents.Server, Loopyard.Moves.Queue, Loopyard.Updates]
+  @modules [
+    Loopyard.Agents.Server,
+    Loopyard.Moves.Queue,
+    Loopyard.Moves.Sources,
+    Loopyard.Moves.Turns,
+    Loopyard.Updates
+  ]
 
   def watch do
     pid = spawn(fn -> look([]) end)

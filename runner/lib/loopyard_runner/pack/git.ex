@@ -295,13 +295,22 @@ defmodule LoopyardRunner.Pack.Git do
           "ok" => true,
           "found" => repo,
           "have" => tips(repo),
-          "checked_out" => is_binary(branch) && checked_out(repo, branch),
+          "checked_out" => is_binary(branch) && elsewhere(checked_out(repo, branch), params),
           "branch_at" => is_binary(branch) && at(repo, "refs/heads/" <> branch)
         }
     end
   end
 
   def find(_params), do: %{"ok" => false, "why" => "not understood"}
+
+  # Not in the folder the worktree left there itself and now takes the place of.
+  defp elsewhere(path, params) do
+    over = params["over"]
+
+    if is_binary(path) and is_binary(over) and Roots.real(path) == Roots.real(over),
+      do: nil,
+      else: path
+  end
 
   # A repository with its own `.git` folder, where agents may work, that
   # holds one of the first commits.

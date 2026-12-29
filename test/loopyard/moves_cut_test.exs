@@ -121,8 +121,15 @@ defmodule Loopyard.MovesCutTest do
       assert listing(ctx.to) == before
       assert listing(ctx.from) == before
       # 16 MB that does not compress, 6 of them before the cut. What was on
-      # its way then is sent twice, and no more than that.
-      assert sent(seen)[1] in 16_000_000..18_000_000
+      # its way then is sent twice, and no more than that: a stream's window
+      # (4 MB), and what the connections hold.
+      assert sent(seen)[1] in 16_000_000..22_000_000
+      # Never more there than was read, and never more than all of it.
+      for {:progress, %{"whole" => whole, "all" => all}} <- seen do
+        assert whole["read"] >= all["bytes"] and whole["files"] >= all["files"]
+        assert all["bytes"] <= all["of"]
+      end
+
       assert Moves.left(ctx.agent.id) == nil
       Moves.settle(ctx.new.id, plan["id"])
       nothing_left(ctx)
@@ -136,7 +143,7 @@ defmodule Loopyard.MovesCutTest do
       before = listing(ctx.from)
       plan = plan(ctx)
       assert plan["arrived"] == 0
-      CutProxy.cut_after(proxy, 6_000_000)
+      CutProxy.cut_after(proxy, 10_000_000)
       Moves.start(plan, self())
       assert [{:failed, line} | _] = events(plan["id"])
       assert line =~ "The link to #{name} ended"
@@ -154,10 +161,41 @@ defmodule Loopyard.MovesCutTest do
       assert Enum.any?(again["checks"], &(&1["text"] =~ "of it there from the last try"))
       Moves.start(again, self())
       assert [{:done, _} | seen] = events(plan["id"])
-      assert sent(seen)[1] < 12_500_000
+      assert sent(seen)[1] < 13_500_000
       assert listing(ctx.to) == before
       assert Moves.left(ctx.agent.id) == nil
     end
+  end
+
+  test "a machine that is away before anything was sent: how much it will be is said", ctx do
+    plan = plan(ctx)
+    CutProxy.cut(ctx.proxies.new)
+    eventually(fn -> not Machines.attached?(ctx.new.id) end, "it being away", 800)
+    Moves.start(plan, self())
+    assert_receive {:move_event, _, {:progress, %{"paused" => [_]} = said}}, 10_000
+
+    assert said["all"] == %{
+             "bytes" => 0,
+             "files" => 0,
+             "of" => plan["bytes"],
+             "of_files" => plan["files"]
+           }
+
+    CutProxy.mend(ctx.proxies.new)
+    assert [{:done, _} | _] = events(plan["id"])
+  end
+
+  # A stream moves about half its window in each round trip, and the machine
+  # that receives has a say in it: with a runner at Tether's own 1 MB these
+  # 16 MB take 7 seconds.
+  test "a machine far away: the round trip is not what it goes at", ctx do
+    plan = plan(ctx)
+    CutProxy.far(ctx.proxies.new, 100)
+    from = Loopyard.now()
+    Moves.start(plan, self())
+    assert [{:done, _} | _] = events(plan["id"])
+    assert Loopyard.now() - from < 6_000
+    assert File.exists?(ctx.to)
   end
 
   test "it drops every time at the same place: that does not go on for ever", ctx do
@@ -249,5 +287,47 @@ defmodule Loopyard.MovesCutTest do
     assert listing(ctx.to) == listing(ctx.from)
     Moves.settle(ctx.new.id, plan["id"])
     nothing_left(ctx)
+  end
+
+  test "how fast it goes is how fast what has arrived goes up", ctx do
+    # Half of it is deflated to nothing, so that what is sent is not what arrives.
+    from = Path.join(ctx.tmp, "old/half")
+    File.mkdir_p!(from)
+    zeros = :binary.copy(<<0>>, 100_000)
+    for n <- 1..200, do: File.write!(Path.join(from, "f#{n}"), random(100_000) <> zeros)
+    agent = agent(ctx, %{"folder" => from, "name" => "half", "machine_id" => ctx.old.id})
+    plan = Agents.move_plan(agent.id, ctx.new.id, %{"path" => Path.join(ctx.tmp, "new/half")})
+    assert plan["ok"], inspect(plan["checks"] || plan["problem"])
+    CutProxy.pace(ctx.proxies.new, 2_000_000)
+    Moves.start(plan, self())
+    said = heard_all(plan["id"], [])
+
+    # As one who counts along: over the last eight seconds.
+    checked =
+      for {at, bytes, rate} <- said,
+          bytes < plan["bytes"],
+          {then, was, _} = Enum.find(Enum.reverse(said), fn {t, _, _} -> t >= at - 8_000 end),
+          at - then > 6_500 do
+        assert_in_delta rate, (bytes - was) * 1000 / (at - then), 900_000
+        rate
+      end
+
+    assert length(checked) > 5
+    assert_in_delta Enum.sum(checked) / length(checked), 4_000_000, 900_000
+  end
+
+  # The last first.
+  defp heard_all(id, said) do
+    receive do
+      {:move_event, ^id, {:progress, %{"all" => all} = p}} ->
+        rate = p["rate"] || p["send"]["rate"]
+        heard_all(id, [{System.monotonic_time(:millisecond), all["bytes"], rate} | said])
+
+      {:move_event, ^id, over} ->
+        assert {:done, _} = over
+        said
+    after
+      30_000 -> flunk("it never ended #{inspect(Process.info(self(), :messages), limit: 40)}")
+    end
   end
 end

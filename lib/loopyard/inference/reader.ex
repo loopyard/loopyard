@@ -343,9 +343,35 @@ defmodule Loopyard.Inference.Reader do
 
   defp sent(r, m, entry), do: {fly(r, entry, nil, m), []}
 
+  # Said matter-of-factly while Loopyard sees to it. Red only where a person
+  # has something to do.
+  defp unexpected(%{"then" => "again"} = entry),
+    do:
+      {:info,
+       "#{how_it_ended(entry)} Loopyard started it again and asked it to pick up its work."}
+
+  defp unexpected(%{"then" => "enough"} = entry),
+    do:
+      {:error,
+       "#{how_it_ended(entry)} It keeps happening, so it was not started again. " <>
+         "Send a message to try once more."}
+
+  defp unexpected(%{"status" => status} = entry) when status in [129, 130, 137, 143],
+    do: {:info, "#{how_it_ended(entry)} The next message starts it again."}
+
+  defp unexpected(entry), do: {:error, how_it_ended(entry)}
+
+  # Ended by a signal: by something outside it, which is not its own doing.
+  defp how_it_ended(%{"status" => status}) when status in [129, 130, 137, 143],
+    do: "Something on the machine stopped the agent's process (exit #{status})."
+
+  defp how_it_ended(%{"status" => status}),
+    do: "The agent stopped unexpectedly (exit #{status})."
+
   defp ly("reconnect"), do: "Asked the agent to reconnect its tools."
   defp ly("drain"), do: "Asked the agent for a note of where it is, before moving."
   defp ly("continue"), do: "Asked the agent to continue."
+  defp ly("again"), do: "Told the agent it was stopped part-way, and to carry on."
   defp ly("update_drain"), do: "Asked the agent for a note of where it is, before the update."
   defp ly("update_continue"), do: "Told the agent the update is done, and to carry on."
   defp ly("resume"), do: "The limit reset. Asked the agent to go on."
@@ -822,15 +848,13 @@ defmodule Loopyard.Inference.Reader do
           []
 
         _ ->
+          {tone, text} = unexpected(entry)
+
           [
             {:put,
-             note_item(
-               "n:#{entry["n"]}",
-               :error,
-               "The agent stopped unexpectedly (exit #{entry["status"]}).",
-               blank(entry["tail"]),
-               entry
-             )}
+             "n:#{entry["n"]}"
+             |> note_item(tone, text, blank(entry["tail"]), entry)
+             |> Map.put(:picked_up, entry["then"] == "again")}
           ]
       end
 

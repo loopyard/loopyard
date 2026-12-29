@@ -21,7 +21,9 @@ defmodule LoopyardWeb.MovePagesTest do
     File.mkdir_p!(tmp)
     on_exit(fn -> File.rm_rf(tmp) end)
     {second, link} = joined("second-#{System.unique_integer([:positive])}")
-    start_supervised!({LoopyardRunner.Link, Keyword.put(link, :name, :second_link)}, id: :second)
+    proxy = start_supervised!({Loopyard.CutProxy, link[:link]}, id: :proxy)
+    link = Keyword.merge(link, name: :second_link, link: Loopyard.CutProxy.address(proxy))
+    start_supervised!({LoopyardRunner.Link, link}, id: :second)
     eventually(fn -> Machines.attached?(second.id) end)
     on_exit(fn -> Machines.remove(second.id) end)
 
@@ -34,6 +36,7 @@ defmodule LoopyardWeb.MovePagesTest do
        conn: Loopyard.TestSession.conn(build_conn()),
        tmp: tmp,
        second: second,
+       proxy: proxy,
        from: from,
        to: Path.join(tmp, "new/shop")
      })}
@@ -211,27 +214,21 @@ defmodule LoopyardWeb.MovePagesTest do
 
   test "a machine that goes away meanwhile is waited for: said in the step that waits, with Cancel",
        %{conn: conn} = ctx do
-    File.write!(Path.join(ctx.from, "big"), :crypto.strong_rand_bytes(80_000_000))
+    File.write!(Path.join(ctx.from, "big"), :crypto.strong_rand_bytes(20_000_000))
     agent = agent(ctx, %{"folder" => ctx.from, "name" => "shop", "machine_id" => ctx.second.id})
     plan = Agents.move_plan(agent.id, ctx.machine.id, %{"path" => ctx.to})
     assert plan["ok"]
     {:ok, page, _html} = live(conn, ~p"/agents/#{agent.id}")
+    # In the middle of it, however fast it goes.
+    Loopyard.CutProxy.cut_after(ctx.proxy, 6_000_000)
     assert :ok = Agents.move_machine(agent.id, plan)
-
-    eventually(fn ->
-      has_element?(page, ~s|#move-steps [data-step="send"][data-state="live"]|)
-    end)
-
-    stop_supervised!(:second)
 
     said = "Waiting for #{ctx.second.name}. It goes on from here by itself."
 
-    eventually(
-      fn -> has_element?(page, ~s|#move-steps [data-state="live"]|, said) end,
-      "the wait on the agent's page"
-    )
+    eventually(fn -> has_element?(page, "#move-line", said) end, "the wait on the agent's page")
 
-    # Once, in the step that waits; and nothing of it is a warning.
+    # Said once, and short in the step that waits; nothing of it is a warning.
+    assert has_element?(page, ~s|#move-steps [data-state="live"]|, "Waiting for")
     assert length(String.split(render(page), said)) == 2
     refute has_element?(page, ~s|#move-steps [data-state="failed"]|)
     assert has_element?(page, "#move-steps button", "Cancel")

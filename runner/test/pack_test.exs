@@ -553,8 +553,7 @@ defmodule LoopyardRunner.PackTest do
 
       # Each look at a file finds it larger than the last.
       def lstat(path) do
-        n = Process.get(:looks, 0)
-        Process.put(:looks, n + 1)
+        n = System.unique_integer([:positive, :monotonic])
         with {:ok, %{type: :file} = stat} <- Posix.lstat(path), do: {:ok, %{stat | mtime: n}}
       end
     end

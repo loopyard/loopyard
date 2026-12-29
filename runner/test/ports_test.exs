@@ -760,7 +760,7 @@ defmodule LoopyardRunner.PortsTest do
     assert {:error, :closed} = :gen_tcp.recv(far, 0, 5_000)
   end
 
-  test "a port takes at most 64 connections at once", ctx do
+  test "a port takes at most 32 connections at once", ctx do
     ports(ctx)
     agent = agent(ctx)
     {listener, port} = echo_server()
@@ -768,7 +768,7 @@ defmodule LoopyardRunner.PortsTest do
     registered(agent, port)
 
     streams =
-      for _ <- 1..64 do
+      for _ <- 1..32 do
         {:ok, stream} = Tether.Stream.open(server, {:port, agent, port})
         {:ok, _far} = :gen_tcp.accept(listener, 5_000)
         stream

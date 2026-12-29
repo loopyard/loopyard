@@ -83,3 +83,7 @@ config :loopyard_runner, pack_git: false
 # each way of taking it expect: the roll that gives each machine its turn
 # after a deploy (`Loopyard.Updates`) is turned on by the tests about it.
 config :loopyard, update_roll: false
+
+# A move that changes stage in a way `Loopyard.Moves.Stage` does not name
+# stops the test, where a server would put the move back.
+config :loopyard, move_stages_strict: true

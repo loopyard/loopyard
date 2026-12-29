@@ -873,25 +873,159 @@ defmodule Loopyard.AgentsTest do
       System.cmd("kill", ["-9", Integer.to_string(os_pid)])
       link_again(ctx)
 
-      # The process is gone and the message is back to waiting. Nothing is
-      # started for it by itself: a process that dies as it starts must not loop.
-      eventually(
-        fn -> match?(%{phase: :idle, queued: 1}, Agents.view(agent.id).status) end,
-        "the message waiting again"
-      )
+      # The process is gone with the message untaken: the next one is started
+      # and given it, with nobody asking (at most three times in a while, see
+      # "a process ended from outside": one that dies each time must not loop).
+      eventually(fn -> length(answers(agent.id, "echo:")) == 2 end, "the message answered")
+      ready(agent.id)
 
       :ok = Agents.send_message(agent.id, "and this")
-
-      eventually(
-        fn -> length(answers(agent.id, "echo:")) == 2 end,
-        "both messages answered, together, by the next process"
-      )
+      eventually(fn -> length(answers(agent.id, "echo:")) == 3 end, "the one after it")
 
       assert Agents.get(agent.id).incarnation == 2
       assert %{queued: 0} = Agents.view(agent.id).status
 
       assert ["hello", "never arrived", "and this"] ==
                Enum.map(items(agent.id, :user), & &1.text)
+    end
+  end
+
+  describe "a process ended from outside" do
+    defp end_process(id) do
+      proc = Agents.proc_id(Agents.get(id))
+
+      os_pid =
+        eventually(
+          fn ->
+            with {_, _, os_pid} <-
+                   Enum.find(LoopyardRunner.Procs.rows(), &(elem(&1, 0) == proc)),
+                 do: os_pid
+          end,
+          "its process"
+        )
+
+      System.cmd("kill", ["-9", Integer.to_string(os_pid)])
+      proc
+    end
+
+    # What the process itself was given, as the record of the wire has it.
+    defp told(id) do
+      Loopyard.Agents.Log.read(id)
+      |> Enum.filter(&(&1["ly"] == "again"))
+      |> inspect(limit: :infinity, printable_limit: :infinity)
+    end
+
+    defp again(id), do: Enum.filter(items(id, :note), &(&1.text =~ "started it again"))
+
+    test "under a turn: it is started again, told to carry on, and nothing is red", ctx do
+      agent = agent(ctx)
+      :ok = Agents.send_message(agent.id, "hello")
+      ready(agent.id)
+      session = session(agent.id)
+      :ok = Agents.send_message(agent.id, "slow work")
+      eventually(fn -> phase(agent.id) == :working end, "the turn")
+      end_process(agent.id)
+
+      eventually(fn -> again(agent.id) != [] end, "the pick up said")
+      eventually(fn -> told(agent.id) =~ "process ended unexpectedly part-way" end, "it was told")
+      ready(agent.id)
+
+      assert Agents.get(agent.id).incarnation == 2
+      assert session(agent.id) == session
+      refute Enum.any?(items(agent.id, :note), &(&1.tone == :error))
+    end
+
+    test "with a command left running: it is started again and told what was lost", ctx do
+      agent = agent(ctx)
+      :ok = Agents.send_message(agent.id, "bg build")
+      eventually(fn -> Agents.view(agent.id).status.background == 1 end, "the command")
+      eventually(fn -> phase(agent.id) == :ready end, "the turn's end")
+      end_process(agent.id)
+
+      eventually(fn -> again(agent.id) != [] end, "the pick up said")
+      eventually(fn -> told(agent.id) =~ "running in the background" end, "it was told")
+      assert told(agent.id) =~ "Start them again if the work still needs them."
+    end
+
+    test "with everything of Loopyard's on its machine: picked up when the machine is back",
+         ctx do
+      agent = agent(ctx)
+      :ok = Agents.send_message(agent.id, "hello")
+      ready(agent.id)
+      session = session(agent.id)
+      :ok = Agents.send_message(agent.id, "slow work")
+      eventually(fn -> phase(agent.id) == :working end, "the turn")
+      proc = Agents.proc_id(Agents.get(agent.id))
+
+      # The runner is gone first, so nobody is there to say how it ended.
+      stop_supervised!(LoopyardRunner.Link)
+      eventually(fn -> not Machines.attached?(ctx.machine.id) end, "the machine offline")
+      [{runner_side, _}] = Registry.lookup(LoopyardRunner.Registry, proc)
+      keeper = :sys.get_state(runner_side).os_pid |> parent()
+      Process.exit(runner_side, :kill)
+      System.cmd("kill", ["-9", keeper])
+      eventually(fn -> not LoopyardRunner.Proc.here?(proc) end, "the runner's side gone")
+      eventually(fn -> LoopyardRunner.Keeper.ended?(proc) end, "its keeper gone")
+
+      start_supervised!({LoopyardRunner.Link, ctx.link})
+      eventually(fn -> again(agent.id) != [] end, "the pick up said")
+      eventually(fn -> told(agent.id) =~ "part-way" end, "it was told")
+      ready(agent.id)
+      assert Agents.get(agent.id).incarnation == 2
+      assert session(agent.id) == session
+    end
+
+    defp parent(os_pid) do
+      {out, 0} = System.cmd("ps", ["-o", "ppid=", "-p", "#{os_pid}"])
+      String.trim(out)
+    end
+
+    test "unknown to its machine, which cannot say it ended: nothing is started beside it", ctx do
+      agent = agent(ctx)
+      :ok = Agents.send_message(agent.id, "slow work")
+      eventually(fn -> phase(agent.id) == :working end, "the turn")
+      Agents.from_runner(ctx.machine.id, {:gone, Agents.proc_id(Agents.get(agent.id))})
+      eventually(fn -> phase(agent.id) == :idle end, "left")
+      assert Agents.get(agent.id).incarnation == 1
+    end
+
+    test "between turns: nothing is started, and it is said calmly", ctx do
+      agent = agent(ctx)
+      :ok = Agents.send_message(agent.id, "hello")
+      ready(agent.id)
+      end_process(agent.id)
+      eventually(fn -> phase(agent.id) == :idle end, "its end")
+
+      assert [%{tone: :info, text: text}] =
+               Enum.filter(items(agent.id, :note), &(&1.text =~ "exit 137"))
+
+      assert text =~ "The next message starts it again."
+      assert Agents.get(agent.id).incarnation == 1
+    end
+
+    test "again and again: three times, then it waits for a person", ctx do
+      agent = agent(ctx)
+
+      for n <- 1..4 do
+        :ok = Agents.send_message(agent.id, "slow #{n}")
+        eventually(fn -> phase(agent.id) == :working end, "turn #{n}")
+        end_process(agent.id)
+
+        if n < 4 do
+          eventually(fn -> length(again(agent.id)) == n end, "pick up #{n}")
+          ready(agent.id)
+        end
+      end
+
+      eventually(fn -> phase(agent.id) == :idle end, "it left alone")
+      assert length(again(agent.id)) == 3
+
+      assert [%{text: text}] = Enum.filter(items(agent.id, :note), &(&1.tone == :error))
+      assert text =~ "It keeps happening"
+      assert Agents.get(agent.id).incarnation == 4
+
+      :ok = Agents.send_message(agent.id, "hello again")
+      eventually(fn -> answers(agent.id, "echo:") != [] and phase(agent.id) == :ready end, "up")
     end
   end
 

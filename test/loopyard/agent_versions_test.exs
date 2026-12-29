@@ -383,7 +383,9 @@ defmodule Loopyard.AgentVersionsTest do
     # going down), not the mothership.
     LoopyardRunner.Proc.stop(Agents.proc_id(Agents.get(agent.id)))
 
-    eventually(fn -> phase(agent.id) == :idle end, "the end", 800)
+    # Stopped under its work, it is started again, on the same version.
+    eventually(fn -> noted?(agent.id, "started it again") end, "the pick up", 800)
+    eventually(fn -> phase(agent.id) == :ready end, "the end", 800)
     assert AgentVersions.pin("claude") == nil
     refute noted?(agent.id, "went back")
   end

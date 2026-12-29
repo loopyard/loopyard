@@ -468,7 +468,7 @@ defmodule Loopyard.Application do
         else: []
       ) ++
       if(at.local?, do: [Loopyard.RunnerLink, Loopyard.LocalRunner], else: []) ++
-      [Loopyard.Moves.Queue, Loopyard.Updates]
+      [Loopyard.Moves.Turns, Loopyard.Moves.Queue, Loopyard.Moves.Sources, Loopyard.Updates]
   end
 
   @doc "A server with every part, for `children/1` when there is none running."

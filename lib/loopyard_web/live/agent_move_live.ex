@@ -159,7 +159,8 @@ defmodule LoopyardWeb.AgentMoveLive do
       >
         <p class={["pb-mid text-body", soft_class()]}>
           {@agent.name} is on {@from.name}. Its folder is copied to the machine you choose, as it
-          is, and it carries on there. The folder on {@from.name} is left as it is.
+          is, and it carries on there. The folder on {@from.name} stays until {@agent.name} has
+          started there, and for a day after.
         </p>
         <p :if={@machines == []} id="move-no-machines" class="text-body">
           There is no other machine yet.
@@ -336,6 +337,7 @@ defmodule LoopyardWeb.AgentMoveLive do
       if(unit["others"] != [],
         do: "#{Enum.join(unit["others"], ", ")} works here too and stays on #{from}"
       ),
+      if(unit["over"], do: "still there from before, so only what differs is sent"),
       if(unit["taken"], do: "already there, never written over")
     ]
     |> Enum.reject(&is_nil/1)

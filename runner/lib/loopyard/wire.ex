@@ -105,8 +105,11 @@ defmodule Loopyard.Wire do
       place and room for what would arrive, and how much is here of a move
       already), `"place"` (put every part of a move in place, together),
       `"discard"` (take away everything a move has here: it is not going
-      on) and `"settle"` (a move finished: forget what it placed). Answered
-      with `packed`. Said only to a runner whose "services" fact has
+      on), `"settle"` (a move finished: forget what it placed), and of the
+      folder a move left: `"source"` (why it stays, if it does),
+      `"source_remove"` (take it away, looked at once more),
+      `"source_there"` (which folders are here: asked of the machine it
+      went on to, first) and `"source_forget"`. Answered with `packed`. Said only to a runner whose "services" fact has
       `"pack"` as `"listed"`
 
   Runner to mothership:

@@ -269,16 +269,17 @@ defmodule LoopyardRunner.OS do
       "model" => read_trim("/sys/devices/virtual/dmi/id/product_name"),
       "chip" => cpuinfo_model(read_trim("/proc/cpuinfo")),
       "system" => os_release(read_trim("/etc/os-release")),
-      "booted_at" =>
-        case read_trim("/proc/uptime") do
-          nil ->
-            nil
-
-          text ->
-            {up, _} = Float.parse(text)
-            System.system_time(:second) - trunc(up)
-        end
+      "booted_at" => linux_booted_at()
     }
+  end
+
+  defp linux_booted_at do
+    with text when is_binary(text) <- read_trim("/proc/uptime"),
+         {up, _} <- Float.parse(text) do
+      System.system_time(:second) - trunc(up)
+    else
+      _ -> nil
+    end
   end
 
   @doc false
