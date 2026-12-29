@@ -25,12 +25,15 @@ defmodule LoopyardWeb.MovePageTest do
     CutProxy.cut_after(ctx.proxy, 6_000_000)
 
     assert :ok = Agents.move_machine(agent.id, plan, :drain)
-    assert has_element?(page, "#move-line[data-stage=finishing]", "coming to a stopping place")
+    assert has_element?(page, "#move-line[data-stage=finishing]", "finishing what it is doing")
+    assert has_element?(page, "#move-until", "more, then it is interrupted and asked to note")
+    assert has_element?(page, "#move-countdown[phx-hook=Countdown]", ":")
+    assert has_element?(page, "#move-elapsed[phx-hook=Elapsed]", "s")
     assert has_element?(page, "#move-hurry")
     page |> element("#move-hurry") |> render_click()
     at(agent.id, :paused)
     eventually(fn -> has_element?(page, "#move-line", "Waiting for #{ctx.second.name}") end)
-    assert has_element?(page, "#move-line", "everything is put back")
+    assert has_element?(page, "#move-until", "more, then everything is put back.")
     assert has_element?(page, "[data-how-far]", "of 20 MB")
     assert has_element?(page, "#move-cancel")
 
@@ -40,6 +43,7 @@ defmodule LoopyardWeb.MovePageTest do
     assert has_element?(page, "#move-cancel")
     up_there(agent.id, ctx)
     eventually(fn -> has_element?(page, "[data-move=done]") end)
+    assert has_element?(page, "[data-move=done] [data-took]", "Took")
 
     eventually(fn -> has_element?(page, "[data-source=kept]", "It is removed in 24 hours.") end)
     assert has_element?(page, "[data-source] a", "Move it back")
@@ -72,5 +76,15 @@ defmodule LoopyardWeb.MovePageTest do
            )
 
     refute has_element?(page, "#move-cancel")
+  end
+
+  test "an effort nobody set reads as that before and after it has started", ctx do
+    agent = agent(ctx, %{"folder" => ctx.from, "name" => "shop"})
+    {:ok, page, _} = live(ctx.conn, "/agents/#{agent.id}")
+    row = ~s([popovertarget="effort-side-pop"])
+    assert has_element?(page, row, "Not set")
+    :ok = Agents.send_message(agent.id, "hello")
+    eventually(fn -> has_element?(page, row, "Medium (not set)") end)
+    assert Agents.get(agent.id).effort == nil
   end
 end

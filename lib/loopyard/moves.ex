@@ -1434,7 +1434,7 @@ defmodule Loopyard.Moves do
       tag = make_ref()
       me = {self(), tag}
       # Counted on from the try before: all that was sent of this part.
-      sent = Process.get({:sent, about["unit"]}, 0)
+      sent = Process.get({:part, about["unit"]}, %{})["sent"] || 0
       pipe = spawn_link(fn -> pipe(inn, out, me, sent, now()) end)
       reader = spawn_link(fn -> lines(out, inn, me, "") end)
 
@@ -1699,7 +1699,6 @@ defmodule Loopyard.Moves do
     if now? or now() - s.told >= 250 do
       # Kept, for what is said if a machine goes away (`paused/3`).
       progress(s.owner, s.id, progress(s))
-      Process.put({:sent, s.about["unit"]}, s.send["bytes"])
       %{s | told: now()}
     else
       s
@@ -1707,6 +1706,7 @@ defmodule Loopyard.Moves do
   end
 
   defp progress(s) do
+    whole = whole(s)
     all = s.about["all"] || %{"bytes" => 0, "files" => 0, "of" => 0, "of_files" => 0}
 
     all = %{
@@ -1721,7 +1721,26 @@ defmodule Loopyard.Moves do
       "send" => Map.put(s.send, "rate", if(s.send["done"], do: 0, else: rate(s.samples))),
       "unpack" => s.unpack,
       "all" => all,
+      "whole" => whole,
       "left_ms" => left_ms(all, rate(s.came))
     })
+  end
+
+  # What was read and sent of every part so far, this one too: the figures
+  # a page shows. Kept by part, so that one begun again after a link
+  # dropped is not counted twice, nor from the start.
+  defp whole(s) do
+    n = s.about["unit"]
+    was = Process.get({:part, n}, %{"read" => 0, "files" => 0, "sent" => 0})
+
+    Process.put({:part, n}, %{
+      "read" => max(was["read"], s.pack["bytes"]),
+      "files" => max(was["files"], s.pack["files"]),
+      "sent" => s.send["bytes"]
+    })
+
+    for n <- 1..s.about["units"], part = Process.get({:part, n}), reduce: %{} do
+      sum -> Map.merge(sum, part, fn _what, a, b -> a + b end)
+    end
   end
 end

@@ -963,6 +963,8 @@ defmodule Chaos do
         do: m(Loopyard.Moves, :discard, [machine(name).id, Path.basename(path, ".json")])
 
     wait(fn -> quiet?(false) end, "everything cleared", 30_000)
+    # Sixty cases' folders were some gigabytes by the end.
+    for name <- names(), path <- Path.wildcard(dir("#{name}/work/*")), do: File.rm_rf(path)
   catch
     _kind, _ -> IO.puts("   not cleared: #{inspect({arriving(), ledgers(), busy()}, limit: 40)}")
   end
@@ -2235,7 +2237,8 @@ defmodule Chaos.Cases do
 
     wait(
       fn ->
-        Enum.any?(view(scene.id).move.steps, &(to_string(&1.detail) =~ "part 2 of 2")) and
+        # The first part, the folder, is there and being checked.
+        Enum.any?(view(scene.id).move.steps, &(&1.id == "check" and &1.state == :live)) and
           Proxy.passed("one") > 1_500_000
       end,
       "the record on its way",
@@ -2976,6 +2979,7 @@ File.chmod!(Path.join(root, "claude-cmd"), 0o755)
 :persistent_term.put(:chaos_echo, Chaos.Across.echo())
 
 wanted = System.argv()
+skipped = "LOOPYARD_CHAOS_SKIP" |> System.get_env("") |> String.split(",", trim: true)
 
 code =
   try do
@@ -3007,7 +3011,8 @@ code =
       if bad == [], do: 0, else: 1
     else
       for {name, expect, fun} <- Chaos.Cases.all(),
-          wanted == [] or Enum.any?(wanted, &String.contains?(name, &1)) do
+          wanted == [] or Enum.any?(wanted, &String.contains?(name, &1)),
+          not Enum.any?(skipped, &String.contains?(name, &1)) do
         Chaos.row(name, expect, fun)
       end
 

@@ -1017,7 +1017,8 @@ On a machine that splits two ways:
   (`bundle_test.exs` changes `Forward` alone and the build stays).
 - **Streams themselves are Tether's**, in the link's layer under it: the
   runner's links are made with that Tether, and a new one is a new layer. The server's three listeners (socket file, machine link,
-  relayed) take 128 streams and hold 2 MB of each.
+  relayed) and the runner's end of each link take 128 streams and hold 4 MB
+  of each: half a window goes per round trip, whichever end is the smaller.
 
 A machine whose program is from before layers and whose kernel carries a
 Tether before streams has another
@@ -2005,7 +2006,12 @@ mothership's disk, and a slow reader slows the sender.
 The pack is Loopyard's own framed format, deflated
 (`LoopyardRunner.Pack.Format`). A list comes first: every folder, link and
 file with its mode, time, size and SHA-256. The new machine answers with
-what it has of that already, and the bytes of the other files follow. It
+what it has of that already, and the bytes of the other files follow. The
+list is made with up to four files hashed at once, and says how much it has
+read; a file is read again as it is sent, which is what notices one that
+changed meanwhile. What does not get smaller is not deflated: one stream,
+switched between level 1 and stored blocks as the last megabyte came out
+(`LoopyardRunner.Pack.Sender`). It
 keeps modes, times, links (as links, never followed; one that points
 outside the folder is not made and is named) and empty folders. It does not
 keep owners, extended attributes or hard links (each arrives as a file of
@@ -2024,6 +2030,13 @@ so first and offers another path. The folder on the old machine is not
 touched until the agent has started on the new one, and for a day after. A file that is not what was
 listed when its turn comes stops the move, naming it: the copy would be of
 something that never was.
+
+The agent's page shows the figures of all parts together (the folder, files
+beside it, attached files, the session's record), and one time for the whole
+move: packing, sending and unpacking happen at once, so a time for each
+would add up to more than it took. Whatever is waited for says until when,
+counted down, and what follows: the agent's turn has three minutes to end by
+itself, then it is interrupted and asked to note where it is.
 
 A move goes on by itself when a link drops, or a runner, a machine or this
 server stops. There is one way of doing that: the same thing again from the

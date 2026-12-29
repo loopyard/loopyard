@@ -2317,7 +2317,7 @@ defmodule LoopyardWeb.AgentLive do
           label="Effort"
           popover={"effort-" <> @at <> "-pop"}
         >
-          {effort_label(@agent.effort, @effort_now)}
+          {effort_set(@agent.effort, @effort_now)}
         </.panel_fact>
         <.panel_stat
           :for={window <- windows_in_order(@windows)}
@@ -2928,13 +2928,15 @@ defmodule LoopyardWeb.AgentLive do
   defp account_label(%{login: login}) when is_binary(login) and login != "", do: login
   defp account_label(account), do: account.name
 
+  # The row that says what is set: nothing chosen is said as that, before and
+  # after Claude has said what then holds. It once went from "Not set" to
+  # "Medium" as an agent was started on another machine, and read as changed.
+  defp effort_set(nil, nil), do: "Not set"
+  defp effort_set(nil, now), do: "#{effort_name(now)} (not set)"
+  defp effort_set(set, _now), do: effort_name(set)
+
   # The effort that holds: the one set, else the one Claude says is in force.
-  defp effort_label(set, now) do
-    case set || now do
-      nil -> "Not set"
-      effort -> effort_name(effort)
-    end
-  end
+  defp effort_label(set, now), do: effort_name(set || now)
 
   attr :models, :list, required: true
   attr :agent, :map, required: true

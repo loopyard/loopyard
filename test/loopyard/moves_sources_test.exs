@@ -85,6 +85,43 @@ defmodule Loopyard.MovesSourcesTest do
     becomes(agent, "kept")
   end
 
+  test "moved on and on: what it left on each machine is there to keep or remove", ctx do
+    {third, link} = joined("third-#{System.unique_integer([:positive])}")
+    start_supervised!({LoopyardRunner.Link, Keyword.put(link, :name, :third_link)}, id: :third)
+    eventually(fn -> Machines.attached?(third.id) end)
+    on_exit(fn -> Machines.remove(third.id) end)
+
+    agent = agent(ctx, %{"folder" => ctx.from, "name" => "shop"})
+    assert :ok = Agents.move_machine(agent.id, plan(agent, ctx))
+    eventually(fn -> Agents.get(agent.id).machine_id == ctx.second.id end)
+    eventually(fn -> match?([_], Sources.for_agent(agent.id)) end)
+
+    on = Agents.move_plan(agent.id, third.id, %{"path" => Path.join(ctx.tmp, "third/shop")})
+    assert on["ok"], inspect(on["checks"])
+    assert :ok = Agents.move_machine(agent.id, on)
+    eventually(fn -> Agents.get(agent.id).machine_id == third.id end)
+    eventually(fn -> length(Sources.for_agent(agent.id)) == 2 end)
+
+    assert Map.new(Sources.for_agent(agent.id), &{&1["machine"], &1["path"]}) ==
+             %{ctx.machine.id => ctx.from, ctx.second.id => ctx.to}
+
+    # Each stays its own: the one no longer wanted goes, the other does not.
+    for entry <- Sources.for_agent(agent.id), do: Sources.keep(entry["id"])
+
+    assert Enum.all?(
+             Sources.for_agent(agent.id),
+             &(Sources.line(&1) =~ "It stays, as you asked.")
+           )
+
+    [first] = for e <- Sources.for_agent(agent.id), e["machine"] == ctx.machine.id, do: e
+    assert :ok = Sources.remove(first["id"])
+    eventually(fn -> not File.exists?(ctx.from) end, "the first being gone")
+    assert File.exists?(ctx.to)
+    # Moved back to where it still is: only what differs would go.
+    back = Agents.move_plan(agent.id, ctx.second.id, %{"path" => ctx.to})
+    assert back["ok"], inspect(back["checks"])
+  end
+
   test "Keep it, and Remove it now", ctx do
     agent = moved(ctx)
     becomes(agent, "kept")

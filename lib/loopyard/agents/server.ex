@@ -97,6 +97,7 @@ defmodule Loopyard.Agents.Server do
         :task,
         :progress,
         :times,
+        :until,
         :was_running,
         :arrival,
         :result,
@@ -130,7 +131,10 @@ defmodule Loopyard.Agents.Server do
         :hurry,
         :stage,
         :line,
+        :began,
+        :took,
         :until,
+        :then,
         :all,
         :rate,
         :left_ms
@@ -3078,11 +3082,13 @@ defmodule Loopyard.Agents.Server do
       # For a move to another machine: the process carrying it, how far
       # that has got and when it last said so, when each step began and
       # ended; and once all of it is there, what arrived, what the agent
-      # is told, and what its record said before (`arrive/2`).
+      # is told, and what its record said before (`arrive/2`). `until`: when
+      # the wait of finishing up it is at is over.
       task: nil,
       progress: nil,
       heard: Loopyard.now(),
       times: %{},
+      until: nil,
       was_running: state.proc != nil,
       arrival: nil,
       result: nil,
@@ -3434,7 +3440,8 @@ defmodule Loopyard.Agents.Server do
       {"pack", :done, done?.("pack")},
       {"send", :done, done?.("send")},
       {"unpack", :done, last? and at in ["checking", "placing", "placed"]},
-      {"check", :live, last? and at in ["checking", "placing", "placed"]},
+      # Each part is checked as it is there, not only the last.
+      {"check", :live, at in ["checking", "placing", "placed"]},
       {"check", :done, last? and at in ["placing", "placed"]},
       {"place", :live, last? and at in ["placing", "placed"]},
       {"place", :done, last? and at == "placed"}
@@ -3707,6 +3714,7 @@ defmodule Loopyard.Agents.Server do
       progress: nil,
       heard: Loopyard.now(),
       times: %{},
+      until: nil,
       was_running: false,
       arrival: nil,
       result: nil,
@@ -3736,11 +3744,26 @@ defmodule Loopyard.Agents.Server do
     {"start", "Starting"}
   ]
 
+  # Each wait of "finishing up": what it is, and what follows when its time
+  # is over.
+  @finishing %{
+    finishing:
+      {"The agent is finishing what it is doing on %{from}.",
+       "it is interrupted and asked to note where it is"},
+    winding:
+      {"What the agent has going in the background on %{from} is let finish.",
+       "the agent is asked to note where it is"},
+    interrupting: {"The agent is being interrupted on %{from}.", "it is stopped as it is"},
+    noting: {"The agent is noting where it is, to go on from there.", "it is stopped as it is"}
+  }
+
   # What a page shows of a move to another machine: its steps, each not
-  # yet reached, live, done (with how long it took), failed (the first one
-  # that did not finish) or stopped (under way when the move ended).
+  # yet reached, live, done, failed (the first one that did not finish) or
+  # stopped (under way when the move ended). Packing, sending and unpacking
+  # go on at once, so there is one time for all of it (`began`, `took`) and
+  # none for each.
   defp move_view(%{move: %{machine: %{} = plan} = move} = state, outcome) do
-    now = Loopyard.now()
+    began = move.times |> Enum.map(fn {_id, {from, _to}} -> from end) |> Enum.min(fn -> nil end)
     live = for {id, {_from, nil}} <- move.times, do: id
 
     failed =
@@ -3749,17 +3772,17 @@ defmodule Loopyard.Agents.Server do
 
     steps =
       for {{id, label}, n} <- Enum.with_index(@steps, 1) do
-        {state, took} =
+        state =
           case move.times[id] do
-            {from, to} when is_integer(to) -> {:done, to - from}
-            {_from, nil} when id == failed -> {:failed, nil}
-            {from, nil} when outcome == :going -> {:live, now - from}
-            {_from, nil} when outcome == :done -> {:done, nil}
+            {_from, to} when is_integer(to) -> :done
+            {_from, nil} when id == failed -> :failed
+            {_from, nil} when outcome == :going -> :live
+            {_from, nil} when outcome == :done -> :done
             # Under way when the move ended: it did not finish.
-            {_from, nil} -> {:stopped, nil}
+            {_from, nil} -> :stopped
             # Passed by: it was not working, so there was nothing to finish.
-            nil when id == "finish" and map_size(move.times) > 0 -> {:skipped, nil}
-            nil -> {if(outcome == :going, do: :todo, else: :skipped), nil}
+            nil when id == "finish" and map_size(move.times) > 0 -> :skipped
+            nil -> if(outcome == :going, do: :todo, else: :skipped)
           end
 
         %{
@@ -3767,7 +3790,6 @@ defmodule Loopyard.Agents.Server do
           n: n,
           label: step_label(id, label, plan),
           state: state,
-          took: took,
           # A move that ended early never got to starting anything.
           detail:
             if(id == "start" and state == :skipped and outcome != :done,
@@ -3783,16 +3805,22 @@ defmodule Loopyard.Agents.Server do
     # A start on a machine that is away waits for it, for as long as a start may take.
     away? = going? and move.stage == :starting and not state.online
 
+    until =
+      cond do
+        away? -> move.heard + Stage.timeout(:machine, :starting)
+        going? and move.stage == :finishing -> move.until
+        true -> progress["until"]
+      end
+
     Map.merge(view_of(plan), %{
       steps: steps,
       outcome: outcome,
+      began: began,
+      took: if(not going? and began, do: max(Loopyard.now() - began, 0)),
       stage: if(going?, do: move.stage),
       line: if(going?, do: stage_line(state, move, plan, away?)),
-      until:
-        if(away?,
-          do: move.heard + Stage.timeout(:machine, :starting),
-          else: progress["until"]
-        ),
+      until: until,
+      then: until && after_that(state),
       all: progress["all"],
       # Nothing goes anywhere while a machine is waited for.
       rate: if(move.stage == :paused, do: 0, else: get_in(progress, ["send", "rate"]) || 0),
@@ -3813,7 +3841,10 @@ defmodule Loopyard.Agents.Server do
       to_path: plan["to_path"],
       stage: nil,
       line: nil,
+      began: nil,
+      took: nil,
       until: nil,
+      then: nil,
       all: nil,
       rate: 0,
       left_ms: nil,
@@ -3845,7 +3876,19 @@ defmodule Loopyard.Agents.Server do
     end
   end
 
+  # Which of the waits of "finishing up" it is at (`Loopyard.Agents.Pause`).
+  defp stage_line(%{pause: %{stage: at}}, %{stage: :finishing}, plan, _away?)
+       when is_map_key(@finishing, at),
+       do: String.replace(elem(@finishing[at], 0), "%{from}", plan["from_name"])
+
   defp stage_line(_state, move, plan, _away?), do: Stage.line(:machine, move.stage, plan)
+
+  # What comes when the time a stage waits is over: read after "then".
+  defp after_that(%{pause: %{stage: at}, move: %{stage: :finishing}})
+       when is_map_key(@finishing, at),
+       do: elem(@finishing[at], 1)
+
+  defp after_that(_state), do: "everything is put back"
 
   # A move that waits for its machine's update: nothing has begun.
   defp waiting_view(%{plan: plan, stage: stage}) do
@@ -3855,7 +3898,7 @@ defmodule Loopyard.Agents.Server do
       steps:
         for {{id, label}, n} <- Enum.with_index(@steps, 1) do
           label = step_label(id, label, plan)
-          %{id: id, n: n, label: label, state: :todo, took: nil, detail: nil}
+          %{id: id, n: n, label: label, state: :todo, detail: nil}
         end,
       outcome: :going,
       stage: stage,
@@ -3889,7 +3932,15 @@ defmodule Loopyard.Agents.Server do
        when state in [:live, :done, :failed, :stopped] do
     size = &Moves.size/1
     waits = if state == :live and id == waiting_step(p), do: waits_for(p["paused"])
-    part = if p["units"] > 1, do: " (part #{p["unit"]} of #{p["units"]})", else: ""
+    whole = p["whole"] || %{"read" => 0, "files" => 0, "sent" => 0}
+    # All parts together, whichever is under way; one that is done has no
+    # "of" any more, and a file that grew meanwhile makes none more than all.
+    so_far = fn bytes, files ->
+      if state == :done,
+        do: "#{size.(bytes)}, #{files(files)}",
+        else:
+          "#{size.(min(bytes, p["all"]["of"]))} of #{size.(p["all"]["of"])}, #{files(min(files, p["all"]["of_files"]))}"
+    end
 
     case id do
       _ when is_binary(waits) ->
@@ -3897,18 +3948,25 @@ defmodule Loopyard.Agents.Server do
 
       "pack" ->
         case p["pack"] do
-          %{"listed" => n} when is_integer(n) -> "#{files(n)} listed#{part}"
-          pack -> "#{size.(pack["bytes"])} of #{size.(p["of"])}, #{files(pack["files"])}#{part}"
+          # Listed first, every file read once for its hash.
+          %{"listed" => n, "read" => read} when is_integer(n) and is_integer(read) ->
+            "#{files(n)} listed, #{size.(read)} read"
+
+          %{"listed" => n} when is_integer(n) ->
+            "#{files(n)} listed"
+
+          _ ->
+            so_far.(whole["read"], whole["files"])
         end
 
       "send" ->
         rate = p["send"]["rate"]
 
-        "#{size.(p["send"]["bytes"])} sent, compressed" <>
+        "#{size.(whole["sent"])} sent, compressed" <>
           if(state == :live and rate > 0, do: ", #{size.(rate)} a second", else: "")
 
       "unpack" ->
-        "#{size.(p["unpack"]["bytes"])} of #{size.(p["of"])}, #{files(p["unpack"]["files"])}"
+        so_far.(p["all"]["bytes"], p["all"]["files"])
 
       "check" ->
         "Every file against the list made before it was sent."
@@ -4161,7 +4219,11 @@ defmodule Loopyard.Agents.Server do
   defp pause_effect({:timer, ms}, state) do
     ref = make_ref()
     Process.send_after(self(), {:pause_timeout, ref}, ms)
-    %{state | pause: %{state.pause | ref: ref}}
+    state = %{state | pause: %{state.pause | ref: ref}}
+
+    if move_pause?(state),
+      do: put_in(state.move.until, Loopyard.now() + ms),
+      else: state
   end
 
   defp pause_effect(:recheck, state) do

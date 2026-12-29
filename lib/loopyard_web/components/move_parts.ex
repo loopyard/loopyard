@@ -13,16 +13,16 @@ defmodule LoopyardWeb.MoveParts do
 
   alias Loopyard.Moves
   alias Loopyard.Moves.Sources
-  alias LoopyardWeb.UI.Words
 
   attr :move, :map, required: true, doc: "as `Loopyard.Agents.view/1` gives it (`move`)"
   attr :id, :string, default: "move-steps"
   attr :sources, :list, default: [], doc: "what the agent left (`Loopyard.Moves.Sources`)"
 
   @doc """
-  The steps of a move, numbered, one line each: done ones ticked with how
-  long they took, the one happening now with its figures, a failed one
-  saying so. What can still be done about it is under them.
+  The steps of a move, numbered, one line each: done ones ticked, those
+  happening now with their figures, a failed one saying so. Several go on
+  at once, so the time is that of the whole move. What can still be done
+  about it is under them.
   """
   def move_steps(assigns) do
     ~H"""
@@ -37,13 +37,24 @@ defmodule LoopyardWeb.MoveParts do
         {@move.from_name}, <span class="literal">{@move.from_path}</span>
         to {@move.to_name}, <span class="literal">{@move.to_path}</span>
       </p>
+      <p :if={@move[:took]} data-took class={["text-meta tabular-nums", quiet_class()]}>
+        Took {span(@move[:took])}
+      </p>
       <%!-- What it is at now, and how far all of it is. --%>
       <div :if={@move[:line]} class="pt-mid">
         <p id="move-line" data-stage={@move[:stage]} role="status" class="text-body">
           {@move[:line]}
-          <span :if={@move[:until]}>
-            If not {Words.until(div(@move[:until], 1000))}, everything is put back.
-          </span>
+        </p>
+        <%!-- Beside what is read out, which a count each second is not. --%>
+        <p :if={@move[:until]} id="move-until" class={["text-meta", quiet_class()]}>
+          At most
+          <span
+            id="move-countdown"
+            phx-hook="Countdown"
+            data-until={@move[:until]}
+            class="tabular-nums"
+          >{clock(@move[:until] - Loopyard.now())}</span>
+          more, then {@move[:then]}.
         </p>
         <.how_far :if={@move[:all]} all={@move[:all]} rate={@move[:rate]} left_ms={@move[:left_ms]} />
       </div>
@@ -53,7 +64,7 @@ defmodule LoopyardWeb.MoveParts do
           data-step={step.id}
           data-state={step.state}
           aria-current={step.state == :live && "step"}
-          class="grid grid-cols-[1.75rem_minmax(0,1fr)_auto] items-baseline gap-x-near"
+          class="grid grid-cols-[1.75rem_minmax(0,1fr)] items-baseline gap-x-near"
         >
           <span class={[
             "flex size-7 items-center justify-center self-start rounded-full text-meta font-semibold",
@@ -77,9 +88,17 @@ defmodule LoopyardWeb.MoveParts do
               {step.detail}
             </span>
           </span>
-          <span class={["text-meta tabular-nums", quiet_class()]}>{took(step)}</span>
         </li>
       </ol>
+      <p
+        :if={@move.outcome == :going and @move[:began]}
+        class={["pt-mid text-meta tabular-nums", quiet_class()]}
+      >
+        Moving for
+        <span id="move-elapsed" phx-hook="Elapsed" data-since={@move[:began]}>{clock(
+          Loopyard.now() - @move[:began]
+        )}</span>
+      </p>
       <p
         :if={match?({:failed, _}, @move.outcome)}
         role="status"
@@ -232,8 +251,18 @@ defmodule LoopyardWeb.MoveParts do
   defp heading(%{outcome: :done} = move), do: "Continued on #{move.to_name}"
   defp heading(move), do: "Not moved to #{move.to_name}"
 
-  defp took(%{state: :done, took: ms}) when is_integer(ms), do: span(ms)
-  defp took(_step), do: nil
+  # As the hook that counts it on writes it: "12s", "4:05", "1:02:09".
+  defp clock(ms) do
+    s = max(div(ms, 1000), 0)
+    pad = &String.pad_leading(to_string(&1), 2, "0")
+    {h, m, s} = {div(s, 3600), rem(div(s, 60), 60), rem(s, 60)}
+
+    cond do
+      h > 0 -> "#{h}:#{pad.(m)}:#{pad.(s)}"
+      m > 0 -> "#{m}:#{pad.(s)}"
+      true -> "#{s}s"
+    end
+  end
 
   @doc "A stretch of time in words: `4 s`, `2 min 5 s`."
   def span(ms) when ms < 1_000, do: "under 1 s"
