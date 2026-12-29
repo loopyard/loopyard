@@ -52,19 +52,21 @@ defmodule Loopyard.Wire.Shapes do
   def max_streams, do: 128
 
   @doc """
-  How much of each stream the server holds unread (`stream_window_bytes:`
-  on its listeners): the window a download from a machine's dev server
-  comes in. Tether returns credit once half a window is read, so a sender
-  moves at most about one window per round trip, and about half of one as
+  How much of each stream either end holds unread (`stream_window_bytes:`):
+  the window a download from a machine's dev server comes in, and what an
+  agent moved to another machine arrives in. Tether returns credit once half
+  a window is read, so a sender moves at most about one window per round trip, and about half of one as
   measured: on a link 40 ms away 1 MB came at 5 MB/s, 2 MB at 10, 4 MB at
-  17 (2.4, 4 and 8 at 100 ms), each through the same slow proxy. 2 MB
-  doubles that while holding at most 256 MB per machine link in the worst
-  case (all 128 streams with a stalled reader), where 4 MB would hold 512.
-  Fewer streams for bigger windows would turn a browser's page away. A
-  runner keeps Tether's 1 MB: it receives only what a visitor uploads, and
-  holds it on a Mac someone works on.
+  17 (2.4, 4 and 8 at 100 ms), each through the same slow proxy. A move
+  goes over two links one after the other, so the smaller window of the two
+  is its speed: with a runner at Tether's 1 MB a move through the relay went
+  at a steady 5 MB/s whatever the machines could do (December 2026). It is
+  held only while a reader is slower than its writer: 512 MB for one machine
+  if all 128 streams had a stalled reader, 16 MB for the two moves that may
+  go on there at once. Fewer streams for bigger windows would turn a
+  browser's page away.
   """
-  def stream_window_bytes, do: 2_097_152
+  def stream_window_bytes, do: 4_194_304
 
   @doc "The largest line in or out of a process: what a WebSocket frame takes."
   def max_line, do: 96_000_000

@@ -121,8 +121,9 @@ defmodule Loopyard.MovesCutTest do
       assert listing(ctx.to) == before
       assert listing(ctx.from) == before
       # 16 MB that does not compress, 6 of them before the cut. What was on
-      # its way then is sent twice, and no more than that.
-      assert sent(seen)[1] in 16_000_000..18_000_000
+      # its way then is sent twice, and no more than that: a stream's window
+      # (4 MB), and what the connections hold.
+      assert sent(seen)[1] in 16_000_000..22_000_000
       assert Moves.left(ctx.agent.id) == nil
       Moves.settle(ctx.new.id, plan["id"])
       nothing_left(ctx)
@@ -158,6 +159,17 @@ defmodule Loopyard.MovesCutTest do
       assert listing(ctx.to) == before
       assert Moves.left(ctx.agent.id) == nil
     end
+  end
+
+  # A stream moves about half its window in each round trip, and the machine
+  # that receives has a say in it: with a runner at Tether's own 1 MB these
+  # 16 MB take 7 seconds.
+  test "a machine far away: the round trip is not what it goes at", ctx do
+    plan = plan(ctx)
+    CutProxy.far(ctx.proxies.new, 100)
+    {us, _} = :timer.tc(fn -> Moves.start(plan, self()) && events(plan["id"]) end)
+    assert us < 5_000_000
+    assert File.exists?(ctx.to)
   end
 
   test "it drops every time at the same place: that does not go on for ever", ctx do

@@ -105,7 +105,7 @@ defmodule Loopyard.LocalRunnerStreamsTest do
 
   # The runner's link, whichever way it comes (the socket file, the
   # machine link, the relay), carries a forwarded port's streams: the
-  # server's three listeners hold 128 streams of 2 MB each, and a stream
+  # server's three listeners hold 128 streams of 4 MB each, and a stream
   # the server opens on the socket file reaches the runner's
   # `handle_stream/2` (refused there only because no such port is open).
   # The machine link and the relay carry a port's bytes end to end in
@@ -121,7 +121,7 @@ defmodule Loopyard.LocalRunnerStreamsTest do
       assert is_pid(listener)
       peer = :sys.get_state(Tether.Listener.name(listener, :registrar)).peer
       assert peer.max_streams == 128
-      assert peer.stream_window_bytes == 2_097_152
+      assert peer.stream_window_bytes == 4_194_304
     end
 
     local_runner(ctx)
