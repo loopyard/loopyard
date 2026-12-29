@@ -64,7 +64,8 @@ defmodule LoopyardRunner.Acp.Form do
         labels: labels,
         values: Enum.map(choices, & &1["const"]),
         display:
-          %{"question" => title, "header" => prop["description"] || title, "options" => options}
+          %{"question" => title, "header" => prop["description"], "options" => options}
+          |> Map.reject(fn {_, v} -> is_nil(v) end)
           |> then(&if(many, do: Map.put(&1, "multiSelect", true), else: &1))
       }
     end

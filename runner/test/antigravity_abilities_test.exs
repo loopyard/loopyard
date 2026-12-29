@@ -154,6 +154,8 @@ defmodule LoopyardRunner.AntigravityAbilitiesTest do
 
       assert [%{"question" => "Which colour?", "options" => options}] = ask["input"]["questions"]
       assert Enum.map(options, & &1["label"]) == ["Red", "Blue"]
+      # No short name for it was given, and its own words are not one.
+      refute Map.has_key?(hd(ask["input"]["questions"]), "header")
       assert content(out) == %{"q1" => "2"}
       # The form is the step: the tool that asked is not one more.
       assert uses(out) == []

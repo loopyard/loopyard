@@ -27,6 +27,12 @@ const shot = async (page, name) => {
 }
 const fits = async page =>
   assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "wider than the screen")
+// The turn is over: nothing left to stop.
+const idle = async page => {
+  await page.waitForTimeout(500)
+  await page.waitForFunction(() => ![...document.querySelectorAll("[aria-label=Stop]")].some(e => e.offsetParent),
+    null, {timeout: 20000})
+}
 
 try {
   if (step === "key") {
@@ -65,6 +71,50 @@ try {
     await page.waitForTimeout(400)
     await fits(page)
     await shot(page, "gemini-done")
+
+    await say("KEEPSTEPS please")
+    await page.getByText("Write the page").first().waitFor()
+    await idle(page)
+    assert.equal(await page.getByText("update_steps").count(), 0)
+    await shot(page, "gemini-steps")
+
+    await say("ASKME please")
+    await page.getByText("Which colours?").first().waitFor()
+    await page.getByLabel("Red").check()
+    await page.getByLabel("Green").check()
+    await page.getByLabel("Large").check()
+    await page.waitForTimeout(400)
+    await fits(page)
+    await shot(page, "gemini-question")
+    await page.getByRole("button", {name: "Send answer"}).tap()
+    await page.getByText("Red, Green").first().waitFor()
+    await idle(page)
+
+    // A command left behind, and a word put into the turn it keeps open.
+    await say("BACKGROUND please")
+    const again = page.getByRole("button", {name: "Allow", exact: true}).last()
+    await again.waitFor()
+    await again.tap()
+    await page.waitForTimeout(1500)
+    await shot(page, "gemini-background")
+    await say("ALSOTHIS")
+    await page.getByText("Heard the second one.").first().waitFor({timeout: 5000})
+    await shot(page, "gemini-steered")
+    await idle(page)
+
+    await say("HELPER please")
+    await page.getByText("Page reader").first().waitFor()
+    await page.waitForTimeout(800)
+    await fits(page)
+    await shot(page, "gemini-helper")
+    await idle(page)
+    await shot(page, "gemini-end")
+    assert.equal(await page.getByText("uncertain").count(), 0)
+
+    const wide = await open("/agents/" + id, 1280, "light")
+    await wide.waitForTimeout(600)
+    await fits(wide)
+    await shot(wide, "gemini-end-desktop")
   }
   assert.deepEqual(errors, [])
 } finally {

@@ -398,6 +398,8 @@ defmodule LoopyardRunner.Pack do
   dash>/<session id>.jsonl`, with a folder of the same name beside it for
   what its sub-agents said. Codex keeps
   `<the account's Codex home>/sessions/<year>/<month>/<day>/rollout-<time>-<session id>.jsonl`.
+  Antigravity (Gemini) keeps files and folders named by the session's id
+  under the account's folder, and each of its sub-agents' the same way.
   """
   def session(%{"kind" => "session", "harness" => "claude", "session" => id, "cwd" => cwd})
       when is_binary(id) and is_binary(cwd) do
@@ -431,7 +433,54 @@ defmodule LoopyardRunner.Pack do
     end
   end
 
+  def session(%{
+        "kind" => "session",
+        "harness" => "gemini",
+        "session" => id,
+        "account" => account
+      })
+      when is_binary(id) and is_binary(account) do
+    if id?(id) and id?(account) do
+      dir = Path.join([LoopyardRunner.state_dir(), "antigravity", account])
+
+      found =
+        for id <- antigravity_family(dir, [id], []),
+            path <-
+              Path.wildcard(
+                Path.join(
+                  dir,
+                  "antigravity-cli/{conversations,brain,implicit,annotations}/#{id}*"
+                )
+              ),
+            do: {Path.relative_to(path, dir), path}
+
+      {:ok, dir, found}
+    else
+      :error
+    end
+  end
+
   def session(_unit), do: :error
+
+  # A conversation and the sub-agents it started, and theirs.
+  defp antigravity_family(_dir, [], seen), do: Enum.reverse(seen)
+
+  defp antigravity_family(dir, [id | rest], seen) do
+    if id in seen do
+      antigravity_family(dir, rest, seen)
+    else
+      under = Path.join(dir, "antigravity-cli/brain/#{id}/.system_generated/subagents")
+
+      started =
+        with {:ok, names} <- File.ls(under) do
+          for name <- names, id = Path.rootname(name), id?(id), do: id
+        else
+          _ -> []
+        end
+
+      antigravity_family(dir, rest ++ started, [id | seen])
+    end
+  end
 
   defp id?(id), do: Regex.match?(~r/\A[A-Za-z0-9][A-Za-z0-9_-]{0,127}\z/, id)
 

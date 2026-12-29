@@ -127,6 +127,31 @@ defmodule LoopyardRunner.PackSourceTest do
       assert File.read!(path) == "ours\n"
     end
 
+    test "a Gemini session takes its files and its sub-agents, and nobody else's", ctx do
+      home = &Path.join([LoopyardRunner.state_dir(), "antigravity", &1, "antigravity-cli"])
+      brain = &"brain/#{&1}/.system_generated/#{&2}"
+      write(home.("old"), "conversations/aaa.db", "ours")
+      write(home.("old"), brain.("aaa", "subagents/kid.json"), "{}")
+      write(home.("old"), "conversations/kid.db", "the sub-agent's")
+      # One that names its parent back is looked at once.
+      write(home.("old"), brain.("kid", "subagents/aaa.json"), "{}")
+      write(home.("old"), "conversations/ccc.db", "another agent's")
+      write(home.("old"), "settings.json", "the account's here")
+      there = write(home.("new"), "conversations/bbb.db", "another's there")
+      _ = ctx
+
+      unit = &%{codex_unit(&1, "aaa") | "harness" => "gemini"}
+      assert %{"placed" => %{"ok" => true}} = carry(unit.("old"), unit.("new"))
+      Pack.settle("m")
+
+      assert File.read!(Path.join(home.("new"), "conversations/aaa.db")) == "ours"
+      assert File.read!(Path.join(home.("new"), "conversations/kid.db")) == "the sub-agent's"
+      assert File.exists?(Path.join(home.("new"), brain.("aaa", "subagents/kid.json")))
+      refute File.exists?(Path.join(home.("new"), "conversations/ccc.db"))
+      refute File.exists?(Path.join(home.("new"), "settings.json"))
+      assert File.read!(there) == "another's there"
+    end
+
     test "a file that was there under the same name is back when the move is put back", ctx do
       codex(ctx, "old", "01", "aaa", "the newer record\n")
       there = codex(ctx, "new", "01", "aaa", "the older record\n")

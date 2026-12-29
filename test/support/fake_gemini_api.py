@@ -1,12 +1,29 @@
-"""A stand-in for Gemini's API, for the real Antigravity CLI: words, or one
-command when the message says RUNTOOL. Refuses the key "refused...". Writes
+"""A stand-in for Gemini's API, for the real Antigravity CLI: words, or the
+tool a message asks for by a word in capitals (`CALLS`). Refuses the key "refused...". Writes
 its port to the file it is given. Nothing leaves this machine."""
 import json
 import sys
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 USAGE = {"promptTokenCount": 1200, "cachedContentTokenCount": 200, "candidatesTokenCount": 30,
          "thoughtsTokenCount": 10, "totalTokenCount": 1240}
+
+CALLS = {
+    "RUNTOOL": ("run_command", {"CommandLine": "echo hello > made.txt; echo said",
+                                "WaitMsBeforeAsync": 3000, "toolSummary": "Make file"}),
+    "KEEPSTEPS": ("update_steps", {"steps": [{"title": "Read the notes", "status": "done"},
+                                             {"title": "Write the page", "status": "in_progress"},
+                                             {"title": "Check it", "status": "pending"}]}),
+    "ASKME": ("ask_question", {"questions": [
+        {"question": "Which colours?", "options": ["Red", "Blue", "Green"], "is_multi_select": True},
+        {"question": "Which size?", "options": ["Small", "Large"]}]}),
+    "BACKGROUND": ("run_command", {"CommandLine": "sleep 7; echo finished", "WaitMsBeforeAsync": 500,
+                                   "toolSummary": "Long check"}),
+    "HELPER": ("invoke_subagent", {"TypeName": "research", "Role": "Page reader",
+                                   "Prompt": "SLOWLY read the page"}),
+    "LISTPORTS": ("call_mcp_tool", {"ServerName": "loopyard", "ToolName": "list_ports", "Arguments": {}}),
+}
 
 
 class Gemini(BaseHTTPRequestHandler):
@@ -29,12 +46,14 @@ class Gemini(BaseHTTPRequestHandler):
     def do_POST(self):
         asked = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))) or "{}")
         last = json.dumps(asked.get("contents", [])[-1:])
+        if "SLOWLY" in last and "functionResponse" not in last:
+            time.sleep(5)
         if "functionResponse" in last:
             parts = [{"text": "Done: "}, {"text": "the tool ran."}]
-        elif "RUNTOOL" in last and "stream" in self.path:
-            parts = [{"text": "I will run it."}, {"functionCall": {"name": "run_command", "args": {
-                "CommandLine": "echo hello > made.txt; echo said", "WaitMsBeforeAsync": 3000,
-                "toolSummary": "Make file"}}}]
+        elif "stream" in self.path and (call := next((c for w, c in CALLS.items() if w in last), None)):
+            parts = [{"text": "I will do it."}, {"functionCall": {"name": call[0], "args": call[1]}}]
+        elif "ALSOTHIS" in last:
+            parts = [{"text": "Heard the second one."}]
         else:
             parts = [{"text": "Hello "}, {"text": "there."}]
         if "stream" not in self.path:
