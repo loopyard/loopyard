@@ -411,4 +411,186 @@ defmodule LoopyardRunner.PackSourceTest do
       assert look(tree) == []
     end
   end
+
+  defp asks(path, more),
+    do: Map.merge(%{"folders" => [%{"path" => path, "part" => "m-1"}]}, more)
+
+  # A change made in the same second and with the size and time put back,
+  # as it can be made between a file being read and the folder being taken.
+  defp quiet_change(path, bytes) do
+    time = File.stat!(path, time: :posix).mtime
+    File.write!(path, bytes)
+    File.touch!(path, time)
+  end
+
+  describe "a folder that is not only this agent's" do
+    test "is not replaced by the one that comes back: another agent works in it", ctx do
+      moved(ctx)
+      was = listing(ctx.src)
+      over = folder(ctx.src, %{"over" => "m-1", "others" => [["Robin", ctx.src]]})
+      got = carry(folder(ctx.dst), over, move: "b", part: "b-1")
+      assert %{"ok" => false, "why" => why} = got
+      assert why =~ "Robin"
+      Pack.discard("b")
+      assert listing(ctx.src) == was
+    end
+
+    test "nor when that agent came there after the carrying had begun", ctx do
+      moved(ctx)
+      was = listing(ctx.src)
+      write(ctx.dst, "lib/a.ex", "a, and more\n")
+      got = back(ctx, place: false)
+      assert got["ok"]
+      unit = got |> Map.take(~w(files bytes sha)) |> Map.put("id", "b-1")
+      asked = %{"move" => "b", "units" => [unit], "others" => [["Robin", ctx.src]]}
+      assert %{"ok" => false, "why" => why} = Pack.ask("place", asked)
+      assert why =~ "Robin"
+      Pack.discard("b")
+      Away.wait(5_000)
+      assert listing(ctx.src) == was
+    end
+
+    test "nor when worktrees elsewhere hang off the repository in it", ctx do
+      tree = repo(ctx)
+      carry(folder(ctx.src), folder(ctx.dst))
+      Pack.settle("m")
+      got = carry(folder(ctx.dst), folder(ctx.src, %{"over" => "m-1"}), move: "b", part: "b-1")
+      assert %{"ok" => false} = got
+      Pack.discard("b")
+      assert git(tree, ~w(status --porcelain)) == ""
+    end
+
+    test "said as the move is worked out", ctx do
+      moved(ctx)
+
+      asked = %{
+        "start" => ctx.src,
+        "units" => ["."],
+        "over" => %{"." => "m-1"},
+        "others" => [["Robin", ctx.src]]
+      }
+
+      assert %{"units" => [%{"left" => false, "stays" => %{"why" => "agents"}}]} =
+               Pack.ask("room", asked)
+    end
+  end
+
+  describe "looked at once more as it is taken" do
+    test "a file changed after it was read is not lost, whatever its size and time say", ctx do
+      moved(ctx)
+      assert %{"stays" => []} = Pack.ask("source", asks(ctx.src, %{"read" => true}))
+      quiet_change(Path.join(ctx.src, "lib/a.ex"), "b\n")
+      # By size and time alone it is what was sent; when it was changed is known too.
+      assert [%{"why" => "changed", "names" => ["lib/a.ex"]}] = look(ctx.src)
+      assert %{"stays" => [%{"why" => "changed"}]} = remove(ctx.src)
+      assert File.read!(Path.join(ctx.src, "lib/a.ex")) == "b\n"
+      assert aside(ctx.may) == []
+    end
+
+    test "changed while it is out of the way: it is put back as it is", ctx do
+      moved(ctx)
+      for n <- 1..400, do: write(ctx.src, "many/#{n}", "x")
+      write(ctx.src, "zz.txt", "")
+      carry(folder(ctx.src), folder(ctx.dst <> "2"))
+      # By someone who had it open, as the folder is no longer where it was.
+      # It is the last one looked at.
+      last = Path.join(ctx.src, "zz.txt")
+      me = self()
+
+      writer =
+        Task.async(fn ->
+          {:ok, io} = File.open(last, [:write, :raw])
+          send(me, :open)
+          gone(ctx.src)
+          :ok = :file.write(io, "written late\n")
+          File.close(io)
+        end)
+
+      assert_receive :open
+      assert %{"stays" => [%{"why" => "changed"}]} = remove(ctx.src)
+      Task.await(writer)
+      assert File.read!(last) == "written late\n"
+      assert aside(ctx.may) == []
+    end
+
+    test "a runner stopped in the middle puts it back as it starts", ctx do
+      moved(ctx)
+      was = listing(ctx.src)
+      LoopyardRunner.Pack.Source.put_aside(ctx.src)
+      refute File.exists?(ctx.src)
+      Pack.sweep()
+      assert listing(ctx.src) == was
+      assert aside(ctx.may) == []
+    end
+
+    test "what a move put there meanwhile is not what was left, however alike", ctx do
+      moved(ctx)
+      assert %{"placed" => %{"ok" => true}} = back(ctx)
+      # The same bytes, times and names; asked for just before, done just after.
+      assert %{"stays" => [%{"why" => "moving"}]} = remove(ctx.src)
+      Pack.settle("b")
+      assert %{"stays" => [%{"why" => "unknown"}]} = remove(ctx.src)
+      assert File.read!(Path.join(ctx.src, "lib/a.ex")) == "a\n"
+    end
+  end
+
+  defp gone(path) do
+    if File.exists?(path), do: gone(path)
+  end
+
+  describe "who works in it, by the folder and not by how it is written" do
+    test "in other letters, where the disk takes them for the same", ctx do
+      moved(ctx)
+      typed = Path.join(ctx.may, "SRC")
+
+      if File.exists?(typed) do
+        assert [%{"why" => "agents"}] = look(ctx.src, %{"others" => [["Robin", typed]]})
+
+        assert [%{"why" => "agents"}] =
+                 look(ctx.src, %{"others" => [["Robin", Path.join(typed, "LIB")]]})
+      end
+    end
+
+    test "a worktree whose place is written relative to its repository", ctx do
+      tree = repo(ctx)
+      # As `worktree.useRelativePaths` has git write it.
+      own = Path.join(ctx.src, ".git/worktrees/tree")
+      File.write!(Path.join(own, "gitdir"), "../../../../tree/.git\n")
+      File.write!(Path.join(tree, ".git"), "gitdir: ../src/.git/worktrees/tree\n")
+      assert git(tree, ~w(status --porcelain)) == ""
+      carry(folder(ctx.src), folder(ctx.dst))
+      assert [%{"why" => "worktrees"}] = look(ctx.src)
+      assert %{"stays" => [_]} = remove(ctx.src)
+      assert git(tree, ~w(status --porcelain)) == ""
+    end
+  end
+
+  test "a list that cannot be written down does not fail the move: the folder is not known",
+       ctx do
+    moved(ctx)
+    # Nothing can be written where the lists are.
+    lists = Path.join(ctx.tmp, "state/moves/sent")
+    File.rm_rf!(lists)
+    File.write!(lists, "in the way")
+    assert %{"placed" => %{"ok" => true}} = carry(folder(ctx.src), folder(ctx.dst <> "2"))
+    assert [%{"why" => "unknown"}] = look(ctx.src)
+    assert %{"stays" => [_]} = remove(ctx.src)
+  end
+
+  test "a try beside the folder it came from never writes into a file the two share", ctx do
+    moved(ctx)
+    write(ctx.src, "grows.log", :binary.copy("0123456789abcdef", 600_000))
+    carry(folder(ctx.src), folder(ctx.dst <> "2"))
+    was = listing(ctx.src)
+    from = folder(ctx.dst <> "2")
+    # Put together from what was left there, and not placed.
+    assert carry(from, folder(ctx.src, %{"over" => "m-1"}), move: "b", part: "b-1", place: false)[
+             "ok"
+           ]
+
+    File.write!(Path.join(ctx.dst <> "2", "grows.log"), "more", [:append])
+    # The same move, to a place beside it: the same folder it is written in.
+    assert carry(from, folder(ctx.src <> "-2"), move: "b", part: "b-1")["placed"]["ok"]
+    assert listing(ctx.src) == was
+  end
 end

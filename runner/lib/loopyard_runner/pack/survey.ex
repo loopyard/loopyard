@@ -222,7 +222,9 @@ defmodule LoopyardRunner.Pack.Survey do
   `"move"`, a move that did not get to its end, is how `"arrived"` counts what
   is here of it. `"over"` (path under the start folder => part) are folders
   the agent left here before: `"left"` in the answer says whether one is still
-  what it left (`"changed"` names what is not).
+  what it left and nothing else keeps it (`"stays"`: why it does, as
+  `LoopyardRunner.Pack.Source.look/1` has it, `"others"` as there;
+  `"changed"` names what changed).
   """
   def room(%{"start" => start, "units" => units} = params)
       when is_binary(start) and is_list(units) do
@@ -231,6 +233,7 @@ defmodule LoopyardRunner.Pack.Survey do
     if driver == nil or Path.type(start) != :absolute do
       no(if(driver == nil, do: "unsupported", else: "not understood"))
     else
+      others = List.wrap(params["others"])
       inside? = Roots.check(LoopyardRunner.roots(), start) == :ok
 
       %{
@@ -249,11 +252,23 @@ defmodule LoopyardRunner.Pack.Survey do
             row = %{"path" => rel, "taken" => taken?, "git" => git(path)}
             row = if taken?, do: Map.put(row, "offer", offer(path)), else: row
             over = is_map(params["over"]) && params["over"][rel]
-            changed = taken? && is_binary(over) && Pack.Source.changed(over, path)
+            folder = %{"path" => path, "part" => over}
+            stays = taken? && is_binary(over) && Pack.Source.stays(folder, others)
 
-            if is_list(changed),
-              do: Map.merge(row, %{"left" => changed == [], "changed" => Enum.take(changed, 3)}),
-              else: row
+            case stays do
+              [] ->
+                Map.put(row, "left", true)
+
+              [%{"why" => why, "names" => names} = stays] when why != "unknown" ->
+                Map.merge(row, %{
+                  "left" => false,
+                  "stays" => Map.delete(stays, "path"),
+                  "changed" => if(why == "changed", do: Enum.take(names, 3), else: [])
+                })
+
+              _ ->
+                row
+            end
           end
       }
     end

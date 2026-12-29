@@ -83,7 +83,8 @@ defmodule LoopyardRunner.Pack do
        fn stream ->
          out = fn bytes -> Tether.Stream.send(stream, bytes, :infinity) end
          input = fn -> Tether.Stream.recv(stream, :infinity) end
-         keep = fn list, left -> Source.sent(params["part"], unit, list, left) end
+         began = System.os_time(:second)
+         keep = fn list, left -> Source.sent(params["part"], unit, list, left, began) end
 
          apart(stream, fn handler ->
            carrying(%{what: :pack, id: id})
@@ -616,7 +617,7 @@ defmodule LoopyardRunner.Pack do
 
       cond do
         not taken?(path) -> {:ok, place}
-        is_binary(unit["over"]) -> {:ok, Map.put(place, :over, unit["over"])}
+        is_binary(unit["over"]) -> {:ok, Map.merge(place, over(unit))}
         true -> {:error, :exists}
       end
     end
@@ -640,6 +641,9 @@ defmodule LoopyardRunner.Pack do
   end
 
   def place(_unit), do: {:error, :not_understood}
+
+  # `"others"`: where other agents here work, as `Source.stays/3` has it.
+  defp over(unit), do: %{over: unit["over"], others: List.wrap(unit["others"])}
 
   @doc "Whether something is at `path` that a folder may not be unpacked over."
   def taken?(path) do
@@ -670,7 +674,7 @@ defmodule LoopyardRunner.Pack do
 
     result =
       try do
-        as_left!(place[:over], place.dir)
+        as_left!(place)
         arriving(move, temp, missing(parent))
 
         with :ok <- File.mkdir_p(parent),
@@ -767,9 +771,11 @@ defmodule LoopyardRunner.Pack do
   # be registered for a worktree, before it is.
   defp put(%{how: :new, dir: dir} = place, temp, note) do
     if place[:over] && taken?(dir) do
-      as_left!(place[:over], dir)
+      as_left!(place)
       own = with {own, _common} <- worktree(dir), do: own
-      aside(place.move, Enum.reject([dir, own], &is_nil/1))
+      [[aside, ^dir] | _] = aside(place.move, Enum.reject([dir, own], &is_nil/1))
+      # Once more where nobody comes by it: what was changed as it went.
+      if own == nil, do: as_left!(place, Source.changed(place.over, dir, at: aside))
     end
 
     if taken?(dir), do: throw({:stop, "#{dir} is there already and holds something."})
@@ -866,7 +872,7 @@ defmodule LoopyardRunner.Pack do
         {:error, why} <- [File.rename(path, aside)],
         do: throw({:stop, "#{path} could not be put aside (#{why})."})
 
-    :ok
+    pairs
   end
 
   # In a repository's `.git/worktrees`, git would take it for a worktree.
@@ -893,15 +899,39 @@ defmodule LoopyardRunner.Pack do
     :ok
   end
 
-  # The folder the agent left here is only ever replaced as it was left.
-  defp as_left!(nil, _dir), do: :ok
-
-  defp as_left!(over, dir) do
-    case Source.changed(over, dir) do
+  # The folder the agent left here is only ever replaced as it was left, and
+  # only if nothing else keeps it there (`Source.stays/3`).
+  defp as_left!(%{over: over, dir: dir} = place) do
+    case Source.stays(%{"path" => dir, "part" => over}, place[:others] || []) do
       [] -> :ok
-      nil -> throw({:stop, "#{dir} is there already and holds something."})
-      [name | _] -> throw({:stop, "#{dir} changed there since the agent left it (#{name})."})
+      # It was removed since: its place is free.
+      [%{"why" => "gone"}] -> :ok
+      [stays] -> in_use!(dir, stays)
     end
+  end
+
+  defp as_left!(_place), do: :ok
+
+  defp as_left!(_place, []), do: :ok
+
+  defp as_left!(%{dir: dir}, names),
+    do: in_use!(dir, %{"why" => "changed", "names" => names || ["it"]})
+
+  defp in_use!(dir, %{"why" => why, "names" => names}) do
+    named = Enum.join(names, ", ")
+
+    throw(
+      {:stop,
+       case why do
+         "changed" -> "#{dir} changed there since the agent left it (#{hd(names)})."
+         "agents" -> "#{dir} is not only this agent's there: #{named} also works in it."
+         "worktrees" -> "Other worktrees there belong to the repository in #{dir} (#{named})."
+         "left" -> "#{dir} there holds what could not be carried (#{named})."
+         "locked" -> "Git was told to keep the worktree at #{dir}."
+         "root" -> "#{dir} is a folder agents start in there, or holds one."
+         _ -> "#{dir} is there already and holds something."
+       end}
+    )
   end
 
   defp same?(a, b) do
@@ -963,7 +993,8 @@ defmodule LoopyardRunner.Pack do
   map each), `"putting"` (the folders about to be renamed, `[from, to]`),
   `"placed"` (what it put in place), `"refs"` (branches it changed),
   `"parents"` (folders it made above those on the way), `"before"` (what was
-  in their place, `[put aside at, was at]`) and `"answer"` (what `commit/2`
+  in their place, `[put aside at, was at]`), `"overs"` (the parts sent from
+  here before whose folders these take the place of) and `"answer"` (what `commit/2`
   said once everything was in place).
   """
   def note(move, key, paths), do: noted(move, %{key => paths})
@@ -1025,7 +1056,23 @@ defmodule LoopyardRunner.Pack do
   # another is at it.
   defp locked(move, fun), do: :global.trans({{__MODULE__, move}, self()}, fun, [node()])
 
-  @lists ~w(temps held putting placed refs parents before)
+  @doc """
+  Run `fun` while no other move puts folders in their places here or takes
+  them out again, and no folder that was left is taken away
+  (`LoopyardRunner.Pack.Source.remove/1`). For renames, not for anything
+  that takes long. Never asked for by who has it.
+  """
+  def placing(fun), do: :global.trans({{__MODULE__, :placing}, self()}, fun, [node()])
+
+  @doc "Where moves that are not settled have put something here, or are about to."
+  def placed do
+    for file <- Path.wildcard(Path.join([LoopyardRunner.state_dir(), "moves", "*.json"])),
+        listed = listed(Path.basename(file, ".json")),
+        path <- listed["placed"] ++ Enum.map(listed["putting"], &List.last/1),
+        do: path
+  end
+
+  @lists ~w(temps held putting placed refs parents before overs)
 
   defp listed(move) do
     map =
@@ -1051,6 +1098,7 @@ defmodule LoopyardRunner.Pack do
   def sweep(opts \\ []) do
     all? = opts[:wait] != nil
     if all?, do: stop(fn _any -> true end)
+    placing(&Source.put_all_back/0)
     Away.sweep()
 
     busy =
@@ -1105,7 +1153,9 @@ defmodule LoopyardRunner.Pack do
     locked(move, fn -> discarded(move) end)
   end
 
-  defp discarded(move) do
+  defp discarded(move), do: placing(fn -> taken_away(move) end)
+
+  defp taken_away(move) do
     %{"placed" => placed, "parents" => parents, "temps" => temps, "refs" => refs} =
       listed = listed(move)
 
@@ -1131,7 +1181,9 @@ defmodule LoopyardRunner.Pack do
   # Not all of it could be put in place, so none of it is: each folder is
   # where it waited again. (The next try sends what joining a repository or
   # a new path changed in it.)
-  defp put_back(move) do
+  defp put_back(move), do: placing(fn -> taken_out(move) end)
+
+  defp taken_out(move) do
     listed = listed(move)
     renamed = renamed(listed)
     for [temp, dir] <- renamed, do: File.rename(dir, temp)
@@ -1139,7 +1191,16 @@ defmodule LoopyardRunner.Pack do
     Enum.each(placed, &Away.take(&1, listed["parents"]))
     __MODULE__.Git.undo(%{placed: [], refs: listed["refs"]})
     restored(listed["before"])
-    gone = %{"putting" => [], "placed" => [], "refs" => [], "before" => [], "answer" => nil}
+
+    gone = %{
+      "putting" => [],
+      "placed" => [],
+      "refs" => [],
+      "before" => [],
+      "overs" => [],
+      "answer" => nil
+    }
+
     write(move, Map.merge(listed, gone))
   end
 
@@ -1152,30 +1213,25 @@ defmodule LoopyardRunner.Pack do
   move is here whole or not at all. Asked again once it is done, it says
   the same again.
 
-  `"again"` in the answer says that sending what is missing would help.
+  `others` is where other agents here work by now: a folder the agent left is
+  not replaced under one of them. `"again"` in the answer says that sending
+  what is missing would help.
   """
-  def commit(move, units) when is_binary(move) and is_list(units) do
+  def commit(move, units, others \\ []) when is_binary(move) and is_list(units) do
     locked(move, fn ->
       listed = listed(move)
-      listed["answer"] || committed(move, units, listed["held"])
+      listed["answer"] || committed(move, units, listed["held"], others)
     end)
   end
 
-  defp committed(move, units, held) do
-    parts = for unit <- units, do: ready!(unit, Enum.find(held, &(&1["id"] == unit["id"])))
+  defp committed(move, units, held, others) do
+    parts =
+      for unit <- units do
+        part = ready!(unit, Enum.find(held, &(&1["id"] == unit["id"])))
+        Map.put(part, "others", others)
+      end
 
-    for %{"how" => "new", "dir" => dir} = part <- parts,
-        part["over"] == nil and taken?(dir),
-        do: throw({:stop, "#{dir} is there already and holds something."})
-
-    put_down(move, %{
-      "putting" => for(%{"how" => "new"} = part <- parts, do: [part["temp"], part["dir"]])
-    })
-
-    beside = Enum.flat_map(parts, &put_one(move, &1))
-    answer = %{"ok" => true, "parts" => length(parts), "beside" => beside}
-    write(move, Map.merge(listed(move), %{"held" => [], "answer" => answer}))
-    answer
+    placing(fn -> all_put(move, parts) end)
   catch
     {:again, text} ->
       %{"ok" => false, "why" => text, "again" => true}
@@ -1188,6 +1244,22 @@ defmodule LoopyardRunner.Pack do
       Logger.error("pack: placing failed: " <> Exception.format(:error, error, __STACKTRACE__))
       put_back(move)
       %{"ok" => false, "why" => "It could not be put in place."}
+  end
+
+  defp all_put(move, parts) do
+    for %{"how" => "new", "dir" => dir} = part <- parts,
+        part["over"] == nil and taken?(dir),
+        do: throw({:stop, "#{dir} is there already and holds something."})
+
+    put_down(move, %{
+      "overs" => for(%{"over" => over} <- parts, is_binary(over), do: over),
+      "putting" => for(%{"how" => "new"} = part <- parts, do: [part["temp"], part["dir"]])
+    })
+
+    beside = Enum.flat_map(parts, &put_one(move, &1))
+    answer = %{"ok" => true, "parts" => length(parts), "beside" => beside}
+    write(move, Map.merge(listed(move), %{"held" => [], "answer" => answer}))
+    answer
   end
 
   defp ready!(unit, part) do
@@ -1213,6 +1285,7 @@ defmodule LoopyardRunner.Pack do
     place = %{
       move: move,
       over: part["over"],
+      others: part["others"],
       dir: part["dir"],
       how: String.to_existing_atom(part["how"]),
       cwd: part["cwd"] && List.to_tuple(part["cwd"]),
@@ -1244,6 +1317,8 @@ defmodule LoopyardRunner.Pack do
       listed = listed(move)
       Enum.each(listed["temps"], &Away.take(&1, listed["parents"]))
       for [aside, _was] <- listed["before"], do: Away.take(aside)
+      # What was left there is not what is there now, however alike.
+      Source.forget(%{"parts" => listed["overs"]})
       File.rm(ledger(move))
     end)
 
@@ -1281,8 +1356,9 @@ defmodule LoopyardRunner.Pack do
   def ask("repo", params), do: __MODULE__.Git.find(params)
   def ask("lacking", params), do: __MODULE__.Git.lacking(params)
 
-  def ask("place", %{"move" => move, "units" => units}) when is_binary(move) and is_list(units),
-    do: commit(move, units)
+  def ask("place", %{"move" => move, "units" => units} = params)
+      when is_binary(move) and is_list(units),
+      do: commit(move, units, List.wrap(params["others"]))
 
   def ask(_op, _params), do: %{"ok" => false, "why" => "not understood"}
 end

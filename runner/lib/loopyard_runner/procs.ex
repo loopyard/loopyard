@@ -49,6 +49,11 @@ defmodule LoopyardRunner.Procs do
   @doc "`{id, last_seq, os_pid}` for every process, for the hello message."
   def rows, do: each(&Proc.row/1)
 
+  @doc "The folder each process running now was started in."
+  def folders do
+    Registry.select(LoopyardRunner.Registry, [{{{:in, :_}, :_, :"$1"}, [], [:"$1"]}])
+  end
+
   @doc """
   How many processes are running now, counting one whose coding agent is
   still being installed first. One that has ended but whose end the
