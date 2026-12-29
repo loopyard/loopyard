@@ -1743,7 +1743,7 @@ defmodule LoopyardWeb.PagesTest do
     assert foot =~ ~r/id="rail-app"[^>]*browser-only/
     # Two things to press, and nothing said about anyone.
     assert foot |> LazyHTML.from_fragment() |> LazyHTML.query("a") |> Enum.count() == 2
-    refute foot =~ "<p" or foot =~ "title=\"Atlas"
+    refute foot =~ "<p " or foot =~ "Atlas"
   end
 
   test "a question is answered from its card, a permission from its buttons",
