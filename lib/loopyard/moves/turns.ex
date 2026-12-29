@@ -22,6 +22,19 @@ defmodule Loopyard.Moves.Turns do
   """
   def ask(machines), do: GenServer.call(__MODULE__, {:ask, machines})
 
+  @doc """
+  The same for one that has asked before and waits: `:wait` too when nobody
+  is there to ask just now. Asked every `again_ms/0`.
+  """
+  def asked(machines) do
+    ask(machines)
+  catch
+    :exit, _ -> :wait
+  end
+
+  @doc "How often one that waits asks again, in ms."
+  def again_ms, do: Application.get_env(:loopyard, :move_turn_again_ms, 60_000)
+
   @doc "Have a turn whatever others have: this move is on its way already."
   def hold(machines), do: GenServer.cast(__MODULE__, {:hold, self(), machines})
 

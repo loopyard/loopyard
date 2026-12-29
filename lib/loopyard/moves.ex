@@ -1123,15 +1123,34 @@ defmodule Loopyard.Moves do
 
       :wait ->
         tell.(%{"turn" => true})
+        until = now() + Loopyard.Moves.Stage.timeout(:machine, :queued)
 
-        receive do
-          :move_turn ->
+        case archived_turn(plan, until) do
+          :go ->
             archived_wait(agent, plan, start(plan, self()), tell)
 
-          :cancel_move ->
+          {:over, line} ->
             put_back(plan)
             forget(agent.id)
-            {:error, "Cancelled. Everything was put back."}
+            {:error, line <> " Everything was put back."}
+        end
+    end
+  end
+
+  # Until its turn comes. Asked for again now and then: whoever gives the
+  # turns may have been started again since, and knows of nobody then.
+  defp archived_turn(plan, until) do
+    left = until - now()
+
+    receive do
+      :move_turn -> :go
+      :cancel_move -> {:over, "Cancelled."}
+    after
+      max(min(left, Loopyard.Moves.Turns.again_ms()), 0) ->
+        cond do
+          left <= 0 -> {:over, Loopyard.Moves.Stage.late(:machine, :queued, plan)}
+          Loopyard.Moves.Turns.asked([plan["from"], plan["to"]]) == :go -> :go
+          true -> archived_turn(plan, until)
         end
     end
   end
@@ -1205,18 +1224,21 @@ defmodule Loopyard.Moves do
   the process that calls it (`move_archived/3`).
   """
   def recover_archived do
-    for agent <- Agents.archived(), kept = kept(agent.id), kept != nil, reduce: [] do
+    for agent <- Agents.archived(), kept = kept(agent.id), reduce: [] do
       going ->
         case kept do
-          {%{"result" => %{} = result, "from" => from} = plan, "placed"}
-          when from == agent.machine_id ->
-            archived_arrived(agent, plan, result)
-            going
+          {_plan, "placed"} ->
+            try do
+              :ok = finish_archived(agent.id)
+              going
+            rescue
+              error ->
+                Logger.error(
+                  "move of #{agent.id}: " <> Exception.format(:error, error, __STACKTRACE__)
+                )
 
-          {%{"result" => %{} = result, "to" => to} = plan, "placed"}
-          when to == agent.machine_id ->
-            archived_over(agent, plan, result)
-            going
+                [{agent.id, finishing(agent.id)} | going]
+            end
 
           # It goes on: nothing has to be started again for that.
           {%{"from" => from} = plan, "carrying"} when from == agent.machine_id ->
@@ -1226,6 +1248,36 @@ defmodule Loopyard.Moves do
             forget(agent.id)
             going
         end
+    end
+  end
+
+  @doc """
+  Finish the move of an archived agent that had put everything in place. It
+  can only be finished: its record may say the new machine already, so what
+  is there must never be taken away again.
+  """
+  def finish_archived(id) do
+    case {Agents.get(id), kept(id)} do
+      {%Agent{archived: true, machine_id: here} = agent,
+       {%{"result" => %{} = result} = plan, "placed"}} ->
+        cond do
+          plan["from"] == here -> archived_arrived(agent, plan, result)
+          plan["to"] == here -> archived_over(agent, plan, result)
+          # It has moved on since.
+          true -> with _ <- forget(id), do: :ok
+        end
+
+      # Brought back meanwhile: its own server does it. Or it is done.
+      _ ->
+        :ok
+    end
+  end
+
+  @doc "The same in a while, for whoever could not do it just now."
+  def finishing(id) do
+    fn _tell ->
+      Process.sleep(Application.get_env(:loopyard, :move_finish_ms, 30_000))
+      finish_archived(id)
     end
   end
 

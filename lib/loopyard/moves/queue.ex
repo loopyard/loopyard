@@ -165,6 +165,8 @@ defmodule Loopyard.Moves.Queue do
 
   # The process that carries an archived agent: `run` is told whom to tell
   # how far it has got. It says how it ended, and if it cannot, its end does.
+  # It ends with this process: the next one goes on with the move itself
+  # (`init/1`), and two may not carry one move.
   defp carrier(id, run) do
     queue = self()
 
@@ -173,6 +175,15 @@ defmodule Loopyard.Moves.Queue do
         result = run.(&send(queue, {:progress, id, &1}))
         send(queue, {:archived_moved, id, result})
       end)
+
+    spawn(fn ->
+      {mine, theirs} = {Process.monitor(queue), Process.monitor(pid)}
+
+      receive do
+        {:DOWN, ^mine, _, _, _} -> Process.exit(pid, :kill)
+        {:DOWN, ^theirs, _, _, _} -> :ok
+      end
+    end)
 
     pid
   end
@@ -330,18 +341,26 @@ defmodule Loopyard.Moves.Queue do
     end
   end
 
-  # Its carrier ended without saying how: everything is put back.
+  # Its carrier ended without saying how: everything is put back. Unless all
+  # of it was in place: the agent may be there by now, and it is finished,
+  # as after a restart (`Loopyard.Moves.recover_archived/0`).
   def handle_info({:DOWN, _ref, :process, pid, _why}, state) do
     case Enum.find(state.carriers, fn {_id, carrier} -> carrier == pid end) do
       {id, _pid} ->
-        with {plan, _stage} <- Moves.kept(id) do
-          Moves.put_back(plan)
-          Moves.forget(id)
-        end
+        case Moves.kept(id) do
+          {_plan, "placed"} ->
+            {:noreply, put_in(state.carriers[id], carrier(id, Moves.finishing(id)))}
 
-        line = "It stopped unexpectedly on the way. Everything was put back."
-        send(self(), {:archived_moved, id, {:error, line}})
-        {:noreply, state}
+          kept ->
+            with {plan, _stage} <- kept do
+              Moves.put_back(plan)
+              Moves.forget(id)
+            end
+
+            line = "It stopped unexpectedly on the way. Everything was put back."
+            send(self(), {:archived_moved, id, {:error, line}})
+            {:noreply, state}
+        end
 
       nil ->
         {:noreply, state}

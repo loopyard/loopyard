@@ -309,4 +309,92 @@ defmodule Loopyard.MovesQueueTest do
     assert %{machine_id: to, folder: "/there"} = Agents.get(shelved.id)
     assert to == ctx.machine.id
   end
+
+  describe "an archived agent" do
+    setup ctx do
+      shelved = there(ctx, "shelved")
+      :ok = Agents.archive(shelved.id)
+      Loopyard.Moving.setting(:loopyard, :move_finish_ms, 100)
+      Loopyard.Moving.setting(:loopyard, :move_turn_again_ms, 100)
+      %{shelved: Agents.get(shelved.id), at: Path.join(ctx.under, "shelved")}
+    end
+
+    defp said, do: Queue.get()["items"] |> hd() |> Map.get("said")
+
+    test "whose carrier stops with all of it in place is finished, never taken away again",
+         ctx do
+      # What it leaves cannot be written down: the last thing but one.
+      list = Loopyard.path(["moves", "sources.json"])
+      File.rm(list)
+      File.mkdir_p!(Path.join(list, "in the way"))
+      on_exit(fn -> File.rm_rf(list) end)
+      :ok = Queue.start(Queue.plan([ctx.shelved.id], ctx.machine.id, ctx.under))
+
+      eventually(fn -> Agents.get(ctx.shelved.id).machine_id == ctx.machine.id end, "it moved")
+      Process.sleep(1_500)
+      assert File.exists?(Path.join(ctx.at, "lib/shelved.ex"))
+      assert Loopyard.Moves.owed() == []
+
+      File.rm_rf!(list)
+      over()
+      assert states() == %{"shelved" => "done"}
+      assert Loopyard.Moves.kept(ctx.shelved.id) == nil
+      assert [%{"stage" => "waits"}] = Loopyard.Moves.Sources.for_agent(ctx.shelved.id)
+      assert File.exists?(Path.join(ctx.at, "lib/shelved.ex"))
+    end
+
+    # Both turns of the machine are another's.
+    defp taken(ctx) do
+      Loopyard.Moving.setting(:loopyard, :move_turns, 1)
+      test = self()
+
+      pid =
+        spawn(fn ->
+          :go = Loopyard.Moves.Turns.ask([ctx.machine.id])
+          send(test, :taken)
+          Process.sleep(:infinity)
+        end)
+
+      assert_receive :taken
+      on_exit(fn -> Process.exit(pid, :kill) end)
+      :ok = Queue.start(Queue.plan([ctx.shelved.id], ctx.machine.id, ctx.under))
+
+      eventually(
+        fn -> match?(%{"turn" => true}, hd(Queue.get()["items"])["progress"]) end,
+        "it waiting for its turn"
+      )
+    end
+
+    test "that waits for its turn asks again",
+         ctx do
+      taken(ctx)
+      [carrier] = Map.values(:sys.get_state(Queue).carriers)
+
+      # Whoever gives the turns knows of it no more.
+      :sys.replace_state(Loopyard.Moves.Turns, &%{&1 | turns: []})
+      over()
+      assert states() == %{"shelved" => "done"}, "said: #{said()}"
+      refute Process.alive?(carrier)
+    end
+
+    test "is carried by one process, whatever is started again", ctx do
+      taken(ctx)
+      [carrier] = Map.values(:sys.get_state(Queue).carriers)
+      Process.exit(Process.whereis(Loopyard.Moves.Turns), :kill)
+      eventually(fn -> not Process.alive?(carrier) end, "the first carrier being over")
+      over()
+      assert states() == %{"shelved" => "done"}, "said: #{said()}"
+    end
+
+    test "does not wait for its turn for ever", ctx do
+      Loopyard.Moving.stages(%{queued: 400})
+      taken(ctx)
+      over()
+      assert states() == %{"shelved" => "failed"}
+      assert said() =~ "Other moves were still going"
+      assert Agents.get(ctx.shelved.id).machine_id == ctx.second.id
+      assert Loopyard.Moves.kept(ctx.shelved.id) == nil
+      refute File.exists?(ctx.at)
+    end
+  end
 end
