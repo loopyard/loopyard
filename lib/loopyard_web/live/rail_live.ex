@@ -21,7 +21,6 @@ defmodule LoopyardWeb.RailLive do
     if connected?(socket) do
       Agents.subscribe()
       Loopyard.Accounts.subscribe()
-      Presence.subscribe()
       Loopyard.Vitals.subscribe()
       if me, do: Presence.here(me, session["current"])
       # A device asking to be let in is said here, on every page of
@@ -35,7 +34,7 @@ defmodule LoopyardWeb.RailLive do
      |> assign(active: session["active"], current: session["current"], me: me)
      |> assign(home: session["home"] || "/")
      |> assign(switcher: session["switcher"] == true, pane: false)
-     |> assign(people: Presence.people(), order: order(me))
+     |> assign(order: order(me))
      |> asking()
      |> refresh(), layout: false}
   end
@@ -180,9 +179,6 @@ defmodule LoopyardWeb.RailLive do
       else: {:noreply, socket}
   end
 
-  def handle_info(%{event: "presence_diff"}, socket),
-    do: {:noreply, assign(socket, people: Presence.people())}
-
   def handle_info({:vitals, _id}, socket), do: {:noreply, machine(socket)}
 
   def handle_info({:asking, _digits, _info, _pid}, socket), do: {:noreply, asking(socket)}
@@ -313,7 +309,7 @@ defmodule LoopyardWeb.RailLive do
         add={elem(@order, 1) == "group"}
         tags={elem(@order, 1) != "group"}
       />
-      <.rail_foot me={@me} people={@people} agents={@agents} switcher={@switcher} />
+      <.rail_foot agents={@agents} switcher={@switcher} />
     </nav>
     """
   end
