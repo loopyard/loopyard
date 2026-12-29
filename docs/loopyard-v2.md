@@ -76,6 +76,35 @@ shown.
 
 ## The model
 
+**A Loopyard cluster is one machine made of unreliable nodes.** Its nodes are
+pooled CPU and memory. The person signs in, sets up and works with the one
+machine; which node a thing runs on is a detail they can look up. A node is
+what the rest of this record, and the pages, call a machine.
+
+*One machine* means:
+
+- An account is signed in once and works on every node. Nothing is signed in,
+  installed or set up node by node; letting a new node in is the one step.
+- A provider that can only be signed in on each node does not fit until its
+  sign-in can be carried to all of them.
+
+*Unreliable nodes* means any of them can sleep, drop off, restart, fill up or
+never come back, at any moment, and that is ordinary:
+
+- Nothing the cluster needs lives only on a node: accounts, conversations and
+  settings are the mothership's. What a node holds is a copy or is in progress.
+- Losing a node never signs an account out, stops work on other nodes or loses
+  a message. Two nodes using one sign-in must not undo each other's.
+- What was asked of a node may have happened or not. Asking again is safe.
+- A node that is away is said calmly, and is picked up again by itself.
+
+Where this is not true yet: an agent's folder is on one node. While that node
+is away the agent waits for it, and work in the folder that was not pushed or
+moved is lost if the node never returns. The mothership is itself one computer,
+and the cluster is only as reliable as it is.
+
+The parts:
+
 ```
  phone / desktop browser
           │  LiveView

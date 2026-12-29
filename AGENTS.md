@@ -73,6 +73,11 @@ Hyperkit has its own (`~/Projects/hyperkit-split/skills/`): load
   in, and go on only with his yes. The same for anything else that could
   sign out or strand a device (the session, the pass, the app's own id,
   the server's key, cookie names, how the app chooses its way).
+- **A cluster is one machine made of unreliable nodes.** Sign in and set up
+  once, for all of them; never node by node. Any node can vanish at any
+  moment: nothing the cluster needs lives only there, and losing one is
+  ordinary, not an error ("The model" in `docs/loopyard-v2.md`, with what
+  does not live up to it yet).
 - **Plain HTML first.** A browser feature before a hook; a hook before a
   workaround. Web pages behave as web pages; anything that should feel
   native comes from the shell, never JS imitating it.
