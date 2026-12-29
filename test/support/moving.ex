@@ -144,8 +144,10 @@ defmodule Loopyard.Moving do
   # Only the process that owns the table of runners may write to it.
   defp through(machine, pid) do
     :sys.replace_state(Machines, fn state ->
-      [{^machine, attached}] = :ets.lookup(:loopyard_machines_live, machine)
-      :ets.insert(:loopyard_machines_live, {machine, %{attached | pid: pid}})
+      # As a test ends the machine may have gone in between.
+      for {^machine, attached} <- :ets.lookup(:loopyard_machines_live, machine),
+          do: :ets.insert(:loopyard_machines_live, {machine, %{attached | pid: pid}})
+
       state
     end)
   end

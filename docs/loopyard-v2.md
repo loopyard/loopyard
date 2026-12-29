@@ -2175,8 +2175,8 @@ machine the agent is on now, and "Remove it now" is offered, which looks
 again first. A folder that is not there any more is said to be gone, and
 that line, like the one for a removed folder, goes after an hour. "Forget
 it", where nothing else applies, takes away the line and touches no folder.
-All of this is there for an archived or deleted agent too; its folder is
-not removed by itself.
+All of this is there for an archived or deleted agent too; if it had not
+started on the new machine by then, its folder is not removed by itself.
 
 Moving back goes to the folder that was left unless another place is typed.
 The same is looked at as before it is removed, when the move is planned and
