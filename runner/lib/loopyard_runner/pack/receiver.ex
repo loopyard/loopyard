@@ -31,9 +31,10 @@ defmodule LoopyardRunner.Pack.Receiver do
   into the folder `temp`, telling `say` where it has got to. Answers
   `%{files:, bytes:, sha:, left:, seal:}` once `temp` is what was listed.
   Throws `{:stop, text}`, `{:full, text}` when the disk is, or
-  `{:cut, why}` when the stream ended early.
+  `{:cut, why}` when the stream ended early. `seeds` are folders here that
+  may hold the same files already (`LoopyardRunner.Pack.Source.seeds/1`).
   """
-  def take(driver, temp, input, say, max) do
+  def take(driver, temp, input, say, max, seeds \\ []) do
     z = :zlib.open()
     # Bytes after the compressed stream's end are an error, not a second stream.
     :ok = :zlib.inflateInit(z, 15, :error)
@@ -47,6 +48,7 @@ defmodule LoopyardRunner.Pack.Receiver do
       buf: "",
       used: "",
       say: say,
+      seeds: seeds,
       files: 0,
       bytes: 0,
       at: now()
@@ -305,6 +307,11 @@ defmodule LoopyardRunner.Pack.Receiver do
   defp had(s, {:file, name, mode, mtime, size, sha}) do
     path = Path.join(s.temp, name)
 
+    # From an earlier try, and one file with the one it came from
+    # (`seeded/4`): writing to it here would change that one.
+    if s.seeds != [] and match?({:ok, %{links: n}} when n > 1, File.lstat(path)),
+      do: File.rm(path)
+
     case s.driver.lstat(path) do
       {:error, _} when size == 0 ->
         with {:error, why} <- File.write(path, "", [:exclusive]), do: failed(why)
@@ -312,7 +319,7 @@ defmodule LoopyardRunner.Pack.Receiver do
         :whole
 
       {:error, _} ->
-        nil
+        seeded(s, path, name, {mode, mtime, size, sha})
 
       {:ok, %{size: ^size} = stat} ->
         if :crypto.hash_final(hashed(s, path, stat)) == sha do
@@ -330,6 +337,53 @@ defmodule LoopyardRunner.Pack.Receiver do
         File.rm(path)
         nil
     end
+  end
+
+  # The same file in the folder this one takes the place of: read and hashed
+  # there, then linked, or copied where the two are not to be one file.
+  defp seeded(s, path, name, {mode, mtime, size, sha}) do
+    Enum.find_value(s.seeds, fn {under, dir, how} ->
+      with rel when is_binary(rel) <- below(name, under),
+           from = Path.join(dir, rel),
+           {:ok, %{type: :file, size: ^size} = stat} <- s.driver.lstat(from),
+           true <- Bitwise.band(stat.mode, 0o400) != 0,
+           true <- :crypto.hash_final(hashed(s, from, stat)) == sha do
+        same? = {stat.mode, stat.mtime} == {mode, mtime}
+
+        if how == :link and same? and File.ln(from, path) == :ok do
+          :whole
+        else
+          File.rm(path)
+
+          case File.cp(from, path) do
+            :ok ->
+              set(s, path, mode, mtime)
+              :whole
+
+            {:error, why} ->
+              File.rm(path)
+              failed(why)
+          end
+        end
+      else
+        _ -> nil
+      end
+    end)
+  end
+
+  defp below(name, ""), do: name
+
+  defp below(name, under),
+    do: if(String.starts_with?(name, under <> "/"), do: Path.relative_to(name, under))
+
+  @doc "The SHA-256 of a file, or nil when it cannot be read."
+  def hash(path) do
+    path
+    |> File.stream!(@chunk)
+    |> Enum.reduce(:crypto.hash_init(:sha256), &:crypto.hash_update(&2, &1))
+    |> :crypto.hash_final()
+  rescue
+    File.Error -> nil
   end
 
   # One that was finished may be one nobody reads.

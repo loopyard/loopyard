@@ -27,9 +27,11 @@ defmodule LoopyardRunner.Pack.Sender do
   stop) and reading the answer from `input` (`{:ok, bytes}`, `:eof` or
   `{:error, _}`). `note` hears how far it has got. `{:ok, %{files:, bytes:,
   left:, sha:}}`, or `{:error, text}` after saying so in the pack itself,
-  so the other end knows why it is not whole.
+  so the other end knows why it is not whole. `note` may throw `{:out, why}`:
+  nobody is there to send to any more. `keep` is handed the list, and what
+  was left out of it, once all of it was sent.
   """
-  def pack(driver, sources, out, input, note) do
+  def pack(driver, sources, out, input, note, keep) do
     z = :zlib.open()
     :ok = :zlib.deflateInit(z, 1)
     # Held by the process, so a pack that stops part-way still sends what
@@ -44,6 +46,8 @@ defmodule LoopyardRunner.Pack.Sender do
       {files, bytes, sha} = say(list)
       {have, parts} = answer(input, "")
       send_files(driver, for({:file, _, _, _, _} = f <- list, do: f), have, parts)
+      # Before the end is said: whoever hears that it is whole may ask at once.
+      keep.(list, left)
       put(Format.finish(), :finish)
 
       note.(%{
@@ -68,6 +72,15 @@ defmodule LoopyardRunner.Pack.Sender do
       Process.delete(@told)
       :zlib.close(z)
     end
+  end
+
+  @doc "A pack that says only why there is none."
+  def none(out, text) do
+    z = :zlib.open()
+    :ok = :zlib.deflateInit(z, 1)
+    out.(IO.iodata_to_binary(:zlib.deflate(z, [Format.magic(), Format.stop(text)], :finish)))
+    :zlib.close(z)
+    {:error, text}
   end
 
   # --- the list ---

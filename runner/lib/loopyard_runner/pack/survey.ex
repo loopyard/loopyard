@@ -220,7 +220,9 @@ defmodule LoopyardRunner.Pack.Survey do
   agents may start in, how much room the disk has, and for each unit
   whether something is in its place already, with a free name beside it.
   `"move"`, a move that did not get to its end, is how `"arrived"` counts what
-  is here of it.
+  is here of it. `"over"` (path under the start folder => part) are folders
+  the agent left here before: `"left"` in the answer says whether one is still
+  what it left (`"changed"` names what is not).
   """
   def room(%{"start" => start, "units" => units} = params)
       when is_binary(start) and is_list(units) do
@@ -245,7 +247,13 @@ defmodule LoopyardRunner.Pack.Survey do
             path = if rel == ".", do: start, else: Path.join(start, rel)
             taken? = Pack.taken?(path) or (File.exists?(path) and not File.dir?(path))
             row = %{"path" => rel, "taken" => taken?, "git" => git(path)}
-            if taken?, do: Map.put(row, "offer", offer(path)), else: row
+            row = if taken?, do: Map.put(row, "offer", offer(path)), else: row
+            over = is_map(params["over"]) && params["over"][rel]
+            changed = taken? && is_binary(over) && Pack.Source.changed(over, path)
+
+            if is_list(changed),
+              do: Map.merge(row, %{"left" => changed == [], "changed" => Enum.take(changed, 3)}),
+              else: row
           end
       }
     end
