@@ -2751,6 +2751,12 @@ defmodule Loopyard.Agents.Server do
   # as it launches also ends with SIGKILL: it is said, not gone back from.)
   @outside_signals [129, 130, 137, 143]
 
+  # An agent whose process ended under its work is started again and told to
+  # go on, this often within this long. Past that something ends it each
+  # time, and a person has to look.
+  @most_pick_ups 3
+  @pick_up_ms 10 * 60_000
+
   defp schedule_prove(state) do
     Process.send_after(self(), {:prove, state.proc}, prove_ms())
     state
@@ -3014,6 +3020,10 @@ defmodule Loopyard.Agents.Server do
       end
 
     working? = state.phase == :working
+    cut = Map.values(state.reader.running)
+    lost = Reader.background(state.reader)
+    # Work is owed an end: a turn was open, or something it left going died.
+    owed? = why == "unexpected" and (working? or lost != []) and state.reader.limited == nil
     state = retire_process(state)
     rolled = early? && did_not_work(%{state | move: nil}, status, tail, {how, working?})
 
@@ -3037,11 +3047,9 @@ defmodule Loopyard.Agents.Server do
         state |> record(note("exited", %{"why" => why, "status" => status})) |> after_stop()
 
       true ->
-        state =
-          record(
-            %{state | move: nil},
-            note("exited", %{"why" => why, "status" => status, "tail" => tail})
-          )
+        again = if owed?, do: pick_up(state)
+        fields = then_what(%{"why" => why, "status" => status, "tail" => tail}, again)
+        state = record(%{state | move: nil}, note("exited", fields))
 
         # Only a confirmed exit may start a replacement. A message already
         # waiting takes precedence over a synthetic continuation.
@@ -3059,10 +3067,28 @@ defmodule Loopyard.Agents.Server do
           why == "stop" ->
             maybe_start(state)
 
+          again == "again" ->
+            say(state, Protocol.user(Handoff.killed_prompt(cut, lost)), %{"ly" => "again"})
+
           true ->
             state
         end
     end
+  end
+
+  defp pick_up(state), do: if(picked_up(state) < @most_pick_ups, do: "again", else: "enough")
+
+  defp then_what(fields, nil), do: fields
+  defp then_what(fields, again), do: Map.put(fields, "then", again)
+
+  # How often this agent was picked up of late, as its record says: counted
+  # there, a restart of this server forgets none.
+  defp picked_up(state) do
+    since = Loopyard.now() - @pick_up_ms
+
+    Enum.count(Transcript.list(state.transcript), fn item ->
+      item[:picked_up] == true and is_integer(item[:at]) and item.at > since
+    end)
   end
 
   # The runner no longer has the process, or never answered a stop.
@@ -3074,9 +3100,29 @@ defmodule Loopyard.Agents.Server do
        do: pause_ended(state, -1)
 
   defp gone(state) do
-    state = %{retire_process(state) | move: nil}
+    cut = Map.values(state.reader.running)
+    lost = Reader.background(state.reader)
+    owed? = state.phase == :working or lost != []
+    # A runner that does not know a process may have failed to take it back,
+    # and a second one beside it would do the work twice. One from before
+    # its machine started is surely gone.
+    again = if owed? and state.reader.limited == nil and restarted?(state), do: pick_up(state)
 
-    state |> record(note("gone", %{})) |> keep_active_at() |> pause_not_up()
+    state =
+      %{retire_process(state) | move: nil}
+      |> record(note("gone", then_what(%{}, again)))
+      |> keep_active_at()
+      |> pause_not_up()
+
+    if again == "again" and state.pause == nil,
+      do: say(state, Protocol.user(Handoff.killed_prompt(cut, lost)), %{"ly" => "again"}),
+      else: state
+  end
+
+  # Whether its machine started after this agent last did anything.
+  defp restarted?(%{at: at} = state) do
+    booted = Machines.facts(state.agent.machine_id)["booted_at"]
+    is_integer(booted) and is_integer(at) and booted * 1000 > at
   end
 
   # A process that resumes no session, for a conversation Claude has already
