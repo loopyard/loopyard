@@ -209,6 +209,116 @@ defmodule Loopyard.MovesSourcesTest do
     end
   end
 
+  # The old machine hears nothing until `fun` is done, while it is asked.
+  defp unheard(agent, fun) do
+    link = Process.whereis(LoopyardRunner.Link)
+    :ok = :sys.suspend(link)
+    due(agent)
+    Process.sleep(400)
+    fun.()
+    :sys.resume(link)
+  end
+
+  defp aside(ctx),
+    do: Path.wildcard(Path.join(ctx.tmp, "**/.loopyard-*"), match_dot: true)
+
+  describe "while it is being removed" do
+    setup ctx do
+      agent = moved(ctx)
+      becomes(agent, "kept")
+      looked(agent)
+      %{agent: agent, id: entry(agent)["id"], before: listing(ctx.from)}
+    end
+
+    test "Keep it stops it, for as long as it is offered", ctx do
+      unheard(ctx.agent, fn -> assert :ok = Sources.keep(ctx.id) end)
+      Process.sleep(500)
+      assert Sources.line(entry(ctx.agent)) =~ "It stays, as you asked."
+      assert listing(ctx.from) == ctx.before
+
+      # Asked for, and thought better of.
+      :sys.suspend(Sources)
+      assert :ok = Sources.remove(ctx.id)
+      assert Sources.keepable?(entry(ctx.agent))
+      assert :ok = Sources.keep(ctx.id)
+      :sys.resume(Sources)
+      Process.sleep(500)
+      assert Sources.line(entry(ctx.agent)) =~ "It stays, as you asked."
+      assert listing(ctx.from) == ctx.before
+    end
+
+    test "once its machine was told to, Keep it is not offered, and says so", ctx do
+      test = self()
+
+      holding =
+        Task.async(fn ->
+          LoopyardRunner.Pack.placing(fn ->
+            send(test, :held)
+            receive do: (:go -> :ok)
+          end)
+        end)
+
+      assert_receive :held, 5_000
+      due(ctx.agent)
+      entry = becomes(ctx.agent, "removing")
+      refute Sources.keepable?(entry) or Sources.removable?(entry) or Sources.there?(entry)
+      assert {:error, line} = Sources.keep(ctx.id)
+      assert line =~ "is being removed"
+      assert %{"stage" => "removing"} = entry(ctx.agent)
+      send(holding.pid, :go)
+      Task.await(holding)
+      becomes(ctx.agent, "gone")
+      refute File.exists?(ctx.from)
+    end
+
+    test "a move of its agent that begins meanwhile has it to itself", ctx do
+      plan = %{"id" => "m", "from" => ctx.second.id, "to" => ctx.machine.id}
+      unheard(ctx.agent, fn -> Moves.keep(ctx.agent.id, plan, "carrying") end)
+      Process.sleep(800)
+      assert listing(ctx.from) == ctx.before
+      assert %{"stage" => "kept"} = entry(ctx.agent)
+      Moves.forget(ctx.agent.id)
+      due(ctx.agent)
+      becomes(ctx.agent, "gone")
+    end
+
+    test "an agent that begins to work there meanwhile keeps it", ctx do
+      unheard(ctx.agent, fn -> agent(ctx, %{"folder" => ctx.from, "name" => "Robin"}) end)
+      assert Sources.line(becomes(ctx.agent, "stays")) =~ "Robin also works in it"
+      assert listing(ctx.from) == ctx.before
+      assert aside(ctx) == []
+    end
+
+    test "not before the new machine says that it has what was carried", ctx do
+      CutProxy.cut(ctx.proxy)
+      eventually(fn -> not Machines.attached?(ctx.second.id) end, "it being away", 800)
+      due(ctx.agent)
+      line = Sources.line(becomes(ctx.agent, "stays"))
+      assert line =~ "#{ctx.second.name} is not here to say that it has what was carried."
+      assert listing(ctx.from) == ctx.before
+
+      # Back, and the folder there is not.
+      CutProxy.mend(ctx.proxy)
+      eventually(fn -> Machines.attached?(ctx.second.id) end, "it being back", 800)
+      File.rename!(ctx.to, ctx.to <> "-elsewhere")
+      due(ctx.agent)
+
+      eventually(fn ->
+        Sources.line(entry(ctx.agent)) =~
+          "what was carried is not on #{ctx.second.name} any more."
+      end)
+
+      assert listing(ctx.from) == ctx.before
+
+      # There again: a day from now, and then it goes.
+      File.rename!(ctx.to <> "-elsewhere", ctx.to)
+      due(ctx.agent)
+      assert becomes(ctx.agent, "kept")["until"] > Loopyard.now() + 80_000_000
+      due(ctx.agent)
+      becomes(ctx.agent, "gone")
+    end
+  end
+
   describe "moving back" do
     setup ctx do
       # Not to be squeezed, so that what is sent shows in the bytes.
@@ -275,8 +385,44 @@ defmodule Loopyard.MovesSourcesTest do
 
       assert Enum.any?(
                plan["checks"],
-               &(&1["ok"] == false and &1["text"] =~ "it changed since: lib/shop.ex")
+               &(&1["ok"] == false and &1["text"] =~ "it changed since the move (lib/shop.ex)")
              )
+    end
+
+    test "one another agent works in by now is said, and not replaced", ctx do
+      agent = there(ctx)
+      agent(ctx, %{"folder" => Path.join(ctx.from, "lib"), "name" => "Robin"})
+      plan = back(agent, ctx)
+      refute plan["ok"]
+      line = "is what it left there, and Robin also works in it. Nothing is written over it"
+      assert Enum.any?(plan["checks"], &(&1["ok"] == false and &1["text"] =~ line))
+    end
+
+    test "nor is one where an agent began to work since it was planned", ctx do
+      agent = there(ctx)
+      plan = back(agent, ctx)
+      assert plan["ok"]
+      other = agent(ctx, %{"folder" => ctx.from, "name" => "Robin"})
+      File.write!(Path.join(ctx.to, "lib/shop.ex"), "more work\n")
+      before = {listing(ctx.from), File.stat!(ctx.from).inode}
+      :ok = Agents.move_machine(agent.id, plan)
+      eventually(fn -> match?(%{outcome: {:failed, _}}, Agents.view(agent.id).move) end)
+      assert %{outcome: {:failed, line}} = Agents.view(agent.id).move
+      assert line =~ "Robin"
+      assert {listing(ctx.from), File.stat!(ctx.from).inode} == before
+      assert Agents.get(agent.id).machine_id == ctx.second.id
+      assert Agents.full_folder(Agents.get(other.id)) == ctx.from
+      assert %{"stage" => _} = entry(agent)
+      let_go(agent.id, %{ctx | second: ctx.machine, machine: ctx.second})
+      eventually(fn -> aside(ctx) == [] end, "nothing being left aside")
+    end
+
+    test "one that was to be kept: it is said that it takes its place", ctx do
+      agent = there(ctx)
+      Sources.keep(entry(agent)["id"])
+      plan = back(agent, ctx)
+      assert plan["ok"]
+      assert Enum.any?(plan["checks"], &(&1["text"] =~ "You asked to keep what it left on"))
     end
 
     test "cancelled on the way back, what it left is as it was", ctx do

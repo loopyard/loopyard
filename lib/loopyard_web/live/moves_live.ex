@@ -181,8 +181,8 @@ defmodule LoopyardWeb.MovesLive do
   end
 
   def handle_event("source_keep", %{"source" => id}, socket) do
-    Sources.keep(id)
-    {:noreply, load(socket)}
+    error = with {:error, why} <- Sources.keep(id), do: why, else: (_ -> nil)
+    {:noreply, socket |> assign(error: error) |> load()}
   end
 
   def handle_event("source_remove", %{"source" => id}, socket) do

@@ -202,6 +202,17 @@ defmodule LoopyardRunner.Pack.Source do
   defp where(".git/" <> rest, _path, own) when is_binary(own), do: Path.join(own, rest)
   defp where(name, path, _own), do: Path.join(path, name)
 
+  @doc """
+  Which of the folders `"paths"` are here and hold something: what a move
+  brought, as its other machine wants to know before it lets go of its own.
+  """
+  def there(%{"paths" => paths}) when is_list(paths),
+    do: %{"ok" => true, "there" => Enum.filter(paths, &(is_binary(&1) and holds?(&1)))}
+
+  def there(_params), do: %{"ok" => false, "why" => "not understood"}
+
+  defp holds?(path), do: match?({:ok, [_ | _]}, File.ls(path))
+
   # --- why it stays ---
 
   @doc """

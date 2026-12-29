@@ -162,7 +162,7 @@ defmodule Loopyard.Moves do
 
       Map.merge(
         base,
-        build(agent, measured, room, to_base, to_machine, from_machine, account, kind, opts)
+        build(agent, measured, room, to_base, to_machine, from_machine, account, kind, opts, over)
       )
     else
       {:error, line} -> Map.merge(base, %{"ok" => false, "problem" => line})
@@ -229,8 +229,14 @@ defmodule Loopyard.Moves do
 
     ask = fn start ->
       params = %{"start" => start, "units" => units, "move" => id}
-      # Every file of what it left there is looked at.
-      ask(to_machine.id, "room", Map.put(params, "over", overs(over, units, start)), 120_000)
+      overs = overs(over, units, start)
+      paths = for {unit, _part} <- overs, do: there(start, unit)
+
+      # Every file of what it left there is looked at, and who works there.
+      params =
+        Map.merge(params, %{"over" => overs, "others" => Sources.others(to_machine.id, paths)})
+
+      ask(to_machine.id, "room", params, 120_000)
     end
 
     case ask.(wanted) do
@@ -339,7 +345,7 @@ defmodule Loopyard.Moves do
 
   defp clean(_), do: nil
 
-  defp build(agent, measured, room, to_base, to_machine, from_machine, account, kind, opts) do
+  defp build(agent, measured, room, to_base, to_machine, from_machine, account, kind, opts, over) do
     one? = measured["one"]
     chosen = opts["chosen"]
     taken = Map.new(room["units"], &{&1["path"], &1})
@@ -354,7 +360,8 @@ defmodule Loopyard.Moves do
           # What the agent left there itself, and is as it was: not in the way.
           "taken" => at["taken"] == true and at["left"] != true,
           "over" => at["left"] == true,
-          "changed" => if(at["left"] == false, do: at["changed"] || []),
+          # And why it is, when it is not as it was or not only its own.
+          "stays" => why_left(at, to_machine),
           "there" => at["git"],
           "offer" => at["offer"] && Folders.tilde(at["offer"], to_machine.home || "/"),
           "others" => Map.get(others, p["path"], [])
@@ -402,9 +409,18 @@ defmodule Loopyard.Moves do
       "ride" => ride
     }
 
+    plan = Map.put(plan, "asked", over != nil and over["asked"] == true)
     checks = checks(plan, room, to_machine, from_machine, account, kind, going)
     Map.merge(plan, %{"checks" => checks, "ok" => Enum.all?(checks, &(&1["ok"] != false))})
   end
+
+  defp why_left(%{"stays" => %{} = stays}, to), do: Map.put(stays, "machine_name", to.name)
+
+  # From a runner that only says what changed.
+  defp why_left(%{"left" => false} = at, to),
+    do: %{"why" => "changed", "names" => at["changed"] || [], "machine_name" => to.name}
+
+  defp why_left(_at, _to), do: nil
 
   # A folder chosen inside another chosen one travels with it, once.
   defp outermost(units) do
@@ -549,9 +565,9 @@ defmodule Loopyard.Moves do
             "#{plan["to_path"]} is outside the folders agents may use on #{name} (#{roots}). Choose a path inside one."
           )
 
-        changed = Enum.find(blocked, &is_list(&1["changed"])) ->
+        unit = Enum.find(blocked, & &1["stays"]) ->
           no(
-            "#{said_there(changed, plan)} on #{name} is what it left there, and it changed since: #{Enum.join(changed["changed"], ", ")}. Nothing is written over it: choose another path."
+            "#{said_there(unit, plan)} on #{name} is what it left there, and #{Sources.why(unit["stays"])} Nothing is written over it: choose another path."
           )
 
         blocked != [] and plan["one"] ->
@@ -562,6 +578,12 @@ defmodule Loopyard.Moves do
         blocked != [] ->
           no(
             "Already there on #{name}, and never written over: #{Enum.map_join(blocked, ", ", & &1["path"])}. Leave them out, or choose another path."
+          )
+
+        # Its own copy, and all that is in it is where it comes from too.
+        plan["asked"] and Enum.any?(going, & &1["over"]) ->
+          note(
+            "You asked to keep what it left on #{name}. Moved back, it works in that folder again: only what differs is sent."
           )
 
         Enum.any?(going, & &1["over"]) ->
@@ -801,7 +823,7 @@ defmodule Loopyard.Moves do
     folders =
       for rel <- plan["going"] do
         from = if rel == ".", do: plan["from_base"], else: Path.join(plan["from_start"], rel)
-        to = folder(if rel == ".", do: plan["to_base"], else: Path.join(to_start, rel))
+        to = folder(goes_to(plan, rel))
         size = units[rel]["bytes"]
 
         to = if units[rel]["over"], do: over(to, plan), else: to
@@ -849,14 +871,21 @@ defmodule Loopyard.Moves do
     {folders ++ loose ++ files ++ record, record != []}
   end
 
+  defp goes_to(plan, "."), do: plan["to_base"]
+  defp goes_to(plan, rel), do: Path.join(plan["to_start"], rel)
+
   # In place of what the agent left there, if it is still what it left.
   defp over(to, plan) do
     path = to["path"]
     left = Sources.of(plan["agent"], plan["to"])
 
     case Enum.find((left && left["folders"]) || [], &(&1["path"] == path)) do
-      %{"part" => part} -> Map.put(to, "over", part)
-      nil -> to
+      %{"part" => part} ->
+        # Who else works in it now, not as it was planned.
+        Map.merge(to, %{"over" => part, "others" => Sources.others(plan["to"], [path])})
+
+      nil ->
+        to
     end
   end
 
@@ -1032,7 +1061,12 @@ defmodule Loopyard.Moves do
 
     at.("placing")
 
-    case ask(plan["to"], "place", %{"move" => plan["id"], "units" => units}, 120_000, true) do
+    # Asked anew each time: an agent may have begun to work there meanwhile.
+    paths = for rel <- plan["going"], do: goes_to(plan, rel)
+    others = if plan["ride"], do: [], else: Sources.others(plan["to"], paths)
+    params = %{"move" => plan["id"], "units" => units, "others" => others}
+
+    case ask(plan["to"], "place", params, 120_000, true) do
       {:ok, %{"ok" => true, "parts" => parts} = answer} when parts == length(units) ->
         # Cancelled while the machine was waited for, just before this.
         receive do

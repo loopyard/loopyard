@@ -1351,6 +1351,7 @@ defmodule LoopyardRunner.Pack do
   # The folder a move left here (`LoopyardRunner.Pack.Source`).
   def ask("source", params), do: Source.look(params)
   def ask("source_remove", params), do: Source.remove(params)
+  def ask("source_there", params), do: Source.there(params)
   def ask("source_forget", params), do: Source.forget(params)
 
   def ask("repo", params), do: __MODULE__.Git.find(params)
