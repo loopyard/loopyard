@@ -24,7 +24,8 @@ defmodule LoopyardRunner.Acp.Antigravity do
       File.chmod!(home, 0o700)
 
       # Loopyard names the version every node runs; it does not update itself.
-      {:ok, [{~c"AGY_CLI_DISABLE_AUTO_UPDATE", ~c"1"}],
+      # GOOGLE_API_KEY, from the machine, would be used before the account's.
+      {:ok, [{~c"AGY_CLI_DISABLE_AUTO_UPDATE", ~c"1"}, {~c"GOOGLE_API_KEY", false}],
        ["acp", "--disable-telemetry", "--gemini-dir", home]}
     else
       {:error, "--antigravity-account takes an account id"}

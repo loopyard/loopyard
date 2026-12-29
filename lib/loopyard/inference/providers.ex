@@ -4,7 +4,7 @@ defmodule Loopyard.Inference.Providers do
   The original Claude accounts have a nil kind on disk.
   """
 
-  @harnesses [Loopyard.Claude.Harness, Loopyard.Codex.Harness] ++
+  @harnesses [Loopyard.Claude.Harness, Loopyard.Codex.Harness, Loopyard.Gemini.Harness] ++
                Application.compile_env(:loopyard, :provider_modules, [])
   @providers Loopyard.Inference.Harness.registry!(Enum.map(@harnesses, & &1.registration()))
 

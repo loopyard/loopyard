@@ -19,6 +19,7 @@ config :loopyard,
   claude_cmd: Path.expand("../test/support/fake_claude", __DIR__),
   # Tests do not ask Claude whether their made-up tokens work.
   check_accounts: false,
+  gemini_api: "http://127.0.0.1:9",
   # Nor ask the shop by themselves whether this server has a place.
   remote_renewal: false
 
@@ -59,6 +60,8 @@ config :loopyard_runner,
   # and Anthropic's and Node's servers out of reach.
   roll_forward: false,
   claude_releases: "http://127.0.0.1:9/nowhere",
+  antigravity_manifests: "http://127.0.0.1:9/nowhere",
+  antigravity_releases: "http://127.0.0.1:9/nowhere",
   node_dist: "http://127.0.0.1:9/nowhere",
   npm_registry: "http://127.0.0.1:9/nowhere"
 

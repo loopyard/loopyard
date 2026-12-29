@@ -65,6 +65,13 @@ defmodule LoopyardRunner.Tools do
       installer: LoopyardRunner.Tools.Codex,
       prefer_path: false,
       fact: nil
+    },
+    %{
+      kind: "gemini",
+      program: "agy",
+      installer: LoopyardRunner.Tools.Antigravity,
+      prefer_path: false,
+      fact: nil
     }
   ]
   @doc """

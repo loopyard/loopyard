@@ -1,0 +1,45 @@
+defmodule Loopyard.Gemini.Harness do
+  @behaviour Loopyard.Inference.Harness
+  alias Loopyard.Inference.Harness
+
+  @impl true
+  def registration do
+    Harness.compose(
+      %{
+        kind: "gemini",
+        credentials: Loopyard.Gemini.Credentials,
+        sign_in: %{
+          path: "/accounts/new/gemini",
+          renew: "gemini",
+          plan: "Gemini API key",
+          login_hint: nil,
+          hint: "To use another key, paste it here. Your agents and account name stay the same."
+        },
+        wire: Loopyard.Inference.StreamJSON,
+        name: "Gemini",
+        cli: "Antigravity",
+        icon: %{file: "gemini.svg", compact: false},
+        maker: "Google",
+        launch: Loopyard.Gemini,
+        install: "gemini",
+        checks: [Loopyard.Inference.IntegrationHealth.Tools]
+      },
+      [
+        Harness.catalog(Loopyard.Gemini.Catalog),
+        Harness.questions(),
+        Harness.agent_messages(),
+        Harness.plans(Loopyard.Inference.Plans.Checklist),
+        Harness.controls(Loopyard.Gemini.Controls),
+        Harness.approvals(Loopyard.Inference.Approvals.Manual),
+        Harness.usage(Loopyard.Gemini.Pricing),
+        # What `agy` 1.6.5 lists for Neon. A session reports its own model's.
+        Harness.effort([], %{
+          :default_model => "gemini-4-neon",
+          :fallback => ~w(low medium high),
+          "gemini-4-neon" => ~w(low medium high xhigh),
+          "gemini-4-hydrogen" => ~w(low medium high xhigh)
+        })
+      ]
+    )
+  end
+end
