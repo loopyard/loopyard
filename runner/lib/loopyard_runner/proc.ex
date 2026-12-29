@@ -182,6 +182,9 @@ defmodule LoopyardRunner.Proc do
          {:ok, _} <- register(conn, id, hello) do
       {seq, dropping} = uncookie(hello.cookie)
 
+      if is_binary(label["cwd"]) and not hello.exited,
+        do: Registry.register(LoopyardRunner.Registry, {:in, id}, label["cwd"])
+
       state = %{
         id: id,
         spec: %{cmd: "", args: [], cwd: "", env: %{}},
@@ -301,6 +304,10 @@ defmodule LoopyardRunner.Proc do
       unclaimed: 0
     }
 
+    # Before the folder is there, which is made if it is not: whoever is about
+    # to take a folder away sees that something runs in it (`Procs.folders/0`).
+    {:ok, _} = Registry.register(LoopyardRunner.Registry, {:in, id}, spec.cwd)
+
     with :ok <- folder(spec.cwd) do
       case missing_tool(spec, env) do
         nil ->
@@ -387,7 +394,8 @@ defmodule LoopyardRunner.Proc do
       "id" => state.id,
       "stderr" => state.stderr,
       "started_at" => state.started_at,
-      "tools" => state.tools == :expected
+      "tools" => state.tools == :expected,
+      "cwd" => spec.cwd
     }
 
     held = %{exe: exe, args: spec.args, cwd: spec.cwd, stderr: state.stderr, env: state.env}
@@ -941,6 +949,7 @@ defmodule LoopyardRunner.Proc do
   defp claim(state), do: %{state | claimed: true}
 
   defp fail(state, reason) do
+    Registry.unregister(LoopyardRunner.Registry, {:in, state.id})
     Registry.update_value(LoopyardRunner.Registry, state.id, fn _ -> :ended end)
     File.rm(state.stderr)
     state.sink.({:start_failed, state.id, String.replace_invalid(reason, "?")})
@@ -1001,6 +1010,7 @@ defmodule LoopyardRunner.Proc do
   defp finish(state, status) do
     Registry.update_value(LoopyardRunner.Registry, state.id, fn _ -> :ended end)
     OS.signal("KILL", OS.remaining(OS.tree_snapshot(), state.os_pid, state.tree))
+    Registry.unregister(LoopyardRunner.Registry, {:in, state.id})
 
     state = emit(state, {:exit, status, stderr_tail(state.stderr)})
     # A runner that starts again before this end is passed on reads its

@@ -39,7 +39,8 @@ defmodule Loopyard.Ports do
 
   @topic "ports"
   @max_ports 16
-  @max_conns 64
+  # As its runner has it (`LoopyardRunner.Ports`).
+  @max_conns 32
   @loopback ["localhost", "127.0.0.1", "[::1]"]
 
   def start_link(_opts), do: GenServer.start_link(__MODULE__, nil, name: __MODULE__)

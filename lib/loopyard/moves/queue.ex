@@ -18,7 +18,7 @@ defmodule Loopyard.Moves.Queue do
   now is.
   """
   use GenServer
-  use Loopyard.StateVersion, version: 1, keys: [:queue]
+  use Loopyard.StateVersion, version: 2, keys: [:queue, :carriers, :progress, :looking]
 
   alias Loopyard.{Agents, Machines, Moves}
 
@@ -133,6 +133,13 @@ defmodule Loopyard.Moves.Queue do
     }
   end
 
+  @doc """
+  Cancel one agent's move: one that waits its turn is left where it is, and
+  one that is under way is put back (an archived one too, which has no page
+  of its own to say so on).
+  """
+  def cancel(agent), do: GenServer.call(__MODULE__, {:cancel, agent})
+
   @doc "Begin what `plan/2` worked out. `:ok`, or `{:error, text}`."
   def start(%{"ok" => true} = plan), do: GenServer.call(__MODULE__, {:start, plan})
   def start(_plan), do: {:error, "This cannot be begun as it stands."}
@@ -151,17 +158,41 @@ defmodule Loopyard.Moves.Queue do
       end
 
     # An archived agent has no server to go on with or finish its own move.
-    me = self()
-    Moves.recover_archived(&send(me, {:archived_moved, &1, &2}))
+    carriers = for {id, run} <- Moves.recover_archived(), into: %{}, do: {id, carrier(id, run)}
     if running?(queue), do: send(self(), :next)
-    {:ok, %{queue: queue}}
+    {:ok, %{queue: queue, carriers: carriers, progress: %{}, looking: nil}}
+  end
+
+  # The process that carries an archived agent: `run` is told whom to tell
+  # how far it has got. It says how it ended, and if it cannot, its end does.
+  # It ends with this process: the next one goes on with the move itself
+  # (`init/1`), and two may not carry one move.
+  defp carrier(id, run) do
+    queue = self()
+
+    {pid, _ref} =
+      spawn_monitor(fn ->
+        result = run.(&send(queue, {:progress, id, &1}))
+        send(queue, {:archived_moved, id, result})
+      end)
+
+    spawn(fn ->
+      {mine, theirs} = {Process.monitor(queue), Process.monitor(pid)}
+
+      receive do
+        {:DOWN, ^mine, _, _, _} -> Process.exit(pid, :kill)
+        {:DOWN, ^theirs, _, _, _} -> :ok
+      end
+    end)
+
+    pid
   end
 
   defp running?(nil), do: false
   defp running?(queue), do: Enum.any?(queue["items"], &(&1["state"] in ["waiting", "moving"]))
 
   @impl true
-  def handle_call(:get, _from, state), do: {:reply, view(state.queue), state}
+  def handle_call(:get, _from, state), do: {:reply, view(state), state}
 
   def handle_call(:clear, _from, state) do
     if running?(state.queue) do
@@ -173,8 +204,29 @@ defmodule Loopyard.Moves.Queue do
     end
   end
 
+  def handle_call({:cancel, agent}, _from, state) do
+    item = state.queue && Enum.find(state.queue["items"], &(&1["agent"] == agent))
+
+    case {item && item["state"], state.carriers[agent]} do
+      {"waiting", _} ->
+        {:reply, :ok, put(state, agent, %{"state" => "left", "said" => "Cancelled."})}
+
+      {_, pid} when is_pid(pid) ->
+        send(pid, :cancel_move)
+        {:reply, :ok, state}
+
+      # Its own server puts it back, and says so to whoever looks (`look/2`).
+      {"moving", nil} ->
+        spawn(fn -> Agents.move_cancel(agent) end)
+        {:reply, :ok, state}
+
+      _ ->
+        {:reply, {:error, "It is not being moved."}, state}
+    end
+  end
+
   def handle_call({:start, plan}, _from, state) do
-    if running?(state.queue) do
+    if running?(state.queue) or state.looking != nil do
       {:reply, {:error, "Agents are being moved already. Wait for that to end."}, state}
     else
       queue = %{
@@ -190,8 +242,23 @@ defmodule Loopyard.Moves.Queue do
     end
   end
 
-  defp view(nil), do: nil
-  defp view(queue), do: Map.put(queue, "running", running?(queue))
+  defp view(%{queue: nil}), do: nil
+
+  defp view(%{queue: queue} = state) do
+    items =
+      for item <- queue["items"] do
+        cond do
+          item["state"] == "moving" -> Map.put(item, "progress", state.progress[item["agent"]])
+          looking?(state, item) -> Map.put(item, "looking", true)
+          true -> item
+        end
+      end
+
+    Map.merge(queue, %{"items" => items, "running" => running?(queue)})
+  end
+
+  defp looking?(state, item),
+    do: state.looking != nil and elem(state.looking, 1) == item["agent"]
 
   defp keep(state) do
     File.mkdir_p!(Path.dirname(file()))
@@ -213,6 +280,7 @@ defmodule Loopyard.Moves.Queue do
   # read off where its agent now is; then the next that waits.
   @impl true
   def handle_info(:next, %{queue: nil} = state), do: {:noreply, state}
+  def handle_info(:next, %{looking: {_, _}} = state), do: {:noreply, state}
 
   def handle_info(:next, state) do
     items = state.queue["items"]
@@ -232,12 +300,70 @@ defmodule Loopyard.Moves.Queue do
     end
   end
 
-  def handle_info({:archived_moved, agent, result}, %{queue: %{}} = state) do
+  def handle_info({:progress, agent, progress}, state) do
+    Loopyard.broadcast(@topic, :queue)
+    {:noreply, %{state | progress: Map.put(state.progress, agent, progress)}}
+  end
+
+  def handle_info({:archived_moved, agent, result}, state) do
     send(self(), :next)
 
-    case result do
-      :ok -> {:noreply, put(state, agent, %{"state" => "done", "said" => nil})}
-      {:error, line} -> {:noreply, put(state, agent, %{"state" => "failed", "said" => line})}
+    state = %{
+      state
+      | carriers: Map.delete(state.carriers, agent),
+        progress: Map.delete(state.progress, agent)
+    }
+
+    case {state.queue, result} do
+      {nil, _} -> {:noreply, state}
+      {_, :ok} -> {:noreply, put(state, agent, %{"state" => "done", "said" => nil})}
+      {_, {:error, line}} -> {:noreply, put(state, agent, %{"state" => "failed", "said" => line})}
+    end
+  end
+
+  # The one whose turn it is was looked at, and begun if it has a server.
+  def handle_info({:DOWN, ref, :process, _, why}, %{looking: {ref, id}} = state) do
+    state = %{state | looking: nil}
+    item = state.queue && Enum.find(state.queue["items"], &(&1["agent"] == id))
+
+    case {item, why} do
+      {%{"state" => "waiting"}, {:begun, result}} ->
+        {:noreply, begun(state, id, result)}
+
+      {%{"state" => "waiting"}, _} ->
+        {:noreply, begun(state, id, {:error, "It could not be looked at."})}
+
+      # Cancelled meanwhile.
+      _ ->
+        if why == {:begun, :ok}, do: spawn(fn -> Agents.move_cancel(id) end)
+        send(self(), :next)
+        {:noreply, state}
+    end
+  end
+
+  # Its carrier ended without saying how: everything is put back. Unless all
+  # of it was in place: the agent may be there by now, and it is finished,
+  # as after a restart (`Loopyard.Moves.recover_archived/0`).
+  def handle_info({:DOWN, _ref, :process, pid, _why}, state) do
+    case Enum.find(state.carriers, fn {_id, carrier} -> carrier == pid end) do
+      {id, _pid} ->
+        case Moves.kept(id) do
+          {_plan, "placed"} ->
+            {:noreply, put_in(state.carriers[id], carrier(id, Moves.finishing(id)))}
+
+          kept ->
+            with {plan, _stage} <- kept do
+              Moves.put_back(plan)
+              Moves.forget(id)
+            end
+
+            line = "It stopped unexpectedly on the way. Everything was put back."
+            send(self(), {:archived_moved, id, {:error, line}})
+            {:noreply, state}
+        end
+
+      nil ->
+        {:noreply, state}
     end
   end
 
@@ -249,8 +375,7 @@ defmodule Loopyard.Moves.Queue do
         {:noreply, state}
 
       # An archived agent's move is being carried, and says itself when it is over.
-      Moves.kept(agent) != nil and match?(%{archived: true}, Agents.get(agent)) ->
-        Process.send_after(self(), {:look, agent}, 250)
+      is_map_key(state.carriers, agent) ->
         {:noreply, state}
 
       true ->
@@ -318,39 +443,47 @@ defmodule Loopyard.Moves.Queue do
       # Looked at afresh: what moved before it changed the room there.
       opts = %{"path" => item["path"]}
       opts = if item["ride"], do: Map.put(opts, "ride", item["ride"]), else: opts
-      plan = Agents.move_plan(id, state.queue["to"], opts)
-
-      agent = Agents.get(id)
-
-      started =
-        cond do
-          plan["ok"] != true ->
-            {:error, plan["problem"] || Moves.first_problem(plan)}
-
-          # Archived: nothing to stop or start, and no server of its own
-          # to carry it. It is carried from here, and says when it is over.
-          match?(%{archived: true}, agent) ->
-            queue = self()
-
-            Task.start(fn ->
-              send(queue, {:archived_moved, id, Moves.move_archived(agent, plan)})
-            end)
-
-            :ok
-
-          true ->
-            Agents.move_machine(id, plan)
-        end
-
-      case started do
-        :ok ->
-          Process.send_after(self(), {:look, id}, 250)
-          put(state, id, %{"state" => "moving", "said" => nil})
-
-        {:error, line} ->
-          send(self(), :next)
-          put(state, id, %{"state" => "failed", "said" => line})
-      end
+      to = state.queue["to"]
+      # Not in here: a slow machine takes minutes to answer, and whoever
+      # looks at the queue, or cancels, would wait as long.
+      {_pid, ref} = spawn_monitor(fn -> exit({:begun, looked(id, to, opts)}) end)
+      Loopyard.broadcast(@topic, :queue)
+      %{state | looking: {ref, id}}
     end
+  end
+
+  # Archived: nothing to stop or start, and no server of its own to carry
+  # it. It is carried from here, and says when it is over.
+  defp looked(id, to, opts) do
+    agent = Agents.get(id)
+
+    # Begun just before this server stopped, and gone on with by itself.
+    going? =
+      match?(%{archived: false}, agent) and
+        match?(%{outcome: :going, to: ^to}, Agents.view(id)[:move])
+
+    plan = if going?, do: %{}, else: Agents.move_plan(id, to, opts)
+
+    cond do
+      going? -> :ok
+      plan["ok"] != true -> {:error, plan["problem"] || Moves.first_problem(plan)}
+      match?(%{archived: true}, agent) -> {:archived, agent, plan}
+      true -> Agents.move_machine(id, plan)
+    end
+  end
+
+  defp begun(state, id, {:archived, agent, plan}) do
+    carrier = carrier(id, &Moves.move_archived(agent, plan, &1))
+    state |> put_in([:carriers, id], carrier) |> begun(id, :ok)
+  end
+
+  defp begun(state, id, :ok) do
+    Process.send_after(self(), {:look, id}, 250)
+    put(state, id, %{"state" => "moving", "said" => nil})
+  end
+
+  defp begun(state, id, {:error, line}) do
+    send(self(), :next)
+    put(state, id, %{"state" => "failed", "said" => line})
   end
 end

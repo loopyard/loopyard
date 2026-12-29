@@ -213,6 +213,15 @@ defmodule Loopyard.MovesTest do
     assert :ok = Agents.move_machine(agent.id, plan)
     arrived(agent, ctx)
 
+    # The folder and the record are two parts: the figures are of both, and
+    # there is one time for all of it.
+    view = Agents.view(agent.id).move
+    all = "#{Moves.size(plan["bytes"])}, #{plan["files"]} files"
+    detail = Map.new(view.steps, &{&1.id, &1.detail})
+    assert detail["pack"] == all and detail["unpack"] == all
+    assert detail["send"] =~ "sent, compressed"
+    assert is_integer(view.took)
+
     # No note was asked of an agent that was not working, and nothing runs now.
     assert steps(agent.id)["finish"] == :skipped and steps(agent.id)["stop"] == :done
     assert phase(agent.id) == :idle
@@ -439,7 +448,7 @@ defmodule Loopyard.MovesTest do
     # failed, and nothing is said about starting on the new machine.
     failed = Agents.view(agent.id).move.steps
     assert [_one] = Enum.filter(failed, &(&1.state == :failed))
-    assert Enum.all?(failed, &(&1.state != :done or is_integer(&1.took)))
+    assert is_integer(Agents.view(agent.id).move.took)
     assert %{state: :skipped, detail: nil} = Enum.find(failed, &(&1.id == "start"))
 
     # It was working, so it is started again where it was and told the move did not happen.
@@ -501,11 +510,20 @@ defmodule Loopyard.MovesTest do
       assert Agents.view(agent.id).status.update == nil
       assert Agents.view(agent.id).status.finishing == false
       assert steps(agent.id)["finish"] == :live
+      # How long that is waited for, and what then.
+      view = Agents.view(agent.id).move
+      assert view.line == "The agent is finishing what it is doing on #{ctx.machine.name}."
+      assert (view.until - Loopyard.now()) in 0..400
+      assert view.then == "it is interrupted and asked to note where it is"
 
       eventually(
         fn -> match?(%{stage: :interrupting}, pause_of(agent.id)) end,
         "the turn interrupted once its time ran out"
       )
+
+      view = Agents.view(agent.id).move
+      assert view.line =~ "being interrupted"
+      assert view.then == "it is stopped as it is"
 
       arrived(agent, ctx)
       assert pause_of(agent.id) == nil
@@ -662,7 +680,9 @@ defmodule Loopyard.MovesTest do
     assert %{"stop" => :done, "place" => :done} = steps(agent.id)
     assert Agents.get(agent.id).incarnation == 2
     assert Agents.get(agent.id).arrival_note == nil
-    eventually(fn -> Moves.kept(agent.id) == nil end, "the kept move forgotten")
+    # Kept until it has started there: until then it can still be put back.
+    assert {%{"back" => %{"folder" => was}}, "starting"} = Moves.kept(agent.id)
+    assert was == ctx.from
   end
 
   test "a server that stops when all of it is in place but has not kept that: it goes on, and it is moved once",

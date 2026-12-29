@@ -644,13 +644,16 @@ Hooks.Elapsed = {
   mounted() { this.tick(); this.timer = setInterval(() => this.tick(), 1000) },
   updated() { this.tick() },
   destroyed() { clearInterval(this.timer) },
+  ms() { return Date.now() - Number(this.el.dataset.since) },
   tick() {
-    const s = Math.max(0, Math.floor((Date.now() - Number(this.el.dataset.since)) / 1000))
+    const s = Math.max(0, Math.floor(this.ms() / 1000))
     const pad = (n) => String(n).padStart(2, "0")
     const h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60
     this.el.textContent = s < 60 ? `${s}s` : h > 0 ? `${h}:${pad(m)}:${pad(s % 60)}` : `${m}:${pad(s % 60)}`
   }
 }
+// The other way: how long something is still waited for (data-until, ms).
+Hooks.Countdown = {...Hooks.Elapsed, ms() { return Number(this.el.dataset.until) - Date.now() }}
 
 // Files given to a message and not yet sent, kept in the browser (IndexedDB,
 // which holds File objects as they are) by agent: a page reloaded (a new

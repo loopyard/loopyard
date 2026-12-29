@@ -2,6 +2,8 @@
 # The chaos run for moving an agent to another machine (move_chaos.exs).
 #   test/chaos/run [words of case names ...]
 # A port outside 4000-4199 (default 5600; LOOPYARD_CHAOS_PORT moves it).
+# LOOPYARD_CHAOS_SKIP="000 files,200 MB,300 MB" leaves those cases out
+# (comma between two: write no comma inside one).
 # Everything is kept under /private/tmp/lyc<port>, which must not exist.
 set -e
 cd "$(dirname "$0")/../.."

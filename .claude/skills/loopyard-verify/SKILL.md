@@ -116,6 +116,40 @@ is ten one-minute bars drawn **newest on the left** (`UI.Graph.spark/1`), and
 an agent whose turn is over with sub-agents or commands still going is at
 work (`status_words/1`, the turn bar's `busy`).
 
+## Testing a move to another machine
+
+`test/support/moving.ex` has two machines in one VM, the second behind a
+`CutProxy` that can be cut and mended. What a process prints goes out by the
+first machine's link only, so an agent is never seen running on the second:
+`up_there/2` says what its runner would. Agents' supervisor gives up at more
+than three restarts in five seconds, so `restart/1` spaces them.
+
+A stage is declared in `Loopyard.Moves.Stage` and changed through `stage/3`
+in the agent's server. A test that finds one the declaration does not allow
+raises. `LOOPYARD_WALKS=200 mix test test/loopyard/moves_walk_test.exs` makes
+random moves; one that fails prints its `LOOPYARD_WALK_SEED`. With
+`LOOPYARD_TIMES=1` it prints how long giving a move up takes.
+
+What happens while something else is under way is tested by holding that
+something, not by sleeping and hoping: `:sys.suspend(LoopyardRunner.Link)`
+and the machine is asked but does not hear, `LoopyardRunner.Pack.placing/1`
+held in a task and it cannot take a folder. Two that may not both win (Keep
+it and the removal, a move back and the removal) each write down what they
+do before they look at the other, and the test does the second in between.
+
+`test/chaos/run` does the same with three real programs, and
+`test/chaos/run pages` opens every state in WebKit with busy data and saves
+the screenshots (`LOOPYARD_SHOTS`). Run `mix assets.build` first. An idle
+agent is not started by a move: its folder on the old machine stays until it
+gets a message there, and for a day after.
+
+A machine that is behind comes in two kinds, and the chaos run builds both
+from their commits: from before packs were listed (a move is refused), and
+one that packs alike but cannot look at what a move leaves (the move goes,
+the old folder stays). In one VM `Loopyard.Moving.before_lists/1` stands in
+for the second. When what a pack looks like changes, name the new word in
+the runner's `pack` service and move those commits on.
+
 ## A sheet that flashes and replaces the conversation
 
 Check the rendered opener and the destination together. A link with

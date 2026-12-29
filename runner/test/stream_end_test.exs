@@ -19,7 +19,12 @@ defmodule LoopyardRunner.StreamEndTest do
   # longer to write than a handler is given after a reset.
   defmodule SlowDriver do
     defdelegate available?, to: Posix
-    defdelegate lstat(path), to: Posix
+
+    def lstat(path) do
+      if String.contains?(path, "long-to-list"), do: Process.sleep(10)
+      Posix.lstat(path)
+    end
+
     defdelegate read_link(path), to: Posix
     defdelegate set(path, mode, mtime), to: Posix
     defdelegate make_link(target, path), to: Posix
@@ -282,6 +287,30 @@ defmodule LoopyardRunner.StreamEndTest do
     assert_receive :writing, 5_000
     stop_supervised!(:runner)
     gone(ctx)
+  end
+
+  test "a folder is no longer read once nobody is there to send it to", ctx do
+    src = Path.join(ctx.tmp, "may/long-to-list")
+    File.mkdir_p!(src)
+    for n <- 1..2_000, do: File.write!(Path.join(src, "f#{n}"), "x")
+    open = %{"do" => "pack", "unit" => %{"kind" => "folder", "path" => src}, "part" => "m1-1"}
+    {:ok, _stream} = Stream.open(ctx.peer, {:service, "pack", "m1-1", open}, 5_000)
+    eventually(fn -> Pack.under_way() == 1 end)
+    stop_supervised!(:runner)
+    # All of it would take twenty seconds.
+    eventually(fn -> Pack.under_way() == 0 end, 160)
+    refute File.exists?(Path.join(ctx.tmp, "state/moves/sent/m1-1"))
+  end
+
+  test "what is there already is no longer looked at once nobody waits to hear of it", ctx do
+    ctx = %{ctx | dst: Path.join(ctx.tmp, "may/long-to-list")}
+    pack = pack_of(ctx, for(n <- 1..2_000, do: {"f#{n}", "x"}))
+    {:ok, stream} = unpack(ctx, "m1-1")
+    :ok = Stream.send(stream, pack)
+    eventually(fn -> Pack.under_way() == 1 end)
+    Stream.reset(stream, :stopped)
+    # All of it would take twenty seconds.
+    eventually(fn -> Pack.under_way() == 0 end, 160)
   end
 
   test "a folder that may not be written to is taken away too", ctx do

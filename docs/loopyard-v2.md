@@ -1040,14 +1040,15 @@ On a machine that splits two ways:
 
 - **The code that carries a port is the runner's**, in the runner's layer:
   `LoopyardRunner.Link.Handler.handle_stream/2`, `LoopyardRunner.Forward`,
-  `LoopyardRunner.Ports` and `Loopyard.Wire.Shapes` (`max_streams/0`, 128).
+  `LoopyardRunner.Ports` and `Loopyard.Wire.Shapes` (`max_streams/0`, 64).
   A change to any of them is a new bundle for the same kernel, taken when
   the machine is idle, never a new program: the kernel's build names only
   Keel's and `:loopyard_kernel`'s modules, and the runtime
   (`bundle_test.exs` changes `Forward` alone and the build stays).
 - **Streams themselves are Tether's**, in the link's layer under it: the
   runner's links are made with that Tether, and a new one is a new layer. The server's three listeners (socket file, machine link,
-  relayed) take 128 streams and hold 2 MB of each.
+  relayed) and the runner's end of each link take 64 streams and hold 16 MB
+  of each: about a window goes per round trip, whichever end is the smaller.
 
 A machine whose program is from before layers and whose kernel carries a
 Tether before streams has another
@@ -2035,8 +2036,14 @@ mothership's disk, and a slow reader slows the sender.
 The pack is Loopyard's own framed format, deflated
 (`LoopyardRunner.Pack.Format`). A list comes first: every folder, link and
 file with its mode, time, size and SHA-256. The new machine answers with
-what it has of that already, and the bytes of the other files follow. It
-keeps modes, times, links (as links, never followed; one that points
+what it has of that already, and the bytes of the other files follow. The
+list is made with up to four files hashed at once, and says how much it has
+read; a file is read again as it is sent, which is what notices one that
+changed meanwhile. What does not get smaller is not deflated: one stream,
+switched between level 1 and stored blocks as the last megabyte came out
+(`LoopyardRunner.Pack.Sender`). It
+keeps modes (the folder's own too, said by the old machine as it is
+measured), times, links (as links, never followed; one that points
 outside the folder is not made and is named) and empty folders. It does not
 keep owners, extended attributes or hard links (each arrives as a file of
 its own); sockets and pipes are left out and named. The file system is
@@ -2050,9 +2057,19 @@ and must be the listed one; then everything on the list is looked at where
 it lies (kind, size, mode) and there may be nothing else; and once more,
 right before it is renamed into place in one step, nothing may have changed
 since. It never writes over a folder that holds something: the summary says
-so first and offers another path. The folder on the old machine is never
-changed. A file that is not what was listed when its turn comes stops the
-move, naming it: the copy would be of something that never was.
+so first and offers another path. The folder on the old machine is not
+touched until the agent has started on the new one, and for a day after. A file that is not what was
+listed when its turn comes stops the move, naming it: the copy would be of
+something that never was.
+
+The agent's page shows the figures of all parts together (the folder, files
+beside it, attached files, the session's record), and one time for the whole
+move: packing, sending and unpacking happen at once, so a time for each
+would add up to more than it took. How fast it goes is how fast the figure
+beside it went up over the last ten seconds (`Loopyard.Moves.Rate`), and
+the time left is worked out from that. Whatever is waited for says until when,
+counted down, and what follows: the agent's turn has three minutes to end by
+itself, then it is interrupted and asked to note where it is.
 
 A move goes on by itself when a link drops, or a runner, a machine or this
 server stops. There is one way of doing that: the same thing again from the
@@ -2074,12 +2091,105 @@ The rules of that:
 |---|---|
 | How long it waits | Ten minutes from the drop, and again from the next one if more had arrived by then, so a runner that ends at the same file each time does not go on for ever. The step that waits says "Waiting for studio. It goes on from here by itself.", with Cancel. |
 | After that | It is put back: the agent goes on where it was (as soon as that machine is there, if that was the one away), nothing is in place, and what arrived stays for a day. The same move made again to that machine has the same id (`moves/left.json`), so it too sends only the rest; the summary says how much is there already, and counts it as room. |
-| Cancel | Takes everything away, what an earlier try left included. A machine that is away is told when it is back (`moves/owed.json`). |
+| Cancel | Works in every stage until the agent has started on the new machine, and at once: the process that carries is stopped and the agent goes on where it was, while the new machine takes everything away, what an earlier try left included. A machine that is away is told when it is back, and one that did not answer is asked again every minute (`moves/owed.json`; what it is told once a move is over is owed the same way, `moves/told.json`). |
+| It does not start there | A start that fails, a coding agent that ends as it starts, or ten minutes without one: put back like a cancelled one, with what the agent's record said before. |
 | Another machine chosen | What the first try left is taken away there. |
 | The disk fills | Everything of the move is taken away at once: a full disk is worse than sending again. So is all of it when nothing had arrived yet, or when someone took the arriving folder away. |
 | The new machine is removed | Its runner takes everything away before it stops. |
 | What is kept, and how long | A day after anything of the move last came. A runner looks as it starts and once an hour (`Pack.sweep/1`). |
-| This server restarts | A move whose agent had been stopped for it goes on. The plan is on disk already (`moves/<agent>.json`); with it goes what is needed to start the agent again (whether it was at work, what was cut short, its steps so far). One still finishing up had changed nothing, and is said not to have happened. |
+| This server restarts | A move whose agent had been told to stop goes on, one that waited for an update still waits, and one that was starting on the new machine goes on starting. The plan is on disk already (`moves/<agent>.json`); with it goes what is needed to start the agent again (whether it was at work, what was cut short, its steps so far) and what its record said before. One still finishing up is said not to have happened, and an agent that had been interrupted or asked for its note is told so. |
+
+Every stage a move can be in is named in one place, `Loopyard.Moves.Stage`:
+what the page says of it, what Cancel does, how long it may last, what
+happens when that is over, what a restart does with it, and which stages may
+follow. `Loopyard.Agents.Server` changes a stage in one function that asks it
+first; a change it does not name stops a test, and on a server puts the
+whole move back. There are two ends: arrived, or put back. The agent's record
+says the new machine as soon as everything is in place, but the move is over,
+and settled there, only when the agent's process is up. One that was not at
+work has nothing to start: it has arrived when all of it is in place.
+
+| Stage | Until | Cancel | Too long | This server restarts |
+|---|---|---|---|---|
+| queued | others at either machine are over | not begun | twelve hours: not moved | looks again |
+| waiting | its machine's update is over | not begun | an hour: not moved | waits on |
+| looking | both machines were looked at again | not begun | ten minutes: not moved | waits again, then looks |
+| finishing | the drain is over | it stays | the drain's own waits and half a minute: it stays | put back |
+| stopping | its machine says that its process has ended | cancelling | as long as a move waits for a machine: given up, as if cancelled | goes on |
+| cancelling | the same | | a minute with its machine there: it starts again; while that is away it waits | stays cancelled |
+| carrying | every part is there | put back | five minutes without a word: put back | goes on |
+| paused | the machine is back | put back | ten minutes since anything more came: put back | goes on |
+| placing | the new machine says it is in place | put back | five minutes: put back | goes on |
+| starting | its process is up there | put back | ten minutes: put back | goes on |
+
+Nothing is packed because nothing was heard for a while: the old machine has
+to say that the agent's process ended, or the folder could still be written
+to as it is read. The stop is asked for again every quarter of a minute and
+as that machine comes back.
+
+At most two moves go on at one machine, sending or receiving
+(`Loopyard.Moves.Turns`). The rest wait in the order they were asked for,
+before their agent is stopped, so it goes on working until its own folder is
+next. That also bounds what moves take of a link: a stream each, of the 64
+that terminals, ports and screens share. What waited is looked at again when
+its turn comes, the room there included. An archived agent's move waits in
+the same way, asks again every minute and gives up after the same twelve
+hours. Once all of it is in place it can only be finished: whatever stops
+then is done again, and what is on the new machine is never taken away.
+
+The stages live in the agent's own server and not in a process per move,
+since nearly each of them is about that agent's process, its queued messages
+and its record, which only that server may change. What takes long is outside
+it: the carrying is a process of its own that says how far it is, and can be
+stopped at any moment.
+
+The folder a move leaves is `Loopyard.Moves.Sources`' (`moves/sources.json`).
+It is kept until the agent has started on the new machine and a day from
+then, and is then removed. The agent's page and the Move agents page say
+so, with "Keep it", "Remove it now" and "Move it back". It is not removed by
+itself, and the page says why, when something in it was not carried, another
+agent (archived ones too) works in it or in a folder in it, worktrees
+elsewhere hang off its repository, git was told to keep it, agents may start
+in it, or it changed since. The old machine says which
+(`LoopyardRunner.Pack.Source`): its sender wrote down the list of what it
+sent (`moves/sent/<part>`), and a folder is removed only right after every
+file was read and is on that list. First the machine the agent went on to
+has to say that what was carried is there; while it is away the folder
+stays. Until its machine is told to remove it, "Keep it" stops that; from
+then on (`removing`) it is not offered. The machine then takes one lock,
+the same one a move takes to put its parts in place, renames the folder
+aside, looks once more at what is in it and who works in it, by device and
+inode and not by how a path is written, and takes it or puts it back
+(`moves/checking/`; a runner that stops in between puts it back as it
+starts). A removed worktree is removed as git
+would: its branch and repository stay. One that stays is looked at every
+hour, and has a day from when nothing keeps it.
+
+Why one stays is of two kinds. About the folder itself (it changed, others
+use it, it was asked to be kept) it lasts until the hourly look. That a
+machine is away or needs its update, or that the agent has not started,
+can pass: those are looked at again when a page that shows them is opened
+(at most every 30 s), when the agent moves, and when a machine attaches,
+which is also how one comes back from its update. The line names the
+machine the agent is on now, and "Remove it now" is offered, which looks
+again first. A folder that is not there any more is said to be gone, and
+that line, like the one for a removed folder, goes after an hour. "Forget
+it", where nothing else applies, takes away the line and touches no folder.
+All of this is there for an archived or deleted agent too; if it had not
+started on the new machine by then, its folder is not removed by itself.
+
+Moving back goes to the folder that was left unless another place is typed.
+The same is looked at as before it is removed, when the move is planned and
+again as it is put in place, so a folder another agent works in by now is
+not replaced; one that was to be kept is, and the summary says so. If it is
+still what was left, the new folder is put together from it (a file
+that is the same is linked, so no bytes and no room are needed), and only what
+differs is sent. The folder that was there is put aside until the agent has
+started, so a move back that is given up leaves it as it was. A folder sent before
+its machine wrote such lists is known again by the hash of all that was
+sent, when the server kept one; otherwise it cannot be checked, is not
+written over, and the summary says to rename it first. The same is said, with the update that is
+missing, when that machine is too old to look.
 
 A runner keeps a small ledger of what a move has there (`moves/<move>.json`
 in its folder). What it takes away is first renamed to a name of its own
@@ -2143,8 +2253,7 @@ through the same code (`Loopyard.Agents.Pause`, the pause marked as the
 move's): its turn is given a while to finish by itself, and one that does is
 never interrupted; what it left going is given a while; only then is it
 interrupted and asked for a note, each wait bounded, and "Stop now" ends the
-waiting. One at rest skips that. Cancel works until it is being put in
-place, and whenever a machine is waited for. A move asked for while the
+waiting. One at rest skips that. A move asked for while the
 agent's machine is being updated waits, saying so on the agent's page, and
 is worked out again and begun when the update is over. On arrival the agent
 is told where it now runs and that tools, runtimes, services and paths may
@@ -2153,7 +2262,7 @@ differ (`Loopyard.Inference.Handoff.arrival_prompt/7`).
 Agents that are stopped or never ran move without being started, and
 start on the new machine with the next message. Archived agents move too,
 from the Move agents page, which lists them marked: one has no server of
-its own, so the queue carries it (`Loopyard.Moves.move_archived/2`), its
+its own, so the queue carries it (`Loopyard.Moves.move_archived/3`), its
 record says where it now is, and it stays archived. "Bring it back" in the
 list of what moved (`Loopyard.Agents.unarchive/1`) makes it an agent again,
 and it starts there with the next message, told that it moved.
@@ -2167,7 +2276,12 @@ packs the way this server does (its `pack` service is `"listed"`). One that
 packed before there were lists says `"available"`, and a server from then
 looks for that word: whichever of the two is behind, the move is not
 offered, the page says "It needs its update first.", and no agent is
-stopped.
+stopped. Being behind is not a reason by itself: a runner that says
+`"listed"` and is older in other ways takes part, in both directions, since
+the pack is the same and is checked the same. What it cannot do comes after
+the move: it wrote no list of what it sent, or cannot say that it has what
+was carried, so the folder that was left stays until it has its update. A
+change to how a pack is laid out needs a new word there.
 
 `test/chaos/run` proves this with a real mothership and two real runners
 on one computer, the runners reaching it through a proxy that cuts,
@@ -2780,7 +2894,7 @@ in, the mothership opens a stream to the runner of the port's machine with
 the open `{:port, proc, port}`, and only for a port of one of that
 machine's own agents, on that machine's own link. The runner's handler
 (`LoopyardRunner.Link.Handler.handle_stream/2`) accepts it only for a port
-that process registered, below 64 connections to it, and only once it has
+that process registered, below 32 connections to it, and only once it has
 dialled that port on its own loopback (127.0.0.1, then ::1), never anywhere
 else: the open has no address in it. Otherwise it refuses (`:not_open`,
 `:busy`, `:closed`) and the door says "Nothing answered on this port" or
@@ -2810,23 +2924,24 @@ visitor still sees a plain close after the door's TLS stops short: curl over
 OpenSSL says 56, over LibreSSL 0, until the relay passes a reset on.
 
 Tether holds each stream to a window that the reader opens as it reads
-(2 MB at the server, the way downloads come; Tether's 1 MB at a runner,
+(16 MB at either end,
 `Loopyard.Wire.Shapes.stream_window_bytes/0`), so a slow visitor slows the dev server and nothing piles up in
 between; streams take turns with each other a 64 KB frame at a time, and
 messages go first, so a download never holds up an agent's messages or
-another port. A link carries at most 128 streams at once (`max_streams:`,
+another port. A link carries at most 64 streams at once (`max_streams:`,
 `Loopyard.Wire.Shapes.max_streams/0`, Tether's default being 32): every
 connection to every port of that machine together, where a browser opens
 about six to a dev server at a time and the door closes each after one
-answer. Past it the visitor gets "This port is busy" (503). At most 256 MB
-is held for streams on a link at the server (128 at the runner), and only
-while readers are slower than writers. A window bounds a download on a
-slow link: Tether gives credit back once half a window is read, so about
-half a window crosses per round trip. Through a proxy holding each byte
-20 ms each way, one download came at 5 MB/s with 1 MB, 10 with 2 MB and 17
-with 4 MB (at 50 ms each way 2.4, 4 and 8): 2 MB doubles it for 128 MB
-more in the worst case, where 4 MB would cost 384 MB more, or fewer
-streams, which a browser's page needs. A process may have 16 ports and a port 64 connections at once.
+answer. Past it the visitor gets "This port is busy" (503). At most 1 GB
+is held for streams on a link at either end, and only while the readers of
+all 64 are slower than their writers: the two moves that may go on at a
+machine hold 32 MB at most. A window bounds a download, and a move, on a
+long link: about one goes per round trip. At 160 ms, about what the relay's
+way takes, 1 MB gives 5 MB/s, 4 MB 14 and 16 MB 37 (Tether's
+`bench/long_link.exs`); at 20 ms 39, 135 and 211. That is why it is 16 MB,
+and why there are 64 streams where there were 128. A window of its own for
+a stream that carries a move would cost less; Tether has one for all of a
+link's. A process may have 16 ports and a port 32 connections at once, half of what a link carries, so that one port cannot keep a move or a terminal from it.
 The connections went as messages (`tcp_open`, `tcp_data`, `tcp_ack`,
 `tcp_close`, `LoopyardRunner.Tunnel`) until 2026-12-20: eight 64 KB pieces
 in flight, at most 512 KB a round trip.

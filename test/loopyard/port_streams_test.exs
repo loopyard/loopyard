@@ -422,7 +422,7 @@ defmodule Loopyard.PortStreamsTest do
 
   test "a machine's link carries at most its share of streams; past it the visitor is told",
        %{proc: proc} = ctx do
-    # Three ports, each below its own 64, together past the link's 128.
+    # Three ports, each below its own 32, together past the link's 64.
     listens = for _ <- 1..3, do: register(proc, dev_server(ws_echo()))
     max = Loopyard.Wire.Shapes.max_streams()
 
