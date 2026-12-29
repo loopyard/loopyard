@@ -41,32 +41,41 @@ defmodule Loopyard.Wire.Shapes do
   The most streams open on one runner's link at once (`max_streams:`, on
   both ends): a forwarded port's connections, every port of every agent on
   that machine together. A browser opens about six connections to a dev
-  server at a time and the door closes each after one answer, a page's
-  WebSocket stays open, and a machine serves a few agents' ports to a few
-  people: 128 leaves room for all of that where Tether's default of 32
-  would turn a busy page away. Each holds at most a window unread at
-  either end (`stream_window_bytes/0`), only while its reader is slower
-  than its writer. Past it the visitor is told the machine is busy
-  (`Loopyard.Ports`).
+  server at a time (the doors speak no HTTP/2) and the door closes each
+  after one answer, a page's WebSocket stays open, and a machine serves a
+  few agents' ports to a few people: 64 is ten pages loading at the same
+  moment, where Tether's default of 32 would turn a busy page away. It was
+  128 with windows of 4 MB; half as many keeps what bigger ones can hold
+  (`stream_window_bytes/0`) within reason. Past it the visitor is told the
+  machine is busy (`Loopyard.Ports`).
   """
-  def max_streams, do: 128
+  def max_streams, do: 64
 
   @doc """
   How much of each stream either end holds unread (`stream_window_bytes:`):
   the window a download from a machine's dev server comes in, and what an
-  agent moved to another machine arrives in. Tether returns credit once half
-  a window is read, so a sender moves at most about one window per round trip, and about half of one as
-  measured: on a link 40 ms away 1 MB came at 5 MB/s, 2 MB at 10, 4 MB at
-  17 (2.4, 4 and 8 at 100 ms), each through the same slow proxy. A move
-  goes over two links one after the other, so the smaller window of the two
-  is its speed: with a runner at Tether's 1 MB a move through the relay went
-  at a steady 5 MB/s whatever the machines could do (December 2026). It is
-  held only while a reader is slower than its writer: 512 MB for one machine
-  if all 128 streams had a stalled reader, 16 MB for the two moves that may
-  go on there at once. Fewer streams for bigger windows would turn a
-  browser's page away.
+  agent moved to another machine arrives in. A sender moves about a window
+  per round trip. Measured in MB/s through a proxy that holds every frame
+  back (Tether's `bench/long_link.exs`, December 2026):
+
+      round trip    1 MB   4 MB   16 MB
+      20 ms           39    135     211
+      40 ms           21     73     172
+      80 ms           11     40      51
+      160 ms           5     14      37
+
+  A move goes over two links one after the other, so the smaller window of
+  the two is its speed, and through the relay it went at the steady 5 MB/s
+  of the last row with 1 MB. Hence 16.
+
+  What it costs: a window is held only while its reader is slower than its
+  writer. The two moves that may go on at a machine at once hold at most 32
+  MB at each end. If all 64 streams had a stalled reader it would be 1 GB
+  for that one machine's link, at the end that reads, and nothing else
+  bounds that: the server opens every stream, and a listener's own budget
+  (`max_listener_bytes:`) counts only those its clients open.
   """
-  def stream_window_bytes, do: 4_194_304
+  def stream_window_bytes, do: 16_777_216
 
   @doc "The largest line in or out of a process: what a WebSocket frame takes."
   def max_line, do: 96_000_000

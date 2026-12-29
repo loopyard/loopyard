@@ -1363,9 +1363,10 @@ defmodule Chaos.Cases do
     do: wait(fn -> waiting?(scene) end, "it saying that it waits", 60_000)
 
   # What passed on each leg, against the whole pack: what arrived before
-  # the fault may not pass again, but for what was on its way: up to a
-  # stream's window (4 MB) on each of the two legs.
-  defp only_rest(scene, extra \\ 8_500_000) do
+  # the fault may not pass again, but for what was on its way. A stream's
+  # window (16 MB) is more than all that was left then (8.5 MB of it), so
+  # that, and a little.
+  defp only_rest(scene, extra \\ 9_500_000) do
     up = Proxy.total(scene.from, :up)
     down = Proxy.total(scene.to, :down)
     IO.puts("   the pack is #{mb(@packed)}; passed: #{mb(up)} up, #{mb(down)} down")

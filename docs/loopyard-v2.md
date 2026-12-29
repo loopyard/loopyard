@@ -1008,15 +1008,15 @@ On a machine that splits two ways:
 
 - **The code that carries a port is the runner's**, in the runner's layer:
   `LoopyardRunner.Link.Handler.handle_stream/2`, `LoopyardRunner.Forward`,
-  `LoopyardRunner.Ports` and `Loopyard.Wire.Shapes` (`max_streams/0`, 128).
+  `LoopyardRunner.Ports` and `Loopyard.Wire.Shapes` (`max_streams/0`, 64).
   A change to any of them is a new bundle for the same kernel, taken when
   the machine is idle, never a new program: the kernel's build names only
   Keel's and `:loopyard_kernel`'s modules, and the runtime
   (`bundle_test.exs` changes `Forward` alone and the build stays).
 - **Streams themselves are Tether's**, in the link's layer under it: the
   runner's links are made with that Tether, and a new one is a new layer. The server's three listeners (socket file, machine link,
-  relayed) and the runner's end of each link take 128 streams and hold 4 MB
-  of each: half a window goes per round trip, whichever end is the smaller.
+  relayed) and the runner's end of each link take 64 streams and hold 16 MB
+  of each: about a window goes per round trip, whichever end is the smaller.
 
 A machine whose program is from before layers and whose kernel carries a
 Tether before streams has another
@@ -2080,19 +2080,27 @@ work has nothing to start: it has arrived when all of it is in place.
 | waiting | its machine's update is over | not begun | an hour: not moved | waits on |
 | looking | both machines were looked at again | not begun | ten minutes: not moved | waits again, then looks |
 | finishing | the drain is over | it stays | the drain's own waits and half a minute: it stays | put back |
-| stopping | its process has ended | cancelling | a minute: taken as ended | goes on |
-| cancelling | its process has ended | | a minute: taken as ended | put back |
+| stopping | its machine says that its process has ended | cancelling | as long as a move waits for a machine: given up, as if cancelled | goes on |
+| cancelling | the same | | a minute with its machine there: it starts again; while that is away it waits | stays cancelled |
 | carrying | every part is there | put back | five minutes without a word: put back | goes on |
 | paused | the machine is back | put back | ten minutes since anything more came: put back | goes on |
 | placing | the new machine says it is in place | put back | five minutes: put back | goes on |
 | starting | its process is up there | put back | ten minutes: put back | goes on |
 
+Nothing is packed because nothing was heard for a while: the old machine has
+to say that the agent's process ended, or the folder could still be written
+to as it is read. The stop is asked for again every quarter of a minute and
+as that machine comes back.
+
 At most two moves go on at one machine, sending or receiving
 (`Loopyard.Moves.Turns`). The rest wait in the order they were asked for,
 before their agent is stopped, so it goes on working until its own folder is
-next. That also bounds what moves take of a link: a stream each, of the 128
+next. That also bounds what moves take of a link: a stream each, of the 64
 that terminals, ports and screens share. What waited is looked at again when
-its turn comes, the room there included.
+its turn comes, the room there included. An archived agent's move waits in
+the same way, asks again every minute and gives up after the same twelve
+hours. Once all of it is in place it can only be finished: whatever stops
+then is done again, and what is on the new machine is never taken away.
 
 The stages live in the agent's own server and not in a process per move,
 since nearly each of them is about that agent's process, its queued messages
@@ -2110,12 +2118,23 @@ elsewhere hang off its repository, git was told to keep it, agents may start
 in it, or it changed since. The old machine says which
 (`LoopyardRunner.Pack.Source`): its sender wrote down the list of what it
 sent (`moves/sent/<part>`), and a folder is removed only right after every
-file was read and is on that list. A removed worktree is removed as git
+file was read and is on that list. First the machine the agent went on to
+has to say that what was carried is there; while it is away the folder
+stays. Until its machine is told to remove it, "Keep it" stops that; from
+then on (`removing`) it is not offered. The machine then takes one lock,
+the same one a move takes to put its parts in place, renames the folder
+aside, looks once more at what is in it and who works in it, by device and
+inode and not by how a path is written, and takes it or puts it back
+(`moves/checking/`; a runner that stops in between puts it back as it
+starts). A removed worktree is removed as git
 would: its branch and repository stay. One that stays is looked at every
 hour, and has a day from when nothing keeps it.
 
 Moving back goes to the folder that was left unless another place is typed.
-If it is still what was left, the new folder is put together from it (a file
+The same is looked at as before it is removed, when the move is planned and
+again as it is put in place, so a folder another agent works in by now is
+not replaced; one that was to be kept is, and the summary says so. If it is
+still what was left, the new folder is put together from it (a file
 that is the same is linked, so no bytes and no room are needed), and only what
 differs is sent. The folder that was there is put aside until the agent has
 started, so a move back that is given up leaves it as it was.
@@ -2848,23 +2867,24 @@ visitor still sees a plain close after the door's TLS stops short: curl over
 OpenSSL says 56, over LibreSSL 0, until the relay passes a reset on.
 
 Tether holds each stream to a window that the reader opens as it reads
-(2 MB at the server, the way downloads come; Tether's 1 MB at a runner,
+(16 MB at either end,
 `Loopyard.Wire.Shapes.stream_window_bytes/0`), so a slow visitor slows the dev server and nothing piles up in
 between; streams take turns with each other a 64 KB frame at a time, and
 messages go first, so a download never holds up an agent's messages or
-another port. A link carries at most 128 streams at once (`max_streams:`,
+another port. A link carries at most 64 streams at once (`max_streams:`,
 `Loopyard.Wire.Shapes.max_streams/0`, Tether's default being 32): every
 connection to every port of that machine together, where a browser opens
 about six to a dev server at a time and the door closes each after one
-answer. Past it the visitor gets "This port is busy" (503). At most 256 MB
-is held for streams on a link at the server (128 at the runner), and only
-while readers are slower than writers. A window bounds a download on a
-slow link: Tether gives credit back once half a window is read, so about
-half a window crosses per round trip. Through a proxy holding each byte
-20 ms each way, one download came at 5 MB/s with 1 MB, 10 with 2 MB and 17
-with 4 MB (at 50 ms each way 2.4, 4 and 8): 2 MB doubles it for 128 MB
-more in the worst case, where 4 MB would cost 384 MB more, or fewer
-streams, which a browser's page needs. A process may have 16 ports and a port 64 connections at once.
+answer. Past it the visitor gets "This port is busy" (503). At most 1 GB
+is held for streams on a link at either end, and only while the readers of
+all 64 are slower than their writers: the two moves that may go on at a
+machine hold 32 MB at most. A window bounds a download, and a move, on a
+long link: about one goes per round trip. At 160 ms, about what the relay's
+way takes, 1 MB gives 5 MB/s, 4 MB 14 and 16 MB 37 (Tether's
+`bench/long_link.exs`); at 20 ms 39, 135 and 211. That is why it is 16 MB,
+and why there are 64 streams where there were 128. A window of its own for
+a stream that carries a move would cost less; Tether has one for all of a
+link's. A process may have 16 ports and a port 64 connections at once.
 The connections went as messages (`tcp_open`, `tcp_data`, `tcp_ack`,
 `tcp_close`, `LoopyardRunner.Tunnel`) until 2026-12-20: eight 64 KB pieces
 in flight, at most 512 KB a round trip.
