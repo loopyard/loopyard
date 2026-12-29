@@ -95,7 +95,7 @@ defmodule LoopyardRunner.MixProject do
       # The link to a mothership on the same machine (`Loopyard.Wire.Shapes`).
       {:tether,
        git: "https://github.com/loopyard/tether.git",
-       ref: "4576cc85710677794a9cc78c1c8acbdcbc946455"}
+       ref: "b63319acc6eb155342e6c4e9cc69d5cfe74744e7"}
     ]
   end
 end

@@ -2924,8 +2924,8 @@ visitor still sees a plain close after the door's TLS stops short: curl over
 OpenSSL says 56, over LibreSSL 0, until the relay passes a reset on.
 
 Tether holds each stream to a window that the reader opens as it reads
-(16 MB at either end,
-`Loopyard.Wire.Shapes.stream_window_bytes/0`), so a slow visitor slows the dev server and nothing piles up in
+(1 MB at either end to begin with, wider on a long link that is read fast, and 16 MB for a move:
+`Loopyard.Wire.Shapes.stream_window_bytes/0` and `move_window_bytes/0`), so a slow visitor slows the dev server and nothing piles up in
 between; streams take turns with each other a 64 KB frame at a time, and
 messages go first, so a download never holds up an agent's messages or
 another port. A link carries at most 64 streams at once (`max_streams:`,

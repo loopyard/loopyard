@@ -23,7 +23,7 @@ defmodule Keel.Mothership.MixProject do
       {:keel_link, path: "../link"},
       {:tether,
        git: "https://github.com/loopyard/tether.git",
-       ref: "4576cc85710677794a9cc78c1c8acbdcbc946455"}
+       ref: "b63319acc6eb155342e6c4e9cc69d5cfe74744e7"}
     ]
   end
 end

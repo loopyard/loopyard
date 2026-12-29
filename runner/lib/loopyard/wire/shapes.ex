@@ -44,38 +44,40 @@ defmodule Loopyard.Wire.Shapes do
   server at a time (the doors speak no HTTP/2) and the door closes each
   after one answer, a page's WebSocket stays open, and a machine serves a
   few agents' ports to a few people: 64 is ten pages loading at the same
-  moment, where Tether's default of 32 would turn a busy page away. It was
-  128 with windows of 4 MB; half as many keeps what bigger ones can hold
-  (`stream_window_bytes/0`) within reason. Past it the visitor is told the
+  moment, where Tether's default of 32 would turn a busy page away. Past it the visitor is told the
   machine is busy (`Loopyard.Ports`).
   """
   def max_streams, do: 64
 
   @doc """
-  How much of each stream either end holds unread (`stream_window_bytes:`):
-  the window a download from a machine's dev server comes in, and what an
-  agent moved to another machine arrives in. A sender moves about a window
-  per round trip. Measured in MB/s through a proxy that holds every frame
-  back (Tether's `bench/long_link.exs`, December 2026):
-
-      round trip    1 MB   4 MB   16 MB
-      20 ms           39    135     211
-      40 ms           21     73     172
-      80 ms           11     40      51
-      160 ms           5     14      37
-
-  A move goes over two links one after the other, so the smaller window of
-  the two is its speed, and through the relay it went at the steady 5 MB/s
-  of the last row with 1 MB. Hence 16.
-
-  What it costs: a window is held only while its reader is slower than its
-  writer. The two moves that may go on at a machine at once hold at most 32
-  MB at each end. If all 64 streams had a stalled reader it would be 1 GB
-  for that one machine's link, at the end that reads, and nothing else
-  bounds that: the server opens every stream, and a listener's own budget
-  (`max_listener_bytes:`) counts only those its clients open.
+  How much of a stream either end holds unread to begin with
+  (`stream_window_bytes:`), unless the stream says its own: Tether's 1 MB.
+  A sender moves about a window per round trip, so on a link of 5 ms or
+  more Tether doubles one that is read as fast as it comes, up to 16 MB: a
+  download from a machine's dev server far away gets a wide one by itself,
+  and a terminal or a screen nobody reads fast keeps the megabyte.
   """
-  def stream_window_bytes, do: 16_777_216
+  def stream_window_bytes, do: 1_048_576
+
+  @doc """
+  The window of a move's stream (`window:`, said by the server where it
+  opens one and by the machine where it accepts it): the widest Tether
+  gives one stream. A move is as fast as the smaller window on its two
+  links, and a megabyte was 5 MB/s at 160 ms where this is 30 (Tether's
+  `bench/long_link.exs`, December 2026). Said, and not left to grow, so a
+  move between two machines in one room has it too: no window grows on a
+  link under 5 ms. The two moves a machine may have at once hold at most
+  32 MB at each end, and only while a reader is slower than its writer.
+  """
+  def move_window_bytes, do: 16_777_216
+
+  @doc """
+  The windows of all of a link's streams together (`max_streams_bytes:`):
+  a megabyte for each of the 64, and as much again for the wide ones, two
+  moves' and those that grew. With none left a window grows no more and a
+  move is told the machine is busy, and waits.
+  """
+  def max_streams_bytes, do: 134_217_728
 
   @doc "The largest line in or out of a process: what a WebSocket frame takes."
   def max_line, do: 96_000_000

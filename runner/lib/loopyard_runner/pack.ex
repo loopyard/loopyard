@@ -102,7 +102,7 @@ defmodule LoopyardRunner.Pack do
 
            packing(driver, unit, out, input, note, keep)
          end)
-       end}
+       end, window: Loopyard.Wire.Shapes.move_window_bytes()}
     else
       {:error, why} -> {:refuse, why}
     end
@@ -142,7 +142,7 @@ defmodule LoopyardRunner.Pack do
 
            unpack(driver, place, input, say, move: move, part: part, max: params["max"])
          end)
-       end}
+       end, window: Loopyard.Wire.Shapes.move_window_bytes()}
     else
       {:error, why} -> {:refuse, why}
     end

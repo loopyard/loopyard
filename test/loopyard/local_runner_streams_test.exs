@@ -121,7 +121,8 @@ defmodule Loopyard.LocalRunnerStreamsTest do
       assert is_pid(listener)
       peer = :sys.get_state(Tether.Listener.name(listener, :registrar)).peer
       assert peer.max_streams == 64
-      assert peer.stream_window_bytes == 16_777_216
+      assert peer.stream_window_bytes == 1_048_576
+      assert peer.max_streams_bytes == 134_217_728
     end
 
     local_runner(ctx)

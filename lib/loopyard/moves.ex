@@ -1587,7 +1587,12 @@ defmodule Loopyard.Moves do
   end
 
   defp open(machine, id, params, name, unit) do
-    case Loopyard.Ports.stream(machine, {:service, "pack", id, params}, 30_000) do
+    case Loopyard.Ports.stream(
+           machine,
+           {:service, "pack", id, params},
+           30_000,
+           Loopyard.Wire.Shapes.move_window_bytes()
+         ) do
       {:ok, stream} ->
         {:ok, stream}
 

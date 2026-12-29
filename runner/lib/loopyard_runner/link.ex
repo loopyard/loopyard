@@ -625,6 +625,7 @@ defmodule LoopyardRunner.Link do
           max_casts: 50_000,
           max_streams: Shapes.max_streams(),
           stream_window_bytes: Shapes.stream_window_bytes(),
+          max_streams_bytes: Shapes.max_streams_bytes(),
           backoff_ms: {@backoff_min, @backoff_max}
         ]
     )
