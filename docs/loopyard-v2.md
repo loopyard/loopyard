@@ -8,8 +8,11 @@ Last updated: 2026-12-04.
 
 ## What it is for
 
-One person, several Claude subscription accounts, one Mac (later more machines).
-Today, changing account means signing out and in on every device, and a
+One machine for coding agents, made of the computers you have, none of which has
+to be reliable ("The model" says what that asks of everything here).
+
+It began with one person, several Claude subscription accounts and one Mac.
+Without it, changing account means signing out and in on every device, and a
 conversation that runs out of quota is stuck with the account it started on.
 
 Loopyard 2 fixes that:
