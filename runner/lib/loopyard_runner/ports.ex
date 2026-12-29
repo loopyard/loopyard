@@ -17,7 +17,7 @@ defmodule LoopyardRunner.Ports do
   `LoopyardRunner.Link.Handler.handle_stream/2`), and this runner dials the
   port on its own loopback, never anywhere else, and only a port that
   process registered (`LoopyardRunner.Forward` carries it). A process has
-  at most 16 ports, a port at most 64 connections at once, and a process's
+  at most 16 ports, a port at most 32 connections at once, and a process's
   ports close when it ends, and their connections with them.
 
   A dev server often outlives the process that registered it: an agent
@@ -45,7 +45,9 @@ defmodule LoopyardRunner.Ports do
   alias LoopyardRunner.{Forward, OS, Proc}
 
   @max_ports 16
-  @max_conns 64
+  # Half of what a link carries (`Loopyard.Wire.Shapes.max_streams/0`), so one
+  # port cannot keep moves, terminals and the other ports from it.
+  @max_conns 32
   # How long `open` waits for the mothership's addresses.
   @answer_ms 5_000
 

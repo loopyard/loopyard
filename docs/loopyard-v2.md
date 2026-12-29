@@ -2837,7 +2837,7 @@ in, the mothership opens a stream to the runner of the port's machine with
 the open `{:port, proc, port}`, and only for a port of one of that
 machine's own agents, on that machine's own link. The runner's handler
 (`LoopyardRunner.Link.Handler.handle_stream/2`) accepts it only for a port
-that process registered, below 64 connections to it, and only once it has
+that process registered, below 32 connections to it, and only once it has
 dialled that port on its own loopback (127.0.0.1, then ::1), never anywhere
 else: the open has no address in it. Otherwise it refuses (`:not_open`,
 `:busy`, `:closed`) and the door says "Nothing answered on this port" or
@@ -2884,7 +2884,7 @@ way takes, 1 MB gives 5 MB/s, 4 MB 14 and 16 MB 37 (Tether's
 `bench/long_link.exs`); at 20 ms 39, 135 and 211. That is why it is 16 MB,
 and why there are 64 streams where there were 128. A window of its own for
 a stream that carries a move would cost less; Tether has one for all of a
-link's. A process may have 16 ports and a port 64 connections at once.
+link's. A process may have 16 ports and a port 32 connections at once, half of what a link carries, so that one port cannot keep a move or a terminal from it.
 The connections went as messages (`tcp_open`, `tcp_data`, `tcp_ack`,
 `tcp_close`, `LoopyardRunner.Tunnel`) until 2026-12-20: eight 64 KB pieces
 in flight, at most 512 KB a round trip.
