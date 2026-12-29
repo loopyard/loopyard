@@ -130,6 +130,13 @@ raises. `LOOPYARD_WALKS=200 mix test test/loopyard/moves_walk_test.exs` makes
 random moves; one that fails prints its `LOOPYARD_WALK_SEED`. With
 `LOOPYARD_TIMES=1` it prints how long giving a move up takes.
 
+What happens while something else is under way is tested by holding that
+something, not by sleeping and hoping: `:sys.suspend(LoopyardRunner.Link)`
+and the machine is asked but does not hear, `LoopyardRunner.Pack.placing/1`
+held in a task and it cannot take a folder. Two that may not both win (Keep
+it and the removal, a move back and the removal) each write down what they
+do before they look at the other, and the test does the second in between.
+
 `test/chaos/run` does the same with three real programs, and
 `test/chaos/run pages` opens every state in WebKit with busy data and saves
 the screenshots (`LOOPYARD_SHOTS`). Run `mix assets.build` first. An idle
