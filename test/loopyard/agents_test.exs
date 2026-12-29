@@ -947,32 +947,46 @@ defmodule Loopyard.AgentsTest do
       assert told(agent.id) =~ "Start them again if the work still needs them."
     end
 
-    test "with its machine, which restarted: picked up; unknown to a machine that did not, left",
+    test "with everything of Loopyard's on its machine: picked up when the machine is back",
          ctx do
       agent = agent(ctx)
+      :ok = Agents.send_message(agent.id, "hello")
+      ready(agent.id)
+      session = session(agent.id)
       :ok = Agents.send_message(agent.id, "slow work")
       eventually(fn -> phase(agent.id) == :working end, "the turn")
       proc = Agents.proc_id(Agents.get(agent.id))
-      gone = fn proc -> Agents.from_runner(ctx.machine.id, {:gone, proc}) end
 
-      booted = fn seconds ->
-        GenServer.cast(Machines, {:learned, ctx.machine.id, &Map.put(&1, "booted_at", seconds)})
-        eventually(fn -> Machines.facts(ctx.machine.id)["booted_at"] == seconds end, "the fact")
-      end
+      # The runner is gone first, so nobody is there to say how it ended.
+      stop_supervised!(LoopyardRunner.Link)
+      eventually(fn -> not Machines.attached?(ctx.machine.id) end, "the machine offline")
+      [{runner_side, _}] = Registry.lookup(LoopyardRunner.Registry, proc)
+      keeper = :sys.get_state(runner_side).os_pid |> parent()
+      Process.exit(runner_side, :kill)
+      System.cmd("kill", ["-9", keeper])
+      eventually(fn -> not LoopyardRunner.Proc.here?(proc) end, "the runner's side gone")
+      eventually(fn -> LoopyardRunner.Keeper.ended?(proc) end, "its keeper gone")
 
-      booted.(System.system_time(:second) + 5)
-      gone.(proc)
-      eventually(fn -> Agents.get(agent.id).incarnation == 2 end, "the next process")
+      start_supervised!({LoopyardRunner.Link, ctx.link})
+      eventually(fn -> again(agent.id) != [] end, "the pick up said")
       eventually(fn -> told(agent.id) =~ "part-way" end, "it was told")
-      assert Enum.any?(items(agent.id, :note), &(&1.text =~ "The machine restarted"))
       ready(agent.id)
-
-      booted.(1)
-      :ok = Agents.send_message(agent.id, "slow again")
-      eventually(fn -> phase(agent.id) == :working end, "the next turn")
-      gone.(Agents.proc_id(Agents.get(agent.id)))
-      eventually(fn -> phase(agent.id) == :idle end, "left")
       assert Agents.get(agent.id).incarnation == 2
+      assert session(agent.id) == session
+    end
+
+    defp parent(os_pid) do
+      {out, 0} = System.cmd("ps", ["-o", "ppid=", "-p", "#{os_pid}"])
+      String.trim(out)
+    end
+
+    test "unknown to its machine, which cannot say it ended: nothing is started beside it", ctx do
+      agent = agent(ctx)
+      :ok = Agents.send_message(agent.id, "slow work")
+      eventually(fn -> phase(agent.id) == :working end, "the turn")
+      Agents.from_runner(ctx.machine.id, {:gone, Agents.proc_id(Agents.get(agent.id))})
+      eventually(fn -> phase(agent.id) == :idle end, "left")
+      assert Agents.get(agent.id).incarnation == 1
     end
 
     test "between turns: nothing is started, and it is said calmly", ctx do

@@ -242,6 +242,21 @@ defmodule LoopyardRunner.KeeperTest do
     assert gone?([k.child | below])
   end
 
+  test "ended is said only when it surely is", ctx do
+    k = start(ctx, "/bin/cat", [])
+    refute Keeper.ended?(ctx.dir, k.key)
+    # Asking let go of it again: a runner can still take it.
+    {conn, _} = attach(k)
+    # And held by a runner it is as alive.
+    refute Keeper.ended?(ctx.dir, k.key)
+    :gen_tcp.close(conn)
+
+    System.cmd("kill", ["-9", "#{k.keeper}"])
+    Process.sleep(200)
+    assert Keeper.ended?(ctx.dir, k.key)
+    assert Keeper.ended?(ctx.dir, "never kept here")
+  end
+
   test "quit ends the child, its session and everything below it, and the keeper", ctx do
     k =
       start(ctx, "/bin/sh", [

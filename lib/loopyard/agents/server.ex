@@ -3144,32 +3144,15 @@ defmodule Loopyard.Agents.Server do
   defp gone(%{move: %{stage: :starting, machine: %{}}} = state),
     do: state |> retire_process() |> record(note("gone", %{})) |> start()
 
+  # It may still run: a runner that knows it has ended says so (`exited/3`,
+  # which starts it again), so nothing is started beside it here.
   defp gone(state) do
-    cut = Map.values(state.reader.running)
-    lost = Reader.background(state.reader)
-    owed? = state.phase == :working or lost != []
-    # A runner that does not know a process may have failed to take it back,
-    # and a second one beside it would do the work twice. One from before
-    # its machine started is surely gone.
-    again = if owed? and state.reader.limited == nil and restarted?(state), do: pick_up(state)
-
-    state =
-      state
-      |> retire_process()
-      |> account_moved()
-      |> record(note("gone", then_what(%{}, again)))
-      |> keep_active_at()
-      |> pause_not_up()
-
-    if again == "again" and state.pause == nil,
-      do: say(state, Protocol.user(Handoff.killed_prompt(cut, lost)), %{"ly" => "again"}),
-      else: state
-  end
-
-  # Whether its machine started after this agent last did anything.
-  defp restarted?(%{at: at} = state) do
-    booted = Machines.facts(state.agent.machine_id)["booted_at"]
-    is_integer(booted) and is_integer(at) and booted * 1000 > at
+    state
+    |> retire_process()
+    |> account_moved()
+    |> record(note("gone", %{}))
+    |> keep_active_at()
+    |> pause_not_up()
   end
 
   # A process that resumes no session, for a conversation Claude has already
