@@ -2042,7 +2042,8 @@ read; a file is read again as it is sent, which is what notices one that
 changed meanwhile. What does not get smaller is not deflated: one stream,
 switched between level 1 and stored blocks as the last megabyte came out
 (`LoopyardRunner.Pack.Sender`). It
-keeps modes, times, links (as links, never followed; one that points
+keeps modes (the folder's own too, said by the old machine as it is
+measured), times, links (as links, never followed; one that points
 outside the folder is not made and is named) and empty folders. It does not
 keep owners, extended attributes or hard links (each arrives as a file of
 its own); sockets and pipes are left out and named. The file system is
@@ -2064,7 +2065,9 @@ something that never was.
 The agent's page shows the figures of all parts together (the folder, files
 beside it, attached files, the session's record), and one time for the whole
 move: packing, sending and unpacking happen at once, so a time for each
-would add up to more than it took. Whatever is waited for says until when,
+would add up to more than it took. How fast it goes is how fast the figure
+beside it went up over the last ten seconds (`Loopyard.Moves.Rate`), and
+the time left is worked out from that. Whatever is waited for says until when,
 counted down, and what follows: the agent's turn has three minutes to end by
 itself, then it is interrupted and asked to note where it is.
 
@@ -2162,6 +2165,19 @@ starts). A removed worktree is removed as git
 would: its branch and repository stay. One that stays is looked at every
 hour, and has a day from when nothing keeps it.
 
+Why one stays is of two kinds. About the folder itself (it changed, others
+use it, it was asked to be kept) it lasts until the hourly look. That a
+machine is away or needs its update, or that the agent has not started,
+can pass: those are looked at again when a page that shows them is opened
+(at most every 30 s), when the agent moves, and when a machine attaches,
+which is also how one comes back from its update. The line names the
+machine the agent is on now, and "Remove it now" is offered, which looks
+again first. A folder that is not there any more is said to be gone, and
+that line, like the one for a removed folder, goes after an hour. "Forget
+it", where nothing else applies, takes away the line and touches no folder.
+All of this is there for an archived or deleted agent too; its folder is
+not removed by itself.
+
 Moving back goes to the folder that was left unless another place is typed.
 The same is looked at as before it is removed, when the move is planned and
 again as it is put in place, so a folder another agent works in by now is
@@ -2169,7 +2185,11 @@ not replaced; one that was to be kept is, and the summary says so. If it is
 still what was left, the new folder is put together from it (a file
 that is the same is linked, so no bytes and no room are needed), and only what
 differs is sent. The folder that was there is put aside until the agent has
-started, so a move back that is given up leaves it as it was.
+started, so a move back that is given up leaves it as it was. A folder sent before
+its machine wrote such lists is known again by the hash of all that was
+sent, when the server kept one; otherwise it cannot be checked, is not
+written over, and the summary says to rename it first. The same is said, with the update that is
+missing, when that machine is too old to look.
 
 A runner keeps a small ledger of what a move has there (`moves/<move>.json`
 in its folder). What it takes away is first renamed to a name of its own
@@ -2256,7 +2276,12 @@ packs the way this server does (its `pack` service is `"listed"`). One that
 packed before there were lists says `"available"`, and a server from then
 looks for that word: whichever of the two is behind, the move is not
 offered, the page says "It needs its update first.", and no agent is
-stopped.
+stopped. Being behind is not a reason by itself: a runner that says
+`"listed"` and is older in other ways takes part, in both directions, since
+the pack is the same and is checked the same. What it cannot do comes after
+the move: it wrote no list of what it sent, or cannot say that it has what
+was carried, so the folder that was left stays until it has its update. A
+change to how a pack is laid out needs a new word there.
 
 `test/chaos/run` proves this with a real mothership and two real runners
 on one computer, the runners reaching it through a proxy that cuts,

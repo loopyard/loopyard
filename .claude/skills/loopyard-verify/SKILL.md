@@ -143,6 +143,13 @@ the screenshots (`LOOPYARD_SHOTS`). Run `mix assets.build` first. An idle
 agent is not started by a move: its folder on the old machine stays until it
 gets a message there, and for a day after.
 
+A machine that is behind comes in two kinds, and the chaos run builds both
+from their commits: from before packs were listed (a move is refused), and
+one that packs alike but cannot look at what a move leaves (the move goes,
+the old folder stays). In one VM `Loopyard.Moving.before_lists/1` stands in
+for the second. When what a pack looks like changes, name the new word in
+the runner's `pack` service and move those commits on.
+
 ## A sheet that flashes and replaces the conversation
 
 Check the rendered opener and the destination together. A link with

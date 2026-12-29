@@ -370,9 +370,15 @@ defmodule Chaos.World do
   # not had its update runs.
   @before "1defdee2a00e8ce655ca87117f12dc344cc90d40"
 
-  # The last commit on the Tether before (1529987): what a machine, or the
-  # server, runs until it is updated.
-  @main "161947694d08ceee64ca2edf4abba5a92a3e8cee"
+  # The last commit before what is packed was listed first (and on the
+  # Tether before, 1529987). It packs another way, so a machine or a server
+  # on it takes no part in a move with one from since.
+  @unlisted "161947694d08ceee64ca2edf4abba5a92a3e8cee"
+
+  # A build from since then that packs the same way, but knows nothing of
+  # what a move leaves behind: it writes no list of what it sent, and cannot
+  # look at a folder. Moves to and from it are offered.
+  @listed "78938264"
 
   @doc """
   A third machine, "old", whose runner is the code of the commit before
@@ -382,10 +388,16 @@ defmodule Chaos.World do
   def older, do: other_runner("old", @before, 13)
 
   @doc """
-  A machine "main", whose runner and Tether are those of the commit before
-  the Tether this one has. Joined once.
+  A machine "unlisted", whose runner and Tether are those of the last
+  commit before packs were listed. Joined once.
   """
-  def main, do: other_runner("main", @main, 14)
+  def unlisted, do: other_runner("unlisted", @unlisted, 14)
+
+  @doc """
+  A machine "listed", whose runner packs as this one does and has not had
+  the update that looks at what a move leaves. Joined once.
+  """
+  def listed, do: other_runner("listed", @listed, 15)
 
   defp other_runner(name, commit, offset) do
     case :persistent_term.get({:chaos_machine, name}, nil) do
@@ -402,8 +414,8 @@ defmodule Chaos.World do
     end
   end
 
-  @doc "The folder of a mothership on the Tether before this one's."
-  def main_mothership, do: built("mothership-main", @main, "", "")
+  @doc "The folder of a mothership from before packs were listed."
+  def unlisted_mothership, do: built("mothership-unlisted", @unlisted, "", "")
 
   # `paths` of `commit` in this run's folder, `project` compiled there with
   # its own dependencies (Tether's revision among them).
@@ -438,7 +450,7 @@ defmodule Chaos.World do
   def names,
     do:
       for(
-        name <- ["one", "two", "main"],
+        name <- ["one", "two", "unlisted", "listed"],
         :persistent_term.get({:chaos_machine, name}, nil),
         do: name
       )
@@ -492,7 +504,7 @@ defmodule Chaos.World do
       end
     end
 
-    for name <- ["one", "two", "main", "old", "m"], do: kill(name, "TERM")
+    for name <- ["one", "two", "unlisted", "listed", "old", "m"], do: kill(name, "TERM")
     Process.sleep(500)
     # Whatever of ours outlived them (keepers are made to): named by this
     # run's folder, so never anyone else's.
@@ -1753,27 +1765,33 @@ defmodule Chaos.Cases do
       # ---- 11. slow
       {"100 KB/s the whole way, another agent answering meanwhile", %{moves: true}, &slow/0},
 
-      # ---- 14. a machine, or the server, that has not had this update:
-      # the two do not pack alike, and say so before anything is stopped.
-      {"from a runner on main's code: not offered, and says why", %{moves: false, refused: true},
-       fn -> main_refused(on: "main", to: "two") end},
-      {"to a runner on main's code: not offered, and says why", %{moves: false, refused: true},
-       fn -> main_refused(on: "one", to: "main") end},
-      {"a server on main's code, runners on this: not offered; after its update it goes",
-       %{moves: false, refused: true}, &main_server_refuses/0},
-      {"this server stopped mid-move, one on main's code started in its place: put back",
+      # ---- 14. a machine, or the server, that is behind. From before packs
+      # were listed the two do not pack alike, and say so before anything is
+      # stopped. From since then they do, and the agent moves; what cannot be
+      # checked on the one behind then stays there.
+      {"from a runner from before packs were listed: not offered, and says why",
+       %{moves: false, refused: true}, fn -> unlisted_refused(on: "unlisted", to: "two") end},
+      {"to a runner from before packs were listed: not offered, and says why",
+       %{moves: false, refused: true}, fn -> unlisted_refused(on: "one", to: "unlisted") end},
+      {"from a runner that packs alike but is behind: it moves, and what it left stays",
+       %{moves: true}, &from_behind/0},
+      {"to a runner that packs alike but is behind: it moves, and what it left stays",
+       %{moves: true}, &to_behind/0},
+      {"a server from before packs were listed, runners on this: not offered; after its update it goes",
+       %{moves: false, refused: true}, &unlisted_server_refuses/0},
+      {"this server stopped mid-move, one from before packs were listed started in its place: put back",
        %{moves: false}, &server_put_back/0},
 
       # ---- the rest of what a link carries, while the two are updated apart
       {"besides moves, a server and a runner both on this code: turns, terminal, port, screen",
        %{moves: false, refused: true, no_rerun: true, said: "all of it worked"},
        fn -> across("one") end},
-      {"besides moves, a runner on main's code with this server: turns, terminal, port, screen",
+      {"besides moves, a runner from before packs were listed with this server: turns, terminal, port, screen",
        %{moves: false, refused: true, no_rerun: true, said: "all of it worked"},
-       fn -> main() && across("main") end},
-      {"besides moves, this runner with a server on main's code: turns, terminal, port, screen",
+       fn -> unlisted() && across("unlisted") end},
+      {"besides moves, this runner with a server from before packs were listed: turns, terminal, port, screen",
        %{moves: false, refused: true, no_rerun: true, said: "all of it worked"},
-       fn -> main_server(fn -> across("one") end) end},
+       fn -> unlisted_server(fn -> across("one") end) end},
 
       # ---- 15. what a move leaves on the old machine
       {"Remove it now: the old folder goes, the new one is as it was", %{moves: true},
@@ -2028,7 +2046,7 @@ defmodule Chaos.Cases do
     scene
   end
 
-  # ---- a runner on main's code, or a mothership on it
+  # ---- a runner from before packs were listed, or a mothership on it
 
   # Said in the summary, by the batch, and to whoever asks all the same;
   # nothing was asked of either machine and the agent is as it was.
@@ -2043,11 +2061,64 @@ defmodule Chaos.Cases do
     plan["problem"]
   end
 
-  defp main_refused(where) do
-    main()
+  defp unlisted_refused(where) do
+    unlisted()
     scene = scene("v#{n()}", :worktree, [bytes: 2_000_000] ++ where)
     said = refused(scene, "It needs its update first.")
     {scene, %{said: said, no_rerun: true}}
+  end
+
+  # It wrote no list and cannot look, so its copy is never removed, and a
+  # move back to that place says whose it is and what is missing.
+  defp from_behind do
+    listed()
+    scene = go(scene("v#{n()}", :plain, on: "listed", to: "two"))
+
+    also = fn ->
+      stays = removal_refused(scene, "old")
+      m(@agents, :move_seen, [scene.id])
+
+      back =
+        plan(%{scene | from: "two", to: "listed", folder: scene.target, target: scene.folder})
+
+      line = Enum.find(back["checks"], %{}, &(&1["ok"] == false))["text"] || ""
+      IO.puts("   #{line}")
+
+      stays and back["ok"] == false and line =~ "is this agent's own copy" and
+        line =~ "listed needs its update"
+    end
+
+    {scene, %{also: also}}
+  end
+
+  # The one it went to cannot say that it has what was carried.
+  defp to_behind do
+    listed()
+    scene = go(scene("v#{n()}", :plain, on: "one", to: "listed"))
+    {scene, %{also: fn -> removal_refused(scene, "to_old") end}}
+  end
+
+  # Asked to be removed at once, it stays, for `why`, as it was.
+  defp removal_refused(scene, why) do
+    %{"id" => id} = left_of(scene)
+    was = Folders.hash(scene.folder)
+    m(Loopyard.Moves.Sources, :remove, [id])
+
+    stays =
+      wait(
+        fn ->
+          Enum.find(
+            m(Loopyard.Moves.Sources, :for_agent, [scene.id]),
+            &(&1["stage"] == "stays" and &1["why"] == why)
+          )
+        end,
+        "it staying",
+        60_000
+      )
+
+    IO.puts("   #{m(Loopyard.Moves.Sources, :line, [stays])}")
+    Process.sleep(3_000)
+    Folders.hash(scene.folder) == was
   end
 
   defp swap(from, stop \\ fn -> m(:init, :stop, []) end) do
@@ -2058,10 +2129,10 @@ defmodule Chaos.Cases do
     wait(fn -> Enum.all?(names(), &attached?/1) end, "the machines back", 90_000)
   end
 
-  # The case on a mothership on main's code; checked, and made again,
+  # The case on a mothership from before packs were listed; checked, and made again,
   # on this one.
-  defp main_server(fun) do
-    from = main_mothership()
+  defp unlisted_server(fun) do
+    from = unlisted_mothership()
     swap(from)
 
     try do
@@ -2072,8 +2143,8 @@ defmodule Chaos.Cases do
   end
 
   # Judged there; made again on this one, which is its update.
-  defp main_server_refuses do
-    main_server(fn ->
+  defp unlisted_server_refuses do
+    unlisted_server(fn ->
       scene = scene("v#{n()}", :worktree, bytes: 2_000_000)
       {scene, %{said: refused(scene, "It needs its update first.")}}
     end)
@@ -2092,7 +2163,7 @@ defmodule Chaos.Cases do
   end
 
   defp server_put_back do
-    from = main_mothership()
+    from = unlisted_mothership()
     scene = sending()
     swap(from)
     put_back(scene)
