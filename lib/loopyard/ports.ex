@@ -30,7 +30,7 @@ defmodule Loopyard.Ports do
   runner from before ports says nothing, and its agents have none.
   """
   use GenServer
-  use Loopyard.StateVersion, version: 1, keys: [:ports, :removed]
+  use Loopyard.StateVersion, version: 2, keys: [:ports, :removed, :visits], converts: [1]
   require Logger
 
   alias Loopyard.{Agent, Agents, Machines}
@@ -45,6 +45,31 @@ defmodule Loopyard.Ports do
 
   def start_link(_opts), do: GenServer.start_link(__MODULE__, nil, name: __MODULE__)
   def subscribe, do: Loopyard.subscribe(@topic)
+
+  # Requests are counted in stretches of two minutes, for the last hour.
+  @stretch 2 * 60
+  @stretches 30
+  @visits "ports:visits"
+
+  @doc """
+  Hear of requests to the ports too (`{:ports, :visited}`), at most once a
+  second: for a page that shows how busy each one is.
+  """
+  def subscribe_visits, do: Loopyard.subscribe(@visits)
+
+  @doc """
+  A request someone was let in with, on its way to the port at `listen`.
+  Loopyard's own look at a port (`health/2`) is not one.
+  """
+  def visited(nil), do: :ok
+  def visited(listen), do: GenServer.cast(__MODULE__, {:visited, listen})
+
+  @doc """
+  The requests each port had in the last hour, by its number: thirty counts
+  of two minutes each, oldest first, the last one the two minutes going
+  now. A port with none is not in it. Counted since Loopyard started.
+  """
+  def visits, do: GenServer.call(__MODULE__, :visits)
 
   @doc "The range Loopyard's own ports are taken from."
   def range, do: Application.get_env(:loopyard, :ports, 4100..4199)
@@ -281,8 +306,12 @@ defmodule Loopyard.Ports do
   def init(nil) do
     # An acceptor is linked to this process; this one outlives them.
     Process.flag(:trap_exit, true)
-    {:ok, %{ports: %{}, removed: MapSet.new()}}
+    {:ok, %{ports: %{}, removed: MapSet.new(), visits: %{told: true, at: %{}}}}
   end
+
+  @impl true
+  def code_change(1, state, _extra), do: {:ok, Map.put(state, :visits, %{told: true, at: %{}})}
+  def code_change({:down, 1}, state, _kept), do: {:ok, Map.delete(state, :visits)}
 
   @impl true
   def handle_call(:list, _from, state) do
@@ -299,6 +328,19 @@ defmodule Loopyard.Ports do
     {:reply, ports, state}
   end
 
+  def handle_call(:visits, _from, state) do
+    now = stretch()
+
+    counts =
+      for {listen, at} <- state.visits.at,
+          bars = for(s <- (now - @stretches + 1)..now, do: Map.get(at, s, 0)),
+          Enum.any?(bars, &(&1 > 0)),
+          into: %{},
+          do: {listen, bars}
+
+    {:reply, counts, state}
+  end
+
   def handle_call({:remove, listen}, _from, state) do
     case Enum.find(state.ports, fn {_key, entry} -> entry.listen == listen end) do
       {{machine, _proc, port} = key, entry} ->
@@ -306,7 +348,7 @@ defmodule Loopyard.Ports do
         # Its number is not kept for it either: registered again, it is
         # given one as a new port is.
         forget(kept_key(machine, entry.agent_id, port))
-        {:reply, :ok, changed(state)}
+        {:reply, :ok, changed(forget_visits(state, listen))}
 
       nil ->
         {:reply, :ok, state}
@@ -343,6 +385,19 @@ defmodule Loopyard.Ports do
 
   # The agent registering a port again is it asking for one: a port taken
   # off the list comes back.
+  def handle_cast({:visited, listen}, state) do
+    now = stretch()
+    # A page loads in dozens of requests: said once, a second later.
+    if state.visits.told, do: Process.send_after(self(), :tell_visits, 1_000)
+
+    at =
+      Map.update(state.visits.at, listen, %{now => 1}, fn at ->
+        at |> Map.update(now, 1, &(&1 + 1)) |> Map.filter(fn {s, _} -> s > now - @stretches end)
+      end)
+
+    {:noreply, %{state | visits: %{told: false, at: at}}}
+  end
+
   def handle_cast({machine, {:port_opened, proc, port, info}}, state) do
     state = %{state | removed: MapSet.delete(state.removed, {machine, proc, port})}
     {:noreply, state |> open(machine, proc, port, info) |> changed()}
@@ -379,6 +434,11 @@ defmodule Loopyard.Ports do
       nil ->
         {:noreply, state}
     end
+  end
+
+  def handle_info(:tell_visits, state) do
+    Loopyard.broadcast(@visits, {:ports, :visited})
+    {:noreply, put_in(state.visits.told, true)}
   end
 
   def handle_info(_other, state), do: {:noreply, state}
@@ -479,6 +539,9 @@ defmodule Loopyard.Ports do
           )
 
         ready(entry)
+
+        # A number given to something else starts with no requests.
+        state = if listen == mine, do: state, else: forget_visits(state, listen)
         put_in(state.ports[key], entry)
     end
   end
@@ -581,6 +644,10 @@ defmodule Loopyard.Ports do
     |> Enum.reject(&MapSet.member?(known, elem(&1, 0)))
     |> Enum.reduce(state, &drop(&2, &1))
   end
+
+  defp forget_visits(state, listen), do: update_in(state.visits.at, &Map.delete(&1, listen))
+
+  defp stretch, do: div(System.os_time(:second), @stretch)
 
   defp changed(state) do
     Loopyard.broadcast(@topic, {:ports, :changed})

@@ -1081,6 +1081,14 @@ html.app .panel-popover.pop-page::backdrop { background: rgb(0 0 0 / 0.2); }
 @container listing (min-width: 32rem) {
   .listing-item { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
+/* A row's one button stands at its end, level with the name: the name
+   makes way for it on a phone, every column does on a wide screen. */
+.listing-act { top: calc(var(--space-major) - var(--space-minor) / 2); }
+.listing-acts .listing-name { padding-right: 2.75rem; }
+@container listing (min-width: 52rem) {
+  .listing-acts :is(.listing-head, .listing-item) { padding-right: 2.75rem; }
+  .listing-acts .listing-name { padding-right: 0; }
+}
 /* Leave room for the name, up to five readings and the gaps between. */
 @container listing (min-width: 52rem) {
   .listing-head, .listing-item {

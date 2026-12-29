@@ -105,6 +105,8 @@ defmodule Loopyard.Ports.Door do
         # An upgrade (a WebSocket) is checked once: what follows on the
         # connection is not requests, and carries no cookies.
         header(request, "upgrade") != nil ->
+          count(who, here)
+
           carried(visitor, forward, [rewrite(request), rest], fn near ->
             # Checked once, so it ends when what let it in ends.
             until_let_out(who, here.listen)
@@ -121,6 +123,7 @@ defmodule Loopyard.Ports.Door do
           case body_length(request) do
             {:ok, length} ->
               body = binary_part(rest, 0, min(length, byte_size(rest)))
+              count(who, here)
 
               carried(visitor, forward, [rewrite(request), body], fn near ->
                 one(visitor, {:tcp, near}, length - byte_size(body))
@@ -136,6 +139,10 @@ defmodule Loopyard.Ports.Door do
       _ -> close(visitor)
     end
   end
+
+  # Loopyard asking whether the port answers is nobody using it.
+  defp count(:probe, _here), do: :ok
+  defp count(_who, here), do: Loopyard.Ports.visited(here.listen)
 
   # The request goes on once `forward` has carried the far end to the
   # port; when it could not, the visitor is told why instead.

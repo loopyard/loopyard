@@ -47,6 +47,7 @@ defmodule LoopyardWeb do
       import LoopyardWeb.UI.Panel
       import LoopyardWeb.UI.Graph
       import LoopyardWeb.UI.Listing
+      import LoopyardWeb.UI.PortMenu
       alias Phoenix.LiveView.JS
       alias LoopyardWeb.Flow
       unquote(verified_routes())
