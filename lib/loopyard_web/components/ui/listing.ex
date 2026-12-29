@@ -55,7 +55,11 @@ defmodule LoopyardWeb.UI.Listing do
   @doc "The list: its headings on a wide screen, then its rows."
   def listing(assigns) do
     ~H"""
-    <ul id={@id} class={["listing px-mid", @acts && "listing-acts", @class]} style={"--listing-cols: #{length(@cols)}"}>
+    <ul
+      id={@id}
+      class={["listing px-mid", @acts && "listing-acts", @class]}
+      style={"--listing-cols: #{length(@cols)}"}
+    >
       <li
         class={["listing-head pb-near text-meta font-medium", quiet_class()]}
         aria-hidden="true"

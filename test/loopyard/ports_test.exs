@@ -105,6 +105,9 @@ defmodule Loopyard.PortsTest do
     # Gone before a word of an answer: told so, then closed.
     assert {:ok, "HTTP/1.1 502" <> _} = :gen_tcp.recv(client, 0, 5_000)
     assert {:error, :closed} = :gen_tcp.recv(client, 0, 5_000)
+
+    # Both were Loopyard's own look, which is nobody using the port.
+    refute Map.has_key?(Ports.visits(), entry.listen)
   end
 
   test "a dev server that does not answer, or is not there, is said so rather than left hanging",
@@ -152,11 +155,20 @@ defmodule Loopyard.PortsTest do
     assert answer =~ "Nothing answered"
   end
 
+  test "a server from before requests were counted starts counting, and can go back" do
+    before = %{ports: %{}, removed: MapSet.new()}
+    {:ok, now} = Ports.code_change(1, before, nil)
+    assert {:noreply, now} = Ports.handle_cast({:visited, 4100}, now)
+    assert {:reply, %{4100 => bars}, now} = Ports.handle_call(:visits, self(), now)
+    assert List.last(bars) == 1
+    assert {:ok, ^before} = Ports.code_change({:down, 1}, now, before)
+  end
+
   test "a port lets in only a signed-in device, and the dev server never sees Loopyard's session",
        %{proc: proc} do
     {listener, port} = echo_server()
     assert {:ok, _} = register(proc, port, "web")
-    [entry] = Ports.list()
+    [%{listen: listen} = entry] = Ports.list()
 
     ask = fn headers ->
       {:ok, client} =
@@ -184,6 +196,9 @@ defmodule Loopyard.PortsTest do
     assert {:ok, answer} = :gen_tcp.recv(client, 0, 5_000)
     assert answer =~ "HTTP/1.1 404"
     assert {:error, :timeout} = :gen_tcp.accept(listener, 300)
+
+    # Turned away at the door is not a visit.
+    refute Map.has_key?(Ports.visits(), entry.listen)
 
     # A signed-in browser: let through, with Loopyard's cookie taken off and
     # the dev server's own left alone.
@@ -244,6 +259,10 @@ defmodule Loopyard.PortsTest do
       )
 
     assert {:ok, "HTTP/1.1 411" <> _} = :gen_tcp.recv(client, 0, 5_000)
+
+    # The two that reached the dev server are its activity, counted now.
+    assert %{^listen => bars} = Ports.visits()
+    assert length(bars) == 30 and Enum.sum(bars) == 2
 
     # A device that has been removed: its cookie stops working here too.
     {_person, device, secret} =

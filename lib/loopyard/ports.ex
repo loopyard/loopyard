@@ -46,9 +46,9 @@ defmodule Loopyard.Ports do
   def start_link(_opts), do: GenServer.start_link(__MODULE__, nil, name: __MODULE__)
   def subscribe, do: Loopyard.subscribe(@topic)
 
-  # Requests are counted in stretches of five minutes, for the last hour.
-  @stretch 5 * 60
-  @stretches 12
+  # Requests are counted in stretches of two minutes, for the last hour.
+  @stretch 2 * 60
+  @stretches 30
   @visits "ports:visits"
 
   @doc """
@@ -65,8 +65,8 @@ defmodule Loopyard.Ports do
   def visited(listen), do: GenServer.cast(__MODULE__, {:visited, listen})
 
   @doc """
-  The requests each port had in the last hour, by its number: twelve counts
-  of five minutes each, oldest first, the last one the five minutes going
+  The requests each port had in the last hour, by its number: thirty counts
+  of two minutes each, oldest first, the last one the two minutes going
   now. A port with none is not in it. Counted since Loopyard started.
   """
   def visits, do: GenServer.call(__MODULE__, :visits)
@@ -348,8 +348,7 @@ defmodule Loopyard.Ports do
         # Its number is not kept for it either: registered again, it is
         # given one as a new port is.
         forget(kept_key(machine, entry.agent_id, port))
-        {_, state} = pop_in(state.visits.at[listen])
-        {:reply, :ok, changed(state)}
+        {:reply, :ok, changed(forget_visits(state, listen))}
 
       nil ->
         {:reply, :ok, state}
@@ -540,6 +539,9 @@ defmodule Loopyard.Ports do
           )
 
         ready(entry)
+
+        # A number given to something else starts with no requests.
+        state = if listen == mine, do: state, else: forget_visits(state, listen)
         put_in(state.ports[key], entry)
     end
   end
@@ -642,6 +644,8 @@ defmodule Loopyard.Ports do
     |> Enum.reject(&MapSet.member?(known, elem(&1, 0)))
     |> Enum.reduce(state, &drop(&2, &1))
   end
+
+  defp forget_visits(state, listen), do: update_in(state.visits.at, &Map.delete(&1, listen))
 
   defp stretch, do: div(System.os_time(:second), @stretch)
 

@@ -732,8 +732,22 @@ defmodule LoopyardWeb.PagesTest do
     [%{listen: listen}] = Loopyard.Ports.list()
     html = render(view)
     refute html =~ "An agent registers a dev server it starts"
-    # Its name opens the port's own page.
-    assert has_element?(view, ~s|#port-#{listen} a[href="/ports/#{listen}"]|)
+    # Its name opens it; its own page is in the menu at the row's end.
+    assert has_element?(
+             view,
+             ~s|#port-#{listen}-open[target="_blank"][href^="https://www.example.com:#{listen}/.loopyard/open?ticket="]|,
+             "Rails app"
+           )
+
+    assert has_element?(view, ~s|#port-#{listen} button[popovertarget="port-#{listen}-pop"]|)
+    assert has_element?(view, ~s|#port-#{listen}-pop a[href="/ports/#{listen}"]|, "About this")
+
+    # How busy it is, from requests people made and nothing else.
+    assert has_element?(view, "#port-#{listen}", "Quiet")
+    Loopyard.Ports.visited(listen)
+    eventually(fn -> has_element?(view, "#port-#{listen}", "1 request") end, "the request shown")
+    Loopyard.Ports.visited(listen)
+    eventually(fn -> has_element?(view, "#port-#{listen}", "2 requests") end, "the next one")
 
     assert has_element?(view, ~s|#port-#{listen} a[href="/agents/#{agent.id}"]|, "shop")
     assert has_element?(view, ~s|#port-#{listen} a[href="/machines/#{ctx.machine.id}"]|)
@@ -754,7 +768,7 @@ defmodule LoopyardWeb.PagesTest do
       Regex.run(
         ~r/href="([^"]+)"/,
         view
-        |> element(~s|#port-#{listen}-browser-open[data-shell="external"]|, "Open in browser")
+        |> element(~s|#port-#{listen}-pop-browser[data-shell="external"]|, "Open in browser")
         |> render()
       )
 
@@ -763,7 +777,7 @@ defmodule LoopyardWeb.PagesTest do
     [_, copy] =
       Regex.run(
         ~r/data-text="([^"]+)"/,
-        view |> element(~s|#port-#{listen}-browser-copy|) |> render()
+        view |> element(~s|#port-#{listen}-pop-copy|) |> render()
       )
 
     assert copy =~ "https://www.example.com:#{listen}/.loopyard/open?ticket="
@@ -877,7 +891,7 @@ defmodule LoopyardWeb.PagesTest do
     {:ok, machine, _html} = live(conn, "/machines/#{ctx.machine.id}")
     assert has_element?(machine, "#to-ports", "1 open")
     {:ok, its_ports, _html} = live(conn, "/machines/#{ctx.machine.id}/ports")
-    assert has_element?(its_ports, ~s|#port-#{listen} a[href="/ports/#{listen}"]|, "Rails app")
+    assert has_element?(its_ports, "#port-#{listen}-open", "Rails app")
     # A list in the column, not a grey box of buttons and sentences.
     refute render(element(page, "#side-ports")) =~ LoopyardWeb.UI.Look.box_class()
 

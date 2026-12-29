@@ -148,6 +148,7 @@ defmodule LoopyardWeb.PortsLive do
           :for={port <- @ports}
           port={port}
           visits={@visits[port.listen]}
+          busiest={busiest(@visits, @ports)}
           host={@host}
           agent={@agents[port.agent_id]}
           status={@statuses[port.agent_id] || %{}}
@@ -208,7 +209,8 @@ defmodule LoopyardWeb.PortsLive do
   end
 
   attr :port, :map, required: true
-  attr :visits, :list, default: nil, doc: "requests in the last hour, twelve counts; nil for none"
+  attr :visits, :list, default: nil, doc: "requests in the last hour, thirty counts; nil for none"
+  attr :busiest, :integer, required: true, doc: "the tallest bar of the whole list"
   attr :host, :string, required: true
   attr :agent, :map, default: nil
   attr :status, :map, required: true
@@ -278,7 +280,7 @@ defmodule LoopyardWeb.PortsLive do
         <.port_menu id={@menu} port={@port} host={@host} person={@person} tick={@tick} />
       </:act>
       <:cell label="Last hour">
-        <.busy visits={@visits} />
+        <.busy visits={@visits} busiest={@busiest} />
       </:cell>
       <:cell label="Agent" blank={!@agent}>
         <.listing_link :if={@agent} navigate={~p"/agents/#{@agent.id}"} block>
@@ -300,17 +302,24 @@ defmodule LoopyardWeb.PortsLive do
     """
   end
 
-  attr :visits, :list, required: true
+  # The most any port listed had in one stretch: every graph is drawn against
+  # it, so a busy port stands over a quiet one.
+  defp busiest(visits, ports) do
+    ports |> Enum.flat_map(&Map.get(visits, &1.listen, [])) |> Enum.max(fn -> 0 end)
+  end
 
-  # How busy a port was: a bar for each five minutes of the hour, against
-  # its own busiest, in colour while something is asking it for pages.
+  attr :visits, :list, required: true
+  attr :busiest, :integer, required: true
+
+  # How busy a port was: a bar for each two minutes of the hour, in colour
+  # while something is asking it for pages.
   defp busy(assigns) do
-    visits = assigns.visits || List.duplicate(0, 12)
-    top = Enum.max(visits)
+    visits = assigns.visits || List.duplicate(0, 30)
 
     assigns =
       assign(assigns,
-        bars: Enum.map(visits, &if(top > 0, do: &1 / top, else: 0)),
+        # The root, so one request beside a page of a hundred is still seen.
+        bars: Enum.map(visits, &if(&1 > 0, do: :math.sqrt(&1 / assigns.busiest), else: 0)),
         total: Enum.sum(visits),
         now: visits |> Enum.take(-2) |> Enum.any?(&(&1 > 0))
       )

@@ -149,6 +149,12 @@ defmodule LoopyardWeb.ScreenPageTest do
     {:ok, view, _} = live(member, "/ports")
     refute has_element?(view, "#screen-#{ctx.mac.id}")
 
+    # Screen Sharing off on that Mac is not an open port: its own page says so.
+    attach(ctx, %{"shell" => "available", "screen" => "off"})
+    {:ok, view, _} = live(ctx.conn, "/ports")
+    refute has_element?(view, "#screen-#{ctx.mac.id}")
+    attach(ctx, %{"shell" => "available", "screen" => "available"})
+
     :ok = Machines.set_screen(ctx.mac.id, false, owner())
     {:ok, view, _} = live(ctx.conn, "/ports")
     refute has_element?(view, "#screen-#{ctx.mac.id}")
