@@ -1,8 +1,15 @@
 # Loopyard 2
 
-One place to run and talk to several Claude Code agents, on several Claude
-accounts, from a phone or a desktop browser. When an account runs low, an agent
-is moved to another and carries on in the same conversation.
+Loopyard turns the computers you have into one machine for coding agents. Its
+nodes pool their CPU and memory, and any of them can sleep, drop off or never
+come back: that is expected, and the rest carry on. (The exception, for now, is
+the one running the server.) Sign in to Claude and Codex once, for all of them,
+and talk to your agents from a phone or a browser. When an account runs low, an
+agent moves to another and carries on in the same conversation.
+
+The nodes talk over [Tether](https://github.com/loopyard/tether), which is built
+for links that fail: what was asked of a node was answered, was never sent, or
+is unknown, and Loopyard is written for all three.
 
 Everything about it is in [docs/loopyard-v2.md](docs/loopyard-v2.md): what it
 is for, how it is built, what has been measured, what is not done, and how to
