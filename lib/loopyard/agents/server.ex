@@ -3915,9 +3915,6 @@ defmodule Loopyard.Agents.Server do
 
   defp step_label(_id, label, _plan), do: label
 
-  defp step_detail("finish", _move, _plan, :live),
-    do: "The agent is coming to a stopping place and noting where it is."
-
   defp step_detail("finish", _move, _plan, :skipped), do: "It was not working."
   defp step_detail("stop", %{was_running: false}, _plan, _state), do: "Nothing was running."
 

@@ -1729,14 +1729,16 @@ defmodule Loopyard.Moves do
 
   # What was read and sent of every part so far, this one too: the figures
   # a page shows. Kept by part, so that one begun again after a link
-  # dropped is not counted twice, nor from the start.
+  # dropped is not counted twice, nor from the start. What the old machine
+  # says of its reading comes behind what it sends, seconds later on a slow
+  # link: what is there was read.
   defp whole(s) do
     n = s.about["unit"]
     was = Process.get({:part, n}, %{"read" => 0, "files" => 0, "sent" => 0})
 
     Process.put({:part, n}, %{
-      "read" => max(was["read"], s.pack["bytes"]),
-      "files" => max(was["files"], s.pack["files"]),
+      "read" => Enum.max([was["read"], s.pack["bytes"], s.unpack["bytes"]]),
+      "files" => Enum.max([was["files"], s.pack["files"], s.unpack["files"]]),
       "sent" => s.send["bytes"]
     })
 

@@ -267,7 +267,13 @@ defmodule LoopyardWeb.MoveParts do
   @doc "A stretch of time in words: `4 s`, `2 min 5 s`."
   def span(ms) when ms < 1_000, do: "under 1 s"
   def span(ms) when ms < 60_000, do: "#{div(ms, 1000)} s"
-  def span(ms), do: "#{div(ms, 60_000)} min #{rem(div(ms, 1000), 60)} s"
+
+  def span(ms) do
+    case rem(div(ms, 1000), 60) do
+      0 -> "#{div(ms, 60_000)} min"
+      s -> "#{div(ms, 60_000)} min #{s} s"
+    end
+  end
 
   attr :checks, :list, required: true, doc: "`Loopyard.Moves.plan/3`'s `\"checks\"`"
   attr :id, :string, default: "move-checks"

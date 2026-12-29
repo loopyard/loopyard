@@ -124,6 +124,12 @@ defmodule Loopyard.MovesCutTest do
       # its way then is sent twice, and no more than that: a stream's window
       # (4 MB), and what the connections hold.
       assert sent(seen)[1] in 16_000_000..22_000_000
+      # Never more there than was read, and never more than all of it.
+      for {:progress, %{"whole" => whole, "all" => all}} <- seen do
+        assert whole["read"] >= all["bytes"] and whole["files"] >= all["files"]
+        assert all["bytes"] <= all["of"]
+      end
+
       assert Moves.left(ctx.agent.id) == nil
       Moves.settle(ctx.new.id, plan["id"])
       nothing_left(ctx)
