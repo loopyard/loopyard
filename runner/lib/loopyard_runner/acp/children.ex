@@ -73,12 +73,18 @@ defmodule LoopyardRunner.Acp.Children do
 
       state["state"] == "running" and is_nil(child.key) ->
         key = "acp_" <> Base.url_encode64(:crypto.strong_rand_bytes(15), padding: false)
-        child = %{child | parent: parent, key: key, stream: %Translate{session: key, ready: true}}
+
+        child = %{
+          child
+          | parent: parent,
+            key: key,
+            stream: %Translate{harness: t.harness, session: key, ready: true}
+        }
 
         input = %{
-          "description" => child.title || child.description || "Codex",
+          "description" => child.title || child.description || t.harness.name,
           "prompt" => child.description,
-          "subagent_type" => "Codex"
+          "subagent_type" => t.harness.name
         }
 
         head = %{

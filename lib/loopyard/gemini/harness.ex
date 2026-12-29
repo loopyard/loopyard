@@ -1,6 +1,7 @@
 defmodule Loopyard.Gemini.Harness do
   @behaviour Loopyard.Inference.Harness
-  alias Loopyard.Inference.Harness
+  alias Loopyard.Inference.{Commands, Delivery, Harness}
+  alias Loopyard.Inference.IntegrationHealth.{Images, Tools}
 
   @impl true
   def registration do
@@ -22,10 +23,13 @@ defmodule Loopyard.Gemini.Harness do
         maker: "Google",
         launch: Loopyard.Gemini,
         install: "gemini",
-        checks: [Loopyard.Inference.IntegrationHealth.Tools]
+        checks: [Tools, Images]
       },
       [
         Harness.catalog(Loopyard.Gemini.Catalog),
+        Harness.tasks(Loopyard.Gemini.Tasks),
+        Harness.commands(Commands.Advertised),
+        Harness.steering(Delivery.Acknowledged),
         Harness.questions(),
         Harness.agent_messages(),
         Harness.plans(Loopyard.Inference.Plans.Checklist),

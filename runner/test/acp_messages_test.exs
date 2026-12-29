@@ -18,7 +18,7 @@ defmodule LoopyardRunner.Acp.MessagesTest do
   end
 
   test "one turn can send commentary and an answer with no tool call between them" do
-    t = %Translate{session: "root"}
+    t = %Translate{harness: LoopyardRunner.Acp.Codex.harness(), session: "root"}
     {t, [{:loopyard, %{"api_message_id" => first}}]} = chunk(t, "update", "I’ll use ")
     {t, [{:loopyard, %{"api_message_id" => ^first}}]} = chunk(t, "update", "lowercase.")
     {t, frames} = chunk(t, "answer", "gr")
@@ -30,7 +30,7 @@ defmodule LoopyardRunner.Acp.MessagesTest do
   end
 
   test "anonymous fragments keep their order around a thought and an empty chunk" do
-    t = %Translate{session: "child"}
+    t = %Translate{harness: LoopyardRunner.Acp.Codex.harness(), session: "child"}
     {t, first} = chunk(t, nil, "Caf")
     {t, next} = chunk(t, nil, "é")
     {t, thinking} = chunk(t, nil, "Considering", "agent_thought_chunk")

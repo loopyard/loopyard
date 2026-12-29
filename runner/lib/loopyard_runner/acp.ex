@@ -8,12 +8,13 @@ defmodule LoopyardRunner.Acp do
   The runner starts this where it would start Claude Code. It starts the
   agent named after `--`, and from then on stdin and stdout are Loopyard's
   stream-json and the agent's are ACP; `LoopyardRunner.Acp.Translate` turns
-  each into the other. What the agent writes to stderr goes to this
+  each into the other, and `LoopyardRunner.Acp.Harness` says what each kind
+  of agent does in its own way. What the agent writes to stderr goes to this
   program's stderr, which the runner keeps. When the agent ends, this ends
   with its status.
   """
 
-  alias LoopyardRunner.Acp.Translate
+  alias LoopyardRunner.Acp.{Harness, Translate}
 
   @flags [
     resume: :string,
@@ -37,22 +38,14 @@ defmodule LoopyardRunner.Acp do
          _ = opts[:home] && Application.put_env(:loopyard_runner, :state_dir, opts[:home]),
          {:ok, exe} <- find(cmd, opts[:agent_version]),
          {:ok, mcp} <- mcp(opts[:mcp]),
-         {:ok, env} <- codex_home(opts),
-         {:ok, env, cmd_args} <- antigravity(opts, env, cmd_args) do
+         opts = Map.new(opts),
+         {:ok, mcp, env, given} <- Harness.for(opts).launch.configure(opts, mcp) do
       env = env ++ for({k, v} <- LoopyardRunner.Tools.run_env(cmd), do: {~c"#{k}", ~c"#{v}"})
 
       # The folder is said: started through `mix runner`, this program runs
       # in the checkout, not where the agent works.
-      {mcp, env} =
-        if opts[:codex_account] do
-          LoopyardRunner.Acp.CodexApprovals.configure(mcp, env, System.get_env("CODEX_CONFIG"))
-        else
-          {mcp, env}
-        end
-
       cwd = opts[:cwd] || File.cwd!()
-      opts = opts |> Map.new() |> Map.put(:mcp, mcp) |> Map.put(:cwd, cwd)
-      run(exe, cmd_args, env, opts)
+      run(exe, given ++ cmd_args, env, Map.merge(opts, %{mcp: mcp, cwd: cwd}))
     else
       # The agent could not be had here (not there, and not fetched): not
       # something the version did (`LoopyardRunner.Tools.unavailable/0`).
@@ -124,69 +117,6 @@ defmodule LoopyardRunner.Acp do
     end
   end
 
-  @doc """
-  The Codex home of an account on this machine (`--codex-account`), under
-  the runner's folder: made private, and given the account's sign-in from
-  `LOOPYARD_CODEX_AUTH` unless the one already there is the same sign-in
-  and as fresh (Codex refreshes it in place). Answers the environment for
-  the agent: `CODEX_HOME` set, the sign-in itself taken out.
-  """
-  def codex_home(opts) do
-    auth = System.get_env("LOOPYARD_CODEX_AUTH")
-    unset = [{~c"LOOPYARD_CODEX_AUTH", false}]
-
-    case opts[:codex_account] do
-      nil ->
-        {:ok, unset}
-
-      account ->
-        if account =~ ~r/\A[A-Za-z0-9_-]+\z/ do
-          home = Path.join([opts[:home] || LoopyardRunner.state_dir(), "codex", account])
-          File.mkdir_p!(home)
-          File.chmod!(home, 0o700)
-          if auth, do: keep_auth(Path.join(home, "auth.json"), auth)
-          {:ok, [{~c"CODEX_HOME", String.to_charlist(home)} | unset]}
-        else
-          {:error, "--codex-account takes an account id"}
-        end
-    end
-  end
-
-  defp antigravity(opts, env, args) do
-    case opts[:antigravity_account] do
-      nil ->
-        {:ok, env, args}
-
-      account ->
-        home = opts[:home] || LoopyardRunner.state_dir()
-
-        with {:ok, more, given} <- LoopyardRunner.Acp.Antigravity.configure(account, home),
-             do: {:ok, env ++ more, given ++ args}
-    end
-  end
-
-  defp keep_auth(file, given) do
-    here =
-      with {:ok, text} <- File.read(file), {:ok, m} <- JSON.decode(text), do: m, else: (_ -> nil)
-
-    new = with {:ok, m} <- JSON.decode(given), do: m, else: (_ -> nil)
-
-    unless fresher?(here, new) do
-      File.write!(file, given)
-      File.chmod!(file, 0o600)
-    end
-  end
-
-  # The file here is the same ChatGPT sign-in, refreshed since the one given.
-  defp fresher?(%{"tokens" => %{"account_id" => a}, "last_refresh" => here}, %{
-         "tokens" => %{"account_id" => a},
-         "last_refresh" => given
-       })
-       when is_binary(here) and is_binary(given),
-       do: here >= given
-
-  defp fresher?(_, _), do: false
-
   defp run(exe, args, env, opts) do
     port =
       Port.open({:spawn_executable, String.to_charlist(exe)}, [
@@ -246,6 +176,9 @@ defmodule LoopyardRunner.Acp do
       {:steering_timeout, id} ->
         loop(port, step(port, t, &Translate.steering_timeout(&1, id)), partial)
 
+      {:quiet, ref} ->
+        loop(port, step(port, t, &Translate.quiet(&1, ref)), partial)
+
       {^port, {:exit_status, status}} ->
         status
 
@@ -270,6 +203,9 @@ defmodule LoopyardRunner.Acp do
         content = LoopyardRunner.Acp.Image.content(path, t.opts.cwd)
         result = Translate.image_result(id, content)
         IO.write(:stdio, JSON.encode!(Map.put(result, "parent_tool_use_id", parent)) <> "\n")
+
+      {:quiet, ms, ref} ->
+        Process.send_after(self(), {:quiet, ref}, ms)
 
       {:agent, m} ->
         if m["method"] == "_session/steering",

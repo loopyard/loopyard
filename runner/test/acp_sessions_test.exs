@@ -2,7 +2,8 @@ defmodule LoopyardRunner.Acp.SessionsTest do
   use ExUnit.Case, async: true
   alias LoopyardRunner.Acp.Translate
 
-  defp root, do: %Translate{ready: true, session: "root"}
+  defp root,
+    do: %Translate{harness: LoopyardRunner.Acp.Codex.harness(), ready: true, session: "root"}
 
   defp update(t, sid, u),
     do:
@@ -121,7 +122,16 @@ defmodule LoopyardRunner.Acp.SessionsTest do
       ]
     }
 
-    {t, []} = update(%Translate{calls: %{1 => :session}, opts: %{cwd: "/tmp"}}, "root", commands)
+    {t, []} =
+      update(
+        %Translate{
+          harness: LoopyardRunner.Acp.Codex.harness(),
+          calls: %{1 => :session},
+          opts: %{cwd: "/tmp"}
+        },
+        "root",
+        commands
+      )
 
     {t, [{:loopyard, _}, {:loopyard, frame}]} =
       Translate.from_agent(t, %{"id" => 1, "result" => %{"sessionId" => "root"}})

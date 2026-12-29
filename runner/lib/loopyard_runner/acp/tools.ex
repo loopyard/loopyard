@@ -1,10 +1,12 @@
 defmodule LoopyardRunner.Acp.Tools do
   @moduledoc "Tool identity, incremental output, image delivery and completion."
+  alias LoopyardRunner.Acp.Harness
+
   def start(t, id, call) do
     tool = %{raw: call, title: call["title"], out: [], done: false}
     t = %{t | tools: Map.put(t.tools, id, tool)}
     {t, done} = maybe_done(t, id, call)
-    {t, [{:loopyard, tool_use(id, call)}] ++ done}
+    {t, [{:loopyard, tool_use(t, id, call)}] ++ done}
   end
 
   def update(t, %{"sessionUpdate" => "tool_call_update", "toolCallId" => id} = u) do
@@ -23,7 +25,7 @@ defmodule LoopyardRunner.Acp.Tools do
         # A step whose input arrives after it began (an edit's diff) is said again.
         again =
           if Map.has_key?(u, "rawInput") or diff?(u["content"]),
-            do: [{:loopyard, tool_use(id, raw)}],
+            do: [{:loopyard, tool_use(t, id, raw)}],
             else: []
 
         t = %{t | tools: Map.put(t.tools, id, %{tool | raw: raw, out: out})}
@@ -42,7 +44,7 @@ defmodule LoopyardRunner.Acp.Tools do
         # A generation can include megabytes of PNG data twice. Keep only
         # the completion marker once the result has been emitted.
         done = %{tool | done: true, raw: %{}, out: []}
-        {%{t | tools: Map.put(t.tools, id, done)}, [completed(id, tool, status)]}
+        {%{t | tools: Map.put(t.tools, id, done)}, [completed(t, id, tool, status)]}
 
       _ ->
         {t, []}
@@ -51,47 +53,22 @@ defmodule LoopyardRunner.Acp.Tools do
 
   defp maybe_done(t, _id, _u), do: {t, []}
 
-  # The resource link and location must agree with the native image tool.
-  # Ordinary reads, failed calls and third-party resource links stay text.
-  defp completed(
-         id,
-         %{
-           raw: %{
-             "name" => "view_image",
-             "kind" => "read",
-             "rawInput" => %{"path" => path},
-             "locations" => [%{"path" => path}],
-             "content" => [
-               %{"type" => "content", "content" => %{"type" => "resource_link", "uri" => path}}
-             ]
-           }
-         },
-         "completed"
-       )
-       when is_binary(path) and path != "", do: {:view_image, id, path, nil}
-
-  # Never guess a file from incomplete metadata or report silent success.
-  defp completed(id, %{raw: %{"name" => "view_image"}}, "completed"),
-    do: {:loopyard, image_result(id, "Image preview unavailable.")}
-
-  defp completed(
-         id,
-         %{raw: %{"kind" => "other", "title" => "Image generation"} = raw} = tool,
-         "completed"
-       ) do
-    {:loopyard, image_result(id, LoopyardRunner.Acp.Image.generated(raw, output(tool)))}
+  defp completed(t, id, tool, status) do
+    with :pass <- Harness.first(t, :result, [id, tool, status]),
+         do: {:loopyard, user_result(id, output(tool), status == "failed")}
   end
 
-  defp completed(id, tool, status),
-    do: {:loopyard, user_result(id, output(tool), status == "failed")}
-
-  # Steps still open when the turn ends (it was stopped) end with it.
+  # Steps still open when the turn ends (it was stopped) end with it, but
+  # for one its harness knows to outlive it.
   def settle(t) do
+    {kept, over} =
+      Map.split_with(t.tools, fn {_, tool} -> tool[:outlives] == true and not tool.done end)
+
     out =
-      for {id, %{done: false} = tool} <- t.tools,
+      for {id, %{done: false} = tool} <- over,
           do: {:loopyard, user_result(id, blank_or(output(tool), "Stopped."), true)}
 
-    {%{t | tools: %{}}, out}
+    {%{t | tools: kept}, out}
   end
 
   @doc false
@@ -115,8 +92,8 @@ defmodule LoopyardRunner.Acp.Tools do
     put_in(result, ["message", "content", Access.at(0), "integration"], "image")
   end
 
-  defp tool_use(id, call) do
-    {name, input} = tool_shape(call)
+  defp tool_use(t, id, call) do
+    {name, input} = shape(t, call)
 
     %{
       "type" => "assistant",
@@ -134,7 +111,11 @@ defmodule LoopyardRunner.Acp.Tools do
   same step of Claude's is: a command as Bash, a change to a file as Edit,
   and so on. Anything else keeps the agent's own title.
   """
-  def tool_shape(call) do
+  def shape(t, call) do
+    with :pass <- Harness.first(t, :shape, [call]), do: ordinary(call)
+  end
+
+  defp ordinary(call) do
     raw = if is_map(call["rawInput"]), do: call["rawInput"], else: %{}
     path = first_path(call)
 
@@ -142,7 +123,7 @@ defmodule LoopyardRunner.Acp.Tools do
       "execute" ->
         {"Bash",
          %{
-           "command" => command(raw["command"] || raw["CommandLine"]) || call["title"],
+           "command" => command(raw["command"]) || call["title"],
            "description" => call["title"]
          }}
 
@@ -186,11 +167,8 @@ defmodule LoopyardRunner.Acp.Tools do
 
   defp diff?(content), do: diff(content) != nil
 
-  # The agent's review of its own step before it runs: not a step of its own.
-  def hidden?(%{"kind" => "think", "toolCallId" => "guardian_assessment:" <> _}), do: true
-  def hidden?(_), do: false
-
-  defp output(tool) do
+  @doc false
+  def output(tool) do
     terminal = IO.iodata_to_binary(tool.out)
 
     content =

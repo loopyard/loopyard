@@ -1,6 +1,5 @@
 defmodule LoopyardRunner.Acp.Settings do
   @moduledoc "Project ACP's current configuration into the session. Snapshots may remove options."
-  alias LoopyardRunner.Acp.Antigravity
   @selects ~w(fast-mode mode collaboration_mode)
 
   def open(t, result) do
@@ -94,9 +93,7 @@ defmodule LoopyardRunner.Acp.Settings do
   end
 
   def configured(t, options) when is_list(options) do
-    options =
-      if Antigravity.on?(t), do: Antigravity.options(options), else: options
-
+    options = t.harness.options.read(options)
     config = Map.new(for %{"id" => id, "currentValue" => v} <- options, do: {id, v})
 
     models =

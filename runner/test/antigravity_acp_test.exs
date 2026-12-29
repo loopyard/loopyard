@@ -161,10 +161,11 @@ defmodule LoopyardRunner.AntigravityAcpTest do
   test "each account has a private folder, and only an id names one" do
     dir = Path.join(System.tmp_dir!(), "agy-#{System.unique_integer([:positive])}")
     on_exit(fn -> File.rm_rf!(dir) end)
-    assert {:ok, env, ["acp" | args]} = Antigravity.configure("a1", dir)
+    opts = %{home: dir, antigravity_account: "a1"}
+    assert {:ok, [], env, ["acp" | args]} = Antigravity.Launch.configure(opts, [])
     assert {~c"AGY_CLI_DISABLE_AUTO_UPDATE", ~c"1"} in env
     home = List.last(args)
     assert Bitwise.band(File.stat!(home).mode, 0o777) == 0o700
-    assert {:error, _} = Antigravity.configure("../a1", dir)
+    assert {:error, _} = Antigravity.Launch.configure(%{opts | antigravity_account: "../a1"}, [])
   end
 end

@@ -14,16 +14,17 @@ defmodule LoopyardRunner.Acp.Translate do
   `start/1` gives the first state and the lines for the agent;
   `from_loopyard/2` and `from_agent/2` take one decoded message and answer
   `{state, out}`, where `out` is a list of `{:loopyard, map}`,
-  `{:view_image, tool_id, path, parent}`, `{:agent, map}` and `{:exit, status, why}`.
+  `{:view_image, tool_id, path, parent}`, `{:agent, map}`, `{:quiet, ms, ref}`
+  (say `quiet/2` with it after that long) and `{:exit, status, why}`.
 
-  The shapes were taken from `@agentclientprotocol/codex-acp` 2.16.0 driving
-  Codex (test/fixtures/acp); what an agent sends that is not understood here
-  is let go.
+  This keeps the session: its order, its turns and its requests. What an
+  agent does in its own way is asked of its parts (`LoopyardRunner.Acp.Harness`),
+  and never which agent it is. What is not understood is let go.
   """
 
   alias LoopyardRunner.Acp.{
-    Antigravity,
     Children,
+    Harness,
     Messages,
     Form,
     Steering,
@@ -37,7 +38,8 @@ defmodule LoopyardRunner.Acp.Translate do
 
   alias LoopyardRunner.Acp.Checkpoint
 
-  defstruct fork: false,
+  defstruct harness: nil,
+            fork: false,
             cursor: nil,
             children: %{},
             opts: %{},
@@ -69,8 +71,12 @@ defmodule LoopyardRunner.Acp.Translate do
             models: [],
             usage: nil,
             # What the agent said went wrong in the turn going now, when it says
-            # so in its text (`Antigravity.failure/1`).
+            # so in its text (`Harness.failures/1`).
             failed: nil,
+            # Tokens of this turn counted under a prompt that is over.
+            carried: nil,
+            # A turn the agent began by itself, while it has one.
+            own: nil,
             # The answer to the opened session, until what was asked for is set.
             opening: nil,
             # The agent's own version, as it said when it started.
@@ -86,7 +92,8 @@ defmodule LoopyardRunner.Acp.Translate do
   @not_signed_in 77
 
   def start(opts) do
-    t = %__MODULE__{opts: Map.new(opts)}
+    opts = Map.new(opts)
+    t = %__MODULE__{opts: opts, harness: Harness.for(opts)}
 
     call(t, "initialize", :initialize, %{
       "protocolVersion" => @protocol,
@@ -110,17 +117,14 @@ defmodule LoopyardRunner.Acp.Translate do
   def from_loopyard(t, %{"type" => "user", "steer_id" => n, "message" => %{"content" => content}})
       when is_integer(n) do
     if t.steering and t.prompting != nil and not t.cancelled do
-      {t, flushed} = Messages.flush(t)
-      params = Steering.params(t.session, prompt_blocks(content))
-      {t, out} = call(t, "_session/steering", {:steer, n}, params)
-      {t, flushed ++ out}
+      t.harness.steering.send(t, n, prompt_blocks(content, t.harness.media))
     else
       {t, [Steering.receipt(n, "deferred")]}
     end
   end
 
   def from_loopyard(t, %{"type" => "user", "message" => %{"content" => content}}) do
-    blocks = prompt_blocks(content)
+    blocks = prompt_blocks(content, t.harness.media)
 
     if t.prompting,
       do: {%{t | queue: t.queue ++ [blocks]}, []},
@@ -139,7 +143,8 @@ defmodule LoopyardRunner.Acp.Translate do
         {t, []}
 
       {{id, {:form, fields}, _}, asks} ->
-        {%{t | asks: asks}, [{:agent, reply(id, Form.answer(response, fields))}]}
+        {%{t | asks: asks},
+         [{:agent, reply(id, Form.answer(response, fields, t.harness.questions))}]}
 
       {{id, options, _}, asks} ->
         outcome = Permission.outcome(response, options)
@@ -151,7 +156,7 @@ defmodule LoopyardRunner.Acp.Translate do
 
   defp prompt(t, blocks) do
     {t, out} =
-      call(%{t | cancelled: false, cursor: nil}, "session/prompt", :prompt, %{
+      call(%{joined(t) | cancelled: false, cursor: nil}, "session/prompt", :prompt, %{
         "sessionId" => t.session,
         "prompt" => blocks
       })
@@ -159,17 +164,34 @@ defmodule LoopyardRunner.Acp.Translate do
     {%{t | prompting: t.next - 1}, out}
   end
 
+  # The agent was in a turn of its own: the person's goes on from it.
+  defp joined(%{own: nil} = t), do: t
+
+  defp joined(%{own: own} = t),
+    do: %{t | own: nil, carried: Usage.add(t.carried, t.harness.tokens.tokens(own.usage))}
+
   # Loopyard's requests to Claude Code, each answered as Claude would.
   defp control(t, rid, %{"subtype" => "initialize"}),
     do: {t, [{:loopyard, success(rid, %{"models" => t.models})}]}
 
   defp control(t, rid, %{"subtype" => "interrupt"}) do
-    out =
-      if t.prompting,
-        do: [{:agent, notify("session/cancel", %{"sessionId" => t.session})}],
-        else: []
+    cancel = {:agent, notify("session/cancel", %{"sessionId" => t.session})}
 
-    {%{t | cancelled: t.prompting != nil, queue: []}, out ++ [{:loopyard, success(rid, %{})}]}
+    {t, out} =
+      cond do
+        t.prompting ->
+          {t, [cancel]}
+
+        # Nothing answers the end of one that no prompt began.
+        t.own ->
+          ref = make_ref()
+          {put_in(t.own.ref, ref), [cancel, {:quiet, 500, ref}]}
+
+        true ->
+          {t, []}
+      end
+
+    {%{t | cancelled: out != [], queue: []}, out ++ [{:loopyard, success(rid, %{})}]}
   end
 
   defp control(t, rid, %{"subtype" => "set_model", "model" => model}) when is_binary(model),
@@ -235,7 +257,7 @@ defmodule LoopyardRunner.Acp.Translate do
     if Map.has_key?(t.config, id) do
       call(t, "session/set_config_option", {:config, rid, id, value, t.revision}, %{
         "sessionId" => t.session,
-        "configId" => if(Antigravity.on?(t), do: Antigravity.wire_id(id), else: id),
+        "configId" => t.harness.options.wire_id(id),
         "value" => value
       })
     else
@@ -249,7 +271,7 @@ defmodule LoopyardRunner.Acp.Translate do
   def from_agent(t, %{"id" => id} = m) when not is_map_key(m, "method") do
     case Map.pop(t.calls, id) do
       {nil, _} -> {t, []}
-      {kind, calls} -> answered(%{t | calls: calls}, kind, m)
+      {kind, calls} -> settled(%{t | calls: calls}, kind, m)
     end
   end
 
@@ -291,7 +313,7 @@ defmodule LoopyardRunner.Acp.Translate do
          ]}
 
       method == "elicitation/create" ->
-        case Form.parse(p) do
+        case Form.parse(p, t.harness.questions) do
           :unsupported ->
             {t, [{:agent, reply(id, %{"action" => "cancel"})}]}
 
@@ -313,7 +335,7 @@ defmodule LoopyardRunner.Acp.Translate do
 
   def from_agent(t, %{"method" => method, "params" => params})
       when method in ["quota/status_update", "_quota/status_update"],
-      do: {t, Usage.limits(params)}
+      do: {t, t.harness.limits.limits(params)}
 
   # A request this client does not serve (files, terminals): refused, so the
   # agent does not wait on it.
@@ -340,7 +362,7 @@ defmodule LoopyardRunner.Acp.Translate do
     options = p["options"]
 
     if Permission.can_ask?(options) do
-      request = Permission.request(Map.merge(known[:raw] || %{}, call), p["_meta"])
+      request = Permission.request(t, Map.merge(known[:raw] || %{}, call), p["_meta"])
       ask_person(t, id, owner, options, request)
     else
       {t, [{:agent, reply(id, %{"outcome" => %{"outcome" => "cancelled"}})}]}
@@ -382,18 +404,42 @@ defmodule LoopyardRunner.Acp.Translate do
     end
   end
 
-  defp answered(t, {:steer, n}, reply), do: {t, [Steering.receipt(n, Steering.outcome(reply))]}
+  @doc """
+  Nothing has come for a while since the agent asked to be told so
+  (`{:quiet, ms, ref}`): the turn it began by itself is over.
+  """
+  def quiet(%{own: %{ref: ref} = own, prompting: nil} = t, ref) when is_reference(ref) do
+    open? = Enum.any?(t.tools, fn {_, tool} -> not tool.done and tool[:outlives] != true end)
+
+    if open? and not t.cancelled,
+      do: {t, []},
+      else: turn_over(%{t | own: nil}, %{"result" => %{"usage" => own.usage}})
+  end
+
+  def quiet(t, _), do: {t, []}
+
+  # A message sent into the turn may be what this answers.
+  defp settled(t, kind, m) do
+    case t.harness.steering.reply(t, kind, m) do
+      {:halt, t, out} ->
+        {t, out}
+
+      {:cont, t, before} ->
+        {t, out} = answered(t, kind, m)
+        {t, before ++ out}
+    end
+  end
 
   defp answered(t, :initialize, %{"result" => result}) do
     t = %{
       t
       | version: get_in(result, ["agentInfo", "version"]),
-        steering: Steering.supported?(result),
-        fork: Checkpoint.supported?(result)
+        steering: t.harness.steering.supported?(result),
+        fork: t.harness.checkpoints.supported?(result)
     }
 
-    if Antigravity.on?(t),
-      do: call(t, "authenticate", :authenticate, %{"methodId" => "gemini-api-key"}),
+    if method = t.harness.sign_in,
+      do: call(t, "authenticate", :authenticate, %{"methodId" => method}),
       else: open_session(t)
   end
 
@@ -416,11 +462,8 @@ defmodule LoopyardRunner.Acp.Translate do
     answered(t, :session, %{"error" => "The fork did not return a new session."})
   end
 
-  defp answered(t, :session, %{"result" => result}) do
-    if Antigravity.on?(t),
-      do: set_first(%{t | opening: result}, Settings.initial_config(t.opts)),
-      else: opened(t, result)
-  end
+  defp answered(t, :session, %{"result" => result}),
+    do: set_first(%{t | opening: result}, t.harness.opening.after_open(t.opts))
 
   # The account, not the agent: it started, and could not sign in. Said
   # with its own status (77, as sysexits' "no permission"), so going back
@@ -438,57 +481,7 @@ defmodule LoopyardRunner.Acp.Translate do
   defp answered(_t, :initialize, %{"error" => error}),
     do: {%__MODULE__{}, [{:exit, 1, "The agent did not start: #{message(error)}"}]}
 
-  defp answered(t, :prompt, m) do
-    {t, flushed} = Messages.flush(t)
-    {t, settled} = Tools.settle(t)
-
-    result =
-      case failed(t, m) do
-        %{"result" => r} ->
-          stop = r["stopReason"]
-          cancelled = stop == "cancelled" or t.cancelled
-
-          %{
-            "type" => "result",
-            "subtype" => "success",
-            "is_error" => stop in ["refusal"],
-            "result" => if(stop == "refusal", do: "The agent refused this request."),
-            "terminal_reason" => if(cancelled, do: "aborted_streaming", else: "completed"),
-            "usage" =>
-              Usage.tokens(
-                if(Antigravity.on?(t), do: Antigravity.usage(r["usage"]), else: r["usage"])
-              )
-          }
-
-        %{"error" => error} ->
-          %{
-            "type" => "result",
-            "subtype" => "error_during_execution",
-            "is_error" => true,
-            "result" => message(error),
-            "terminal_reason" => if(t.cancelled, do: "aborted_streaming", else: "error")
-          }
-      end
-
-    t = %{t | seq: t.seq + 1, prompting: nil, cancelled: false, failed: nil}
-
-    result =
-      Map.merge(result, %{
-        "session_id" => t.session,
-        "uuid" => "acp-result-#{t.session}-#{t.seq}",
-        "checkpoint" => t.cursor,
-        "queued_turn_count" => length(t.queue)
-      })
-
-    {t, next} =
-      case t.queue do
-        [blocks | rest] -> prompt(%{t | queue: rest}, blocks)
-        [] -> {t, []}
-      end
-
-    {t, cancels} = cancel_asks(t, fn {_, _, owner} -> is_nil(owner) end)
-    {t, flushed ++ settled ++ cancels ++ [{:loopyard, result}] ++ next}
-  end
+  defp answered(t, :prompt, m), do: turn_over(t, m)
 
   defp answered(t, {:config, rid, id, value, rev}, %{"result" => result}) do
     # If a notification has taken this setting away, a late response
@@ -522,19 +515,73 @@ defmodule LoopyardRunner.Acp.Translate do
 
   defp answered(t, _kind, _m), do: {t, []}
 
+  # The turn is over, whoever began it.
+  defp turn_over(t, m) do
+    {t, flushed} = Messages.flush(t)
+    stopped = t.cancelled or get_in(m, ["result", "stopReason"]) == "cancelled"
+
+    {t, ended} =
+      Enum.reduce(t.harness.steps, {t, []}, fn step, {t, out} ->
+        {t, more} = step.ended(t, stopped)
+        {t, out ++ more}
+      end)
+
+    {t, settled} = Tools.settle(t)
+
+    result =
+      case failed(t, m) do
+        %{"result" => r} ->
+          stop = r["stopReason"]
+          cancelled = stop == "cancelled" or t.cancelled
+
+          %{
+            "type" => "result",
+            "subtype" => "success",
+            "is_error" => stop in ["refusal"],
+            "result" => if(stop == "refusal", do: "The agent refused this request."),
+            "terminal_reason" => if(cancelled, do: "aborted_streaming", else: "completed"),
+            "usage" => Usage.add(t.carried, t.harness.tokens.tokens(r["usage"]))
+          }
+
+        %{"error" => error} ->
+          %{
+            "type" => "result",
+            "subtype" => "error_during_execution",
+            "is_error" => true,
+            "result" => message(error),
+            "terminal_reason" => if(t.cancelled, do: "aborted_streaming", else: "error")
+          }
+      end
+
+    t = %{t | seq: t.seq + 1, prompting: nil, cancelled: false, failed: nil, carried: nil}
+
+    result =
+      Map.merge(result, %{
+        "session_id" => t.session,
+        "uuid" => "acp-result-#{t.session}-#{t.seq}",
+        "checkpoint" => t.cursor,
+        "queued_turn_count" => length(t.queue)
+      })
+
+    {t, next} =
+      case t.queue do
+        [blocks | rest] -> prompt(%{t | queue: rest}, blocks)
+        [] -> {t, []}
+      end
+
+    {t, cancels} = cancel_asks(t, fn {_, _, owner} -> is_nil(owner) end)
+    {t, flushed ++ ended ++ settled ++ cancels ++ [{:loopyard, result}] ++ next}
+  end
+
   defp open_session(t) do
     params =
       %{
         "cwd" => t.opts.cwd,
         "mcpServers" => t.opts[:mcp] || []
       }
-      |> put_if("systemPrompt", Prompt.system_prompt(t.opts[:brief]))
-      |> put_if("configOptions", Settings.initial_config(t.opts))
-      |> then(
-        &if(Antigravity.on?(t), do: Antigravity.session_params(&1, t.opts[:brief]), else: &1)
-      )
+      |> Map.merge(t.harness.opening.params(t.opts))
 
-    case Checkpoint.open(t.opts, t.fork) do
+    case Checkpoint.open(t.opts, t.harness.checkpoints, t.fork) do
       :refused -> answered(t, :session, %{"error" => "Fork unavailable"})
       {method, fields} -> call(t, method, :session, Map.merge(params, fields))
     end
@@ -543,7 +590,7 @@ defmodule LoopyardRunner.Acp.Translate do
   defp set_first(t, [%{"configId" => id, "value" => value} | rest]) do
     call(t, "session/set_config_option", {:opening, rest}, %{
       "sessionId" => t.opening["sessionId"] || t.opts[:resume],
-      "configId" => Antigravity.wire_id(id),
+      "configId" => t.harness.options.wire_id(id),
       "value" => value
     })
   end
@@ -583,56 +630,57 @@ defmodule LoopyardRunner.Acp.Translate do
 
   # --- session/update ---
 
-  defp update(t, %{"sessionUpdate" => "agent_message_chunk"} = chunk) do
-    case Antigravity.on?(t) && Antigravity.failure(chunk) do
-      why when is_binary(why) -> {%{t | failed: why}, []}
-      _ -> Messages.chunk(t, "text", chunk)
+  # What the harness has parts for goes to them first.
+  defp update(t, u) do
+    with :pass <- Harness.first(t, :update, [t, u]), do: ordinary(t, u)
+  end
+
+  defp ordinary(t, %{"sessionUpdate" => "agent_message_chunk"} = chunk) do
+    case t.harness.failures.said(chunk) do
+      nil -> Messages.chunk(t, "text", chunk)
+      why -> {%{t | failed: why}, []}
     end
   end
 
-  defp update(t, %{"sessionUpdate" => "agent_thought_chunk"} = chunk),
+  defp ordinary(t, %{"sessionUpdate" => "agent_thought_chunk"} = chunk),
     do: Messages.chunk(t, "thinking", chunk)
 
-  defp update(t, %{"sessionUpdate" => "tool_call", "toolCallId" => id} = call) do
-    if Tools.hidden?(call) do
-      {%{t | hidden: MapSet.put(t.hidden, id)}, []}
-    else
-      {t, flushed} = Messages.flush(t)
-      {t, frames} = Tools.start(t, id, call)
-      {t, flushed ++ frames}
-    end
+  defp ordinary(t, %{"sessionUpdate" => "tool_call", "toolCallId" => id} = call) do
+    {t, flushed} = Messages.flush(t)
+    {t, frames} = Tools.start(t, id, call)
+    {t, flushed ++ frames}
   end
 
-  defp update(t, %{"sessionUpdate" => "tool_call_update", "toolCallId" => _} = update),
+  defp ordinary(t, %{"sessionUpdate" => "tool_call_update", "toolCallId" => _} = update),
     do: Tools.update(t, update)
 
-  defp update(t, %{"sessionUpdate" => "plan", "entries" => entries}) when is_list(entries) do
+  defp ordinary(t, %{"sessionUpdate" => "plan", "entries" => entries}) when is_list(entries) do
     {t, flushed} = Messages.flush(t)
     {t, frames} = Plan.update(t, entries)
     {t, flushed ++ frames}
   end
 
-  defp update(t, %{"sessionUpdate" => "usage_update"} = u),
+  defp ordinary(t, %{"sessionUpdate" => "usage_update"} = u),
     do: {%{t | usage: Map.take(u, ["used", "size"])}, []}
 
-  defp update(t, %{
+  defp ordinary(t, %{
          "sessionUpdate" => "available_commands_update",
          "availableCommands" => commands
        })
        when is_list(commands),
        do: {t, [commands_frame(Settings.commands(commands))]}
 
-  defp update(t, %{"sessionUpdate" => "current_mode_update", "currentModeId" => mode})
+  defp ordinary(t, %{"sessionUpdate" => "current_mode_update", "currentModeId" => mode})
        when is_binary(mode),
        do: Settings.config_update(Settings.mode_changed(t, mode))
 
-  defp update(t, %{"sessionUpdate" => "config_option_update", "configOptions" => options}),
+  defp ordinary(t, %{"sessionUpdate" => "config_option_update", "configOptions" => options}),
     do: Settings.config_update(Settings.configured(t, options))
 
-  defp update(%{fork: true, prompting: id} = t, %{"sessionUpdate" => "cursor_update"} = update)
-       when not is_nil(id), do: {%{t | cursor: Checkpoint.cursor(update)}, []}
+  defp ordinary(%{fork: true, prompting: id} = t, %{"sessionUpdate" => "cursor_update"} = update)
+       when not is_nil(id), do: {%{t | cursor: t.harness.checkpoints.cursor(update)}, []}
 
-  defp update(t, _other), do: {t, []}
+  defp ordinary(t, _other), do: {t, []}
 
   defp commands_frame(commands),
     do:
@@ -641,11 +689,12 @@ defmodule LoopyardRunner.Acp.Translate do
 
   defdelegate user_result(id, text, error?), to: Tools
   defdelegate image_result(id, content), to: Tools
-  defdelegate prompt_blocks(content), to: Prompt
+  defdelegate prompt_blocks(content, media \\ Prompt), to: Prompt
 
   # --- JSON-RPC ---
 
-  defp call(t, method, kind, params) do
+  @doc "A request to the agent; its answer comes back as `kind`."
+  def call(t, method, kind, params) do
     id = t.next
 
     {%{t | next: id + 1, calls: Map.put(t.calls, id, kind)},
@@ -696,8 +745,4 @@ defmodule LoopyardRunner.Acp.Translate do
     do: %{"error" => %{"message" => why}}
 
   defp failed(_, m), do: m
-
-  defp put_if(map, _key, nil), do: map
-  defp put_if(map, _key, []), do: map
-  defp put_if(map, key, value), do: Map.put(map, key, value)
 end

@@ -1,8 +1,11 @@
 defmodule LoopyardRunner.Acp.Usage do
   @moduledoc "Normalize ACP limit windows and turn token counts."
-  def limits(%{"pools" => pools}) when is_list(pools) do
+  @doc "What an agent says of a plan's limits: nothing, unless it names its pool."
+  def limits(_), do: []
+
+  def limits(%{"pools" => pools}, pool) when is_list(pools) do
     windows =
-      for %{"poolId" => "codex", "meters" => meters} <- pools,
+      for %{"poolId" => ^pool, "meters" => meters} <- pools,
           %{"usedPercent" => used} = meter <- meters,
           is_number(used),
           into: %{} do
@@ -30,7 +33,7 @@ defmodule LoopyardRunner.Acp.Usage do
     end
   end
 
-  def limits(_), do: []
+  def limits(_, _), do: []
 
   defp window_name("P7D"), do: "seven_day"
   defp window_name("PT5H"), do: "five_hour"
@@ -56,4 +59,9 @@ defmodule LoopyardRunner.Acp.Usage do
   end
 
   def tokens(_), do: nil
+
+  @doc "Two parts of one turn, counted together."
+  def add(nil, b), do: b
+  def add(a, nil), do: a
+  def add(a, b), do: Map.merge(a, b, fn _, x, y -> x + y end)
 end

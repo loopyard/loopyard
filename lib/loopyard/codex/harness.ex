@@ -36,7 +36,7 @@ defmodule Loopyard.Codex.Harness do
         Harness.agent_messages(),
         Harness.plans(Loopyard.Inference.Plans.Checklist),
         Harness.controls(Loopyard.Codex.Controls),
-        Harness.commands(Loopyard.Codex.Commands),
+        Harness.commands(Loopyard.Inference.Commands.Advertised),
         Harness.recovery(Loopyard.Codex.Recovery),
         Harness.approvals(Loopyard.Inference.Approvals.Manual),
         Harness.usage(Loopyard.Codex.Pricing),

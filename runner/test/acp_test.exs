@@ -25,10 +25,14 @@ defmodule LoopyardRunner.AcpTest do
           do: u
 
     {frames, t} =
-      Enum.map_reduce(chunks, %Translate{session: "check"}, fn u, t ->
-        {t, frames} = Translate.stream_update(t, u)
-        {frames, t}
-      end)
+      Enum.map_reduce(
+        chunks,
+        %Translate{harness: LoopyardRunner.Acp.Codex.harness(), session: "check"},
+        fn u, t ->
+          {t, frames} = Translate.stream_update(t, u)
+          {frames, t}
+        end
+      )
 
     messages =
       for {:loopyard, %{"type" => "assistant", "message" => m}} <-
@@ -66,7 +70,8 @@ defmodule LoopyardRunner.AcpTest do
       "status" => "in_progress"
     }
 
-    {t, _} = Translate.stream_update(%Translate{}, call)
+    {t, _} =
+      Translate.stream_update(%Translate{harness: LoopyardRunner.Acp.Codex.harness()}, call)
 
     finish = %{
       "sessionUpdate" => "tool_call_update",
@@ -633,7 +638,11 @@ defmodule LoopyardRunner.AcpTest do
       }
     }
 
-    {t, _} = Translate.stream_update(%Translate{session: "s"}, call)
+    {t, _} =
+      Translate.stream_update(
+        %Translate{harness: LoopyardRunner.Acp.Codex.harness(), session: "s"},
+        call
+      )
 
     {_, [{:loopyard, %{"request" => request}}]} =
       Translate.from_agent(t, %{
@@ -652,7 +661,12 @@ defmodule LoopyardRunner.AcpTest do
     assert request["description"] == nil
 
     ordinary = Map.delete(call, "_meta")
-    assert Acp.Permission.request(ordinary, nil)["tool_name"] == "Bash"
+
+    assert Acp.Permission.request(
+             %Translate{harness: LoopyardRunner.Acp.Codex.harness()},
+             ordinary,
+             nil
+           )["tool_name"] == "Bash"
 
     standalone = %{
       "kind" => "execute",
@@ -660,7 +674,11 @@ defmodule LoopyardRunner.AcpTest do
     }
 
     assert %{"tool_name" => "inventory", "input" => %{"description" => "Check stock"}} =
-             Acp.Permission.request(standalone, %{"is_mcp_tool_approval" => true})
+             Acp.Permission.request(
+               %Translate{harness: LoopyardRunner.Acp.Codex.harness()},
+               standalone,
+               %{"is_mcp_tool_approval" => true}
+             )
   end
 
   test "requests for files or terminals are refused, so the agent does not wait" do
@@ -708,7 +726,7 @@ defmodule LoopyardRunner.AcpTest do
 
     test "is the account's own, private, holding its sign-in", %{home: home} do
       System.put_env("LOOPYARD_CODEX_AUTH", signin("2026-12-01"))
-      {:ok, env} = Acp.codex_home(%{home: home, codex_account: "a1"})
+      {:ok, env} = Acp.Codex.Launch.home(%{home: home, codex_account: "a1"})
       dir = Path.join([home, "codex", "a1"])
       assert {~c"CODEX_HOME", String.to_charlist(dir)} in env
       # Not handed on to the agent.
@@ -724,14 +742,14 @@ defmodule LoopyardRunner.AcpTest do
       File.mkdir_p!(dir)
       File.write!(Path.join(dir, "auth.json"), signin("2026-12-10"))
       System.put_env("LOOPYARD_CODEX_AUTH", signin("2026-12-01"))
-      {:ok, _} = Acp.codex_home(%{home: home, codex_account: "a1"})
+      {:ok, _} = Acp.Codex.Launch.home(%{home: home, codex_account: "a1"})
       assert File.read!(Path.join(dir, "auth.json")) == signin("2026-12-10")
     after
       System.delete_env("LOOPYARD_CODEX_AUTH")
     end
 
     test "takes no account id that could leave its folder", %{home: home} do
-      assert {:error, _} = Acp.codex_home(%{home: home, codex_account: "../x"})
+      assert {:error, _} = Acp.Codex.Launch.home(%{home: home, codex_account: "../x"})
     end
   end
 end
