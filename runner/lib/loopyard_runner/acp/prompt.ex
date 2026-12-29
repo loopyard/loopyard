@@ -6,7 +6,8 @@ defmodule LoopyardRunner.Acp.Prompt do
   def prompt_blocks(text, _) when is_binary(text), do: [%{"type" => "text", "text" => text}]
 
   def prompt_blocks(content, media) when is_list(content) do
-    Enum.flat_map(content, fn
+    content
+    |> Enum.flat_map(fn
       %{"type" => "text", "text" => text} ->
         [%{"type" => "text", "text" => text}]
 
@@ -22,7 +23,11 @@ defmodule LoopyardRunner.Acp.Prompt do
       _ ->
         []
     end)
+    |> media.together()
   end
+
+  @doc "Blocks of one message, for an agent that keeps them apart by itself."
+  def together(blocks), do: blocks
 
   @doc "A document for an agent that takes none: where to look for it."
   def document(%{"source" => %{"media_type" => type}} = doc) do

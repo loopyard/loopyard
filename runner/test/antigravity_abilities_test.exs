@@ -286,6 +286,17 @@ defmodule LoopyardRunner.AntigravityAbilitiesTest do
     assert [%{"is_error" => false}] = of(out, "result")
   end
 
+  test "messages sent together stay apart, and only Gemini needs it" do
+    said = for t <- ~w(one two), do: %{"type" => "text", "text" => t}
+    shot = %{"type" => "base64", "media_type" => "image/png", "data" => "aGk="}
+    content = said ++ [%{"type" => "image", "source" => shot}, hd(said)]
+
+    assert ["one\n\n", "two", nil, "one"] =
+             Enum.map(Translate.prompt_blocks(content, Antigravity.Media), & &1["text"])
+
+    assert ["one", "two", nil, "one"] = Enum.map(Translate.prompt_blocks(content), & &1["text"])
+  end
+
   test "a document goes whole, a file of text as its text" do
     pdf = %{
       "type" => "document",

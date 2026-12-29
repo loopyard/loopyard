@@ -11,4 +11,14 @@ defmodule LoopyardRunner.Acp.Antigravity.Media do
     do: [%{"type" => "text", "text" => "The file \"#{doc["title"]}\":\n\n#{text}"}]
 
   def document(doc), do: LoopyardRunner.Acp.Prompt.document(doc)
+
+  @doc """
+  The CLI puts texts that follow each other together with nothing between
+  them, so messages sent at once would run into one another.
+  """
+  def together([%{"type" => "text"} = one, %{"type" => "text"} = next | rest]),
+    do: [Map.update!(one, "text", &(&1 <> "\n\n")) | together([next | rest])]
+
+  def together([block | rest]), do: [block | together(rest)]
+  def together([]), do: []
 end
