@@ -785,7 +785,21 @@ defmodule LoopyardRunner.Link do
     catch_up(state)
   end
 
-  defp act({:resume, id, seq}, state), do: gone(Proc.resume(id, seq), id, state)
+  # Asked for one this runner does not have. Its keeper gone too, it was
+  # killed with everything here, or the machine restarted: said as the end it
+  # is, so the server can start the agent again. Else only that it is unknown
+  # here: it may still run, and a second one would do its work twice.
+  defp act({:resume, id, seq}, state) do
+    with :gone <- Proc.resume(id, seq) do
+      keeper = LoopyardRunner.Systems.keeper()
+
+      if keeper && keeper.ended?(id),
+        do: send_term(state, {:exited, id, seq + 1, 137, ""}),
+        else: send_term(state, {:gone, id})
+    else
+      _ -> state
+    end
+  end
 
   defp act({:ack, id, seq}, state) do
     Proc.ack(id, seq)
@@ -1300,9 +1314,6 @@ defmodule LoopyardRunner.Link do
     |> put_fact("services", LoopyardRunner.Abilities.offered())
     # An agent started again has its ports again (`Ports.proc_started/1`).
     |> put_fact("ports_stay", true)
-    # In the hello, before any agent is asked about: whether the machine
-    # restarted under it decides if it is started again.
-    |> put_fact("booted_at", OS.booted_at())
   end
 
   defp facts(%{on: :direct, link: {host, _port} = link} = state) do

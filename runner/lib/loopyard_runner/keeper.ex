@@ -233,6 +233,25 @@ defmodule LoopyardRunner.Keeper do
   # --- attaching ---
 
   @doc """
+  Whether what was kept for `key` has surely ended: nothing answers at its
+  socket, and a keeper takes its process with it. False when that cannot be
+  told: one that answers and was not taken back, or a missing file in
+  `/tmp`, which the system sweeps while keepers run.
+  """
+  def ended?(state_dir \\ LoopyardRunner.state_dir(), key) do
+    with {:ok, dir} <- dir(state_dir) do
+      case attach(socket(dir, key), 1_000) do
+        {:ok, conn, _hello} -> close_with(conn, false)
+        {:error, :econnrefused} -> true
+        {:error, :enoent} -> not String.starts_with?(dir, "/tmp/loopyard-keep-")
+        {:error, _} -> false
+      end
+    else
+      _ -> false
+    end
+  end
+
+  @doc """
   Attach to the keeper at `socket`: `{:ok, conn, hello}` with the
   connection owned by the caller (passive; `active/1` turns frames into
   messages), `{:error, :taken}` when another runner holds it, or `{:error,

@@ -254,15 +254,6 @@ defmodule LoopyardRunner.OS do
     end
   end
 
-  @doc "When this machine started, in unix seconds, or nil when it does not say."
-  def booted_at do
-    case :os.type() do
-      {:unix, :darwin} -> boottime(sysctl("kern.boottime"))
-      {:unix, :linux} -> linux_booted_at()
-      _ -> nil
-    end
-  end
-
   @doc false
   def boottime(text) when is_binary(text) do
     case Regex.run(~r/sec = (\d+)/, text) do

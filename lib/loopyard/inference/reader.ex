@@ -361,18 +361,6 @@ defmodule Loopyard.Inference.Reader do
 
   defp unexpected(entry), do: {:error, how_it_ended(entry)}
 
-  defp lost(%{"then" => "again"}),
-    do:
-      "The machine restarted under the agent. Loopyard started it again and asked it to pick up its work."
-
-  defp lost(%{"then" => "enough"}),
-    do:
-      "The machine restarted under the agent. It keeps happening, so it was not started again. " <>
-        "Send a message to try once more."
-
-  defp lost(_entry),
-    do: "The agent was no longer running on the machine. The next message starts it again."
-
   # Ended by a signal: by something outside it, which is not its own doing.
   defp how_it_ended(%{"status" => status}) when status in [129, 130, 137, 143],
     do: "Something on the machine stopped the agent's process (exit #{status})."
@@ -879,14 +867,13 @@ defmodule Loopyard.Inference.Reader do
     do:
       ended(r, [
         {:put,
-         "n:#{entry["n"]}"
-         |> note_item(
-           if(entry["then"] == "enough", do: :error, else: :info),
-           lost(entry),
+         note_item(
+           "n:#{entry["n"]}",
+           :info,
+           "The agent was no longer running on the machine. The next message starts it again.",
            nil,
            entry
-         )
-         |> Map.put(:picked_up, entry["then"] == "again")}
+         )}
       ])
 
   # Refused at a limit that resets at a known time: the agent waits for it,
