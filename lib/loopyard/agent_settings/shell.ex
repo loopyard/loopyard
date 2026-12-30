@@ -90,6 +90,32 @@ defmodule Loopyard.AgentSettings.Shell do
   # search across a whole home folder still passes over such files.
   @private ~r/(\.ssh|\.aws|\.gnupg|\.netrc|\.npmrc|\.pgpass|\.docker\/config|\.kube|\.config\/gh|\.loopyard|\.claude\/\.credentials|\.codex\/auth|keychain|id_rsa|id_ed25519|id_ecdsa|\.pem\b|\.p12\b|\.key\b|\.env\b|credential|secret|token|password|passwd|shadow)/i
 
+  @late_option ~r/\bpkill(?:\s+-\S+)*\s+(?:"[^"]*"|'[^']*'|[^\s;|&-]\S*)\s+-[PuUgGtsF]\b/
+
+  @doc """
+  Whether `command` has a `pkill` with an option after its pattern. macOS
+  reads that option, and what follows it, as more patterns: one digit among
+  them matches nearly every process there is.
+  """
+  def kills_too_much?(command) do
+    case parse(unwrap(command)) do
+      {:ok, segments} -> Enum.any?(segments, &late_option?/1)
+      # Not read for certain: by its look, which may refuse one too many.
+      :unknown -> command =~ @late_option
+    end
+  end
+
+  defp late_option?(%{words: ["pkill" | args]}), do: after_pattern(args)
+  defp late_option?(_), do: false
+
+  # Options first, those that take a value with it, then the pattern.
+  defp after_pattern([option, _value | rest]) when option in ~w(-P -u -U -g -G -t -s -F),
+    do: after_pattern(rest)
+
+  defp after_pattern(["-" <> _ | rest]), do: after_pattern(rest)
+  defp after_pattern([_pattern | rest]), do: Enum.any?(rest, &String.starts_with?(&1, "-"))
+  defp after_pattern([]), do: false
+
   @doc "Whether a word names a place where keys and sign-ins are kept."
   def private_word?(word), do: is_binary(word) and word =~ @private
 

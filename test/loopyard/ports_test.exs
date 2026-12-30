@@ -640,7 +640,11 @@ defmodule Loopyard.PortsTest do
     # Handing anything to another session waits on the person, in every
     # permission mode.
     [settings] = spec.args |> Enum.drop_while(&(&1 != "--settings")) |> Enum.slice(1, 1)
-    assert %{"permissions" => %{"ask" => ["SendMessage"]}} = Jason.decode!(settings)
+
+    assert %{"permissions" => %{"ask" => ["SendMessage"], "deny" => deny}} =
+             Jason.decode!(settings)
+
+    assert "Bash(pkill * -P *)" in deny
 
     # The session goes by the agent's name and its id: found under the name
     # the person gave it, and addressed by an id no other agent has.

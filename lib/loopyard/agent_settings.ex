@@ -131,6 +131,7 @@ defmodule Loopyard.AgentSettings do
     cond do
       tool == "Bash" and not is_binary(command) -> :ask
       matches?(entry["refuse"], tool, command) -> :refuse
+      tool == "Bash" and Shell.kills_too_much?(command) -> :refuse
       matches?(entry["always_ask"], tool, command) -> :ask
       never_ask? -> :allow
       never_ask?(entry["never_ask"], tool, command || input) -> :allow

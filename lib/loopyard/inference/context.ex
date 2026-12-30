@@ -45,7 +45,11 @@ defmodule Loopyard.Inference.Context do
         image_instruction <>
         " For screenshots, use that tool for each image. Chat blocks images embedded " <>
         "from other ports or sites. Do not start a viewer to share screenshots. " <>
-        "Keep them posted in short messages."
+        "Keep them posted in short messages. " <>
+        "This machine runs Loopyard, other agents and the person's own programs: end only " <>
+        "processes you started, by the pid you kept. Before ending any by name, list them " <>
+        "with pgrep -fl and read the list. Never put an option after pkill's pattern: macOS " <>
+        "takes it for another pattern and ends nearly everything."
 
     base = if tools?, do: base <> @ports_brief, else: base
     if files, do: base <> files_brief(files), else: base

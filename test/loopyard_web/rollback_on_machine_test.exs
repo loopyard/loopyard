@@ -170,7 +170,8 @@ defmodule LoopyardWeb.RollbackOnMachineTest do
     assert fleet in Loopyard.Installs.versions(Machines.facts(ctx.machine.id), "claude")
 
     {:ok, index, _} = live(conn, ~p"/software")
-    refute has_element?(index, "#harness-claude [data-short]")
+    # What the test before left of this machine may still be on its way.
+    eventually(fn -> not has_element?(index, "#harness-claude [data-short]") end)
 
     # Its runner asked the version's own command, and it did not answer.
     says = fn ran ->

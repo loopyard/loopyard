@@ -205,6 +205,26 @@ defmodule Loopyard.AgentSettingsTest do
       assert AgentSettings.decide("claude", "Read", %{"file_path" => "/a/.netrc"}, true) == :allow
     end
 
+    test "a pkill that would end nearly everything is refused, whoever never asks" do
+      for command <- [
+            ~s(pkill -f "mix test --partitions 3" -P 1),
+            "cd /x; pkill beam -u me 2>/dev/null",
+            "/bin/zsh -lc 'pkill -f x -P 1'",
+            # As it was run.
+            "cd /x\nexport PATH=$(echo $PATH)\npkill -f \"mix test --partitions 3\" -P 1 2>/dev/null; ls"
+          ] do
+        for never? <- [true, false],
+            do:
+              assert(
+                AgentSettings.decide("codex", "Bash", %{"command" => command}, never?) == :refuse
+              )
+      end
+
+      for command <- ["pkill -P 123", "pkill -9 -f myserver", "pkill -u me -x thing"],
+          do:
+            assert(AgentSettings.decide("codex", "Bash", %{"command" => command}, true) == :allow)
+    end
+
     test "a request without a command asks" do
       assert AgentSettings.decide("claude", "Bash", %{}) == :ask
       assert AgentSettings.decide("claude", "Bash", %{"command" => ["ls"]}) == :ask
@@ -339,8 +359,10 @@ defmodule Loopyard.AgentSettingsTest do
       i = Enum.find_index(spec.args, &(&1 == "--settings"))
       assert Enum.count(spec.args, &(&1 == "--settings")) == 1
 
-      assert %{"permissions" => %{"ask" => ["SendMessage"], "deny" => ["Bash(rm:*)"]}} =
+      assert %{"permissions" => %{"ask" => ["SendMessage"], "deny" => deny}} =
                Jason.decode!(Enum.at(spec.args, i + 1))
+
+      assert "Bash(rm:*)" in deny and "Bash(pkill * -P *)" in deny
     end
 
     test "a Codex agent is started with its pass-through config, over the bridge's own" do

@@ -22,7 +22,17 @@ defmodule Loopyard.Claude do
   # and they are answered without the person.
   @base ~w(-p --input-format stream-json --output-format stream-json --verbose
            --include-partial-messages --forward-subagent-text --permission-prompt-tool stdio)
-  @own_settings %{"permissions" => %{"ask" => ["SendMessage"]}}
+  # Refused even by an agent that never asks: macOS's pkill reads an option
+  # after its pattern as one more pattern, so `pkill -f "mix test" -P 1`
+  # ended everything with a 1 in its command line, Loopyard and the desktop
+  # among it (2026-12-30). `AgentSettings.decide/4` refuses the same for the
+  # others.
+  @own_settings %{
+    "permissions" => %{
+      "ask" => ["SendMessage"],
+      "deny" => for(o <- ~w(P u U g G t s F), do: "Bash(pkill * -#{o} *)")
+    }
+  }
 
   # Appended to Claude's own system prompt. The one thing it must know is that
   # nobody is looking at a terminal.
