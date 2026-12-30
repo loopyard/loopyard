@@ -455,6 +455,8 @@ defmodule Loopyard.Application do
       # One version of each coding agent for every machine.
       {Task.Supervisor, name: Loopyard.Harnesses.Tasks},
       Loopyard.Harnesses,
+      # One sign-in of each account for every machine.
+      Loopyard.SignIns,
       {PartitionSupervisor,
        child_spec: Loopyard.ImageDelivery, name: Loopyard.ImageDelivery, partitions: 2},
       LoopyardWeb.Presence,

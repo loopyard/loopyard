@@ -227,7 +227,7 @@ defmodule Loopyard.CodexSignIn do
            do: codex,
            else: (_ -> nil)
 
-    own || Tools.find("codex")
+    Application.get_env(:loopyard, :codex_cmd) || own || Tools.find("codex")
   end
 
   defp valid?({:new, _}), do: true

@@ -33,6 +33,11 @@ defmodule LoopyardRunner.Link.Handler do
       when is_map(versions) and map_size(versions) <= 32,
       do: take(m, peer, harness?(versions))
 
+  def handle_cast({:sign_in, kind, account, auth} = m, peer)
+      when bytes(kind, 32) and bytes(account, 64) and
+             (auth in [nil, :forget] or bytes(auth, 65_536)),
+      do: take(m, peer, utf8?([kind, account]) and (is_atom(auth) or String.valid?(auth)))
+
   def handle_cast({:ack, proc, seq} = m, peer) when proc(proc) and int(seq),
     do: take(m, peer, utf8?([proc]))
 

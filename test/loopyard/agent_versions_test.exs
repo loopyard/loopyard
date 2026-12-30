@@ -397,7 +397,7 @@ defmodule Loopyard.AgentVersionsTest do
     :ok = Agents.send_message(agent.id, "hello")
 
     eventually(fn -> noted?(agent.id, "could not sign in") end, "the line", 800)
-    assert noted?(agent.id, "That is the account, not the version")
+    assert noted?(agent.id, "goes on by itself once the account is signed in")
     assert AgentVersions.pin("claude") == nil
     refute noted?(agent.id, "went back")
   end
@@ -488,10 +488,12 @@ defmodule Loopyard.AgentVersionsTest do
     File.mkdir_p!(Path.join(dir, "codex-acp"))
     File.touch!(Path.join([dir, "codex-acp", ".checked"]))
 
+    # Never the accounts' homes of whoever runs the tests.
     code =
       ~s|[dir \| rest] = System.argv(); | <>
         ~s|Application.put_env(:loopyard_runner, :tools_dir, dir); | <>
         ~s|Application.put_env(:loopyard_runner, :claude_versions_dir, dir <> "/none"); | <>
+        ~s|Application.put_env(:loopyard_runner, :state_dir, dir <> "/state"); | <>
         ~s|System.halt(LoopyardRunner.Acp.main(rest))|
 
     bridge = %{

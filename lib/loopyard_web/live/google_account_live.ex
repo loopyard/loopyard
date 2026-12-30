@@ -23,6 +23,7 @@ defmodule LoopyardWeb.GoogleAccountLive do
          assign(socket,
            page_title: title(target),
            target: target,
+           agent: LoopyardWeb.Reconnect.agent(params),
            sign_in: GeminiSignIn.state(),
            error: nil
          )}
@@ -73,8 +74,7 @@ defmodule LoopyardWeb.GoogleAccountLive do
            if(setting_up?(), do: ~p"/agents/new", else: ~p"/accounts/#{id}")}
 
         {:account, _} ->
-          {"Signed in again. Agents use the new sign-in from their next start.",
-           ~p"/accounts/#{id}"}
+          {LoopyardWeb.Reconnect.done(), LoopyardWeb.Reconnect.back(socket.assigns.agent, id)}
       end
 
     {:noreply, socket |> put_flash(:info, text) |> push_navigate(to: path)}
@@ -108,9 +108,10 @@ defmodule LoopyardWeb.GoogleAccountLive do
       narrow
       centered={setting_up?()}
       title={@page_title}
-      back={back(@target)}
+      back={if @agent, do: ~p"/agents/#{@agent}", else: back(@target)}
       back_label={
         cond do
+          @agent -> "Agent"
           match?({:account, _}, @target) -> "Account"
           setting_up?() -> "Connect an account"
           true -> "Add an account"
@@ -197,7 +198,12 @@ defmodule LoopyardWeb.GoogleAccountLive do
           </div>
           <.note small quiet class="pt-mid">
             Rather pay for what you use?
-            <.link id="gemini-with-key" navigate={key(@target)} data-shell="push" class="underline">
+            <.link
+              id="gemini-with-key"
+              navigate={key(@target) <> if(@agent, do: "?agent=" <> @agent, else: "")}
+              data-shell="push"
+              class="underline"
+            >
               Use a Gemini API key
             </.link>
           </.note>

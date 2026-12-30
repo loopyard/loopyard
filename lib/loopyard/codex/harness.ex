@@ -15,7 +15,7 @@ defmodule Loopyard.Codex.Harness do
           plan: "ChatGPT plan or API key",
           login_hint: nil,
           hint:
-            "Codex refreshes your ChatGPT sign-in automatically. If OpenAI ends it, sign in again. Your agents and account name stay the same."
+            "Loopyard renews your ChatGPT sign-in and gives every machine the same one. If OpenAI ends it, sign in again. Your agents and account name stay the same."
         },
         wire: Loopyard.Inference.StreamJSON,
         name: "Codex",

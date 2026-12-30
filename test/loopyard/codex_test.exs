@@ -71,9 +71,10 @@ defmodule Loopyard.CodexTest do
 
       json = signin("person@example.com")
 
-      assert Codex.start_spec(agent(), json, "/h", @acp, {nil, "p"}, nil).env[
-               "LOOPYARD_CODEX_AUTH"
-             ] == json
+      # As it is, but for what renews it: that is the server's alone.
+      given = Codex.start_spec(agent(), json, "/h", @acp, {nil, "p"}, nil)
+      given = Jason.decode!(given.env["LOOPYARD_CODEX_AUTH"])
+      assert given == put_in(Jason.decode!(json)["tokens"]["refresh_token"], "")
     end
 
     test "goes on from its session, with the model and effort set" do

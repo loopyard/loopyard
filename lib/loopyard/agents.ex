@@ -558,6 +558,19 @@ defmodule Loopyard.Agents do
       else: for_agent(machine_id, message)
   end
 
+  @doc """
+  What `account`'s sign-in is changed (`Loopyard.SignIns`): its agents say
+  so, and one it had stopped goes on. `only` tells one agent.
+  """
+  def sign_in_changed(account, only \\ nil) do
+    for %Agent{account_id: ^account, id: id} <- list(),
+        only in [nil, id],
+        {:ok, pid} <- [ensure(id)],
+        do: GenServer.cast(pid, :sign_in_changed)
+
+    :ok
+  end
+
   # Vitals must never create an agent or start a process.
   def tools_status(machine, proc, connected) do
     with {:ok, id, _} <- parse(proc),
@@ -613,6 +626,9 @@ defmodule Loopyard.Agents do
           Machines.send_to(machine_id, {:stop, proc})
       end
     end
+
+    # Before any agent there starts again.
+    Loopyard.SignIns.attached(machine_id)
 
     for %Agent{machine_id: ^machine_id, id: id} <- list(),
         {:ok, pid} <- [ensure(id)],

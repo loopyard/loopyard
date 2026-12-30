@@ -21,6 +21,7 @@ defmodule LoopyardWeb.GeminiAccountLive do
          assign(socket,
            page_title: title(target),
            target: target,
+           agent: LoopyardWeb.Reconnect.agent(params),
            keys: @keys,
            checking: false,
            error: nil
@@ -84,8 +85,8 @@ defmodule LoopyardWeb.GeminiAccountLive do
       {:ok, _} ->
         {:noreply,
          socket
-         |> put_flash(:info, "Key changed. Agents use it from their next start.")
-         |> push_navigate(to: ~p"/accounts/#{id}")}
+         |> put_flash(:info, "Key changed. Agents that stopped for it go on.")
+         |> push_navigate(to: LoopyardWeb.Reconnect.back(socket.assigns.agent, id))}
 
       _ ->
         {:noreply, push_navigate(socket, to: ~p"/inference")}

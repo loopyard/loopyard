@@ -33,4 +33,17 @@ defmodule LoopyardWeb.StatusWordsTest do
     assert status_words(%{limited: %{text: "Claude's limit is reached.", resets: nil}}) ==
              {"Plan limit reached", :quiet}
   end
+
+  test "an account that cannot sign in is said over a waiting message, not over work" do
+    out = %{signed_out: true, background: 0, queued: 1}
+    assert status_words(Map.put(out, :phase, :idle)) == {"Can't sign in", :bad}
+    assert status_words(Map.put(out, :phase, :ready)) == {"Can't sign in", :bad}
+    assert {"Working", :live} = status_words(Map.put(out, :phase, :working))
+
+    assert {"In the background", :live} =
+             status_words(%{out | background: 1} |> Map.put(:phase, :ready))
+
+    assert {"Machine offline", :bad} =
+             status_words(Map.merge(out, %{phase: :idle, online: false}))
+  end
 end

@@ -92,6 +92,41 @@ defmodule Loopyard.Accounts do
     end
   end
 
+  @doc "The account's own sign-in, renewed (`Loopyard.SignIns`)."
+  def renewed(id, credential) do
+    with %Account{} = account <- get(id) do
+      Loopyard.write_private!(token_file(id), credential)
+      changed(Store.put(%{account | check: nil}))
+    end
+
+    :ok
+  end
+
+  @doc "Its provider no longer takes the account's sign-in: no agent on it can run."
+  def refuse(id, text), do: checked(id, %{"ok" => false, "error" => text})
+
+  @doc "Its sign-in cannot be renewed, and works until it ends."
+  def ending(id, text), do: checked(id, %{"ok" => nil, "ending" => true, "error" => text})
+
+  def ending?(%Account{check: %{"ending" => true}}), do: true
+  def ending?(_), do: false
+
+  @doc "An agent was answered on the account, so its sign-in works, whatever was said of it."
+  def works(id) do
+    with %Account{} = account <- get(id),
+         true <- refused?(account),
+         do: changed(Store.put(%{account | check: nil}))
+
+    :ok
+  end
+
+  defp checked(id, check) do
+    with %Account{} = account <- get(id),
+         do: changed(Store.put(%{account | check: Map.put(check, "at", Loopyard.now())}))
+
+    :ok
+  end
+
   def priced?(account), do: provider(account).pricing not in [nil, :tokens]
   def checkable?(account), do: Credentials.checkable?(provider(account).credentials)
 

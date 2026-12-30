@@ -1011,7 +1011,8 @@ defmodule Loopyard.Inference.Reader do
             entry["text"] || "Something went wrong.",
             blank(entry["detail"]),
             entry
-          )}
+          )
+          |> Map.merge(sign_in(entry))}
        ]}
 
   # A decision the person made on something Claude asked (`Loopyard.Actions`),
@@ -1063,6 +1064,18 @@ defmodule Loopyard.Inference.Reader do
 
     {r, tools ++ asks ++ tasks ++ texts ++ commands ++ receipts ++ ops ++ [{:turn, :closed}]}
   end
+
+  # Its account could not sign in, as it is noted now or was before; `owed`,
+  # when it was at work.
+  defp sign_in(%{"sign_in" => true} = entry), do: %{sign_in: true, owed: entry["owed"] == true}
+
+  defp sign_in(%{"text" => text}) when is_binary(text) do
+    if text =~ "could not sign in with this agent's account",
+      do: %{sign_in: true, owed: false},
+      else: %{}
+  end
+
+  defp sign_in(_entry), do: %{}
 
   defp note_item(id, tone, text, detail, entry),
     do: %{id: id, kind: :note, tone: tone, text: text, detail: detail, at: entry["t"]}

@@ -71,7 +71,7 @@ defmodule Loopyard.HarnessCLIContractTest do
     config = %{openai_base_url: "http://127.0.0.1:1/v1", analytics: %{enabled: false}}
 
     env = [
-      "LOOPYARD_CODEX_AUTH=#{Loopyard.Codex.auth_json("sk-proj-test-dummy")}",
+      "LOOPYARD_CODEX_AUTH=#{Loopyard.Codex.Credentials.auth_json("sk-proj-test-dummy")}",
       "OPENAI_BASE_URL=#{config.openai_base_url}",
       "CODEX_CONFIG=#{Jason.encode!(config)}"
     ]
