@@ -387,111 +387,11 @@ defmodule LoopyardRunner.Pack do
     end
   end
 
-  @doc """
-  Where a coding agent keeps the record of one session on this machine:
-  `{:ok, dir, [{name, path}]}`, the folder its names are relative to and
-  what is there now, or `:error` for a kind or id this runner does not
-  know.
-
-  Claude Code keeps `<its folder>/projects/<the working folder's full
-  path, every character that is not a letter or a digit made a
-  dash>/<session id>.jsonl`, with a folder of the same name beside it for
-  what its sub-agents said. Codex keeps
-  `<the account's Codex home>/sessions/<year>/<month>/<day>/rollout-<time>-<session id>.jsonl`.
-  Antigravity (Gemini) keeps files and folders named by the session's id
-  under the account's folder, and each of its sub-agents' the same way.
-  """
-  def session(%{"kind" => "session", "harness" => "claude", "session" => id, "cwd" => cwd})
-      when is_binary(id) and is_binary(cwd) do
-    if id?(id) and Path.type(cwd) == :absolute do
-      dir = Path.join([claude_dir(), "projects", claude_name(Roots.real(cwd))])
-
-      found =
-        for name <- [id <> ".jsonl", id], File.exists?(Path.join(dir, name)) do
-          {name, Path.join(dir, name)}
-        end
-
-      {:ok, dir, found}
-    else
-      :error
-    end
-  end
-
-  def session(%{"kind" => "session", "harness" => "codex", "session" => id, "account" => account})
-      when is_binary(id) and is_binary(account) do
-    if id?(id) and id?(account) do
-      dir = Path.join([LoopyardRunner.state_dir(), "codex", account])
-
-      found =
-        for path <- Path.wildcard(Path.join(dir, "sessions/**/*#{id}*")), File.regular?(path) do
-          {Path.relative_to(path, dir), path}
-        end
-
-      {:ok, dir, found}
-    else
-      :error
-    end
-  end
-
-  def session(%{
-        "kind" => "session",
-        "harness" => "gemini",
-        "session" => id,
-        "account" => account
-      })
-      when is_binary(id) and is_binary(account) do
-    if id?(id) and id?(account) do
-      dir = Path.join([LoopyardRunner.state_dir(), "antigravity", account])
-
-      found =
-        for id <- antigravity_family(dir, [id], []),
-            path <-
-              Path.wildcard(
-                Path.join(
-                  dir,
-                  "antigravity-cli/{conversations,brain,implicit,annotations}/#{id}*"
-                )
-              ),
-            do: {Path.relative_to(path, dir), path}
-
-      {:ok, dir, found}
-    else
-      :error
-    end
-  end
-
-  def session(_unit), do: :error
-
-  # A conversation and the sub-agents it started, and theirs.
-  defp antigravity_family(_dir, [], seen), do: Enum.reverse(seen)
-
-  defp antigravity_family(dir, [id | rest], seen) do
-    if id in seen do
-      antigravity_family(dir, rest, seen)
-    else
-      under = Path.join(dir, "antigravity-cli/brain/#{id}/.system_generated/subagents")
-
-      started =
-        with {:ok, names} <- File.ls(under) do
-          for name <- names, id = Path.rootname(name), id?(id), do: id
-        else
-          _ -> []
-        end
-
-      antigravity_family(dir, rest ++ started, [id | seen])
-    end
-  end
-
-  defp id?(id), do: Regex.match?(~r/\A[A-Za-z0-9][A-Za-z0-9_-]{0,127}\z/, id)
-
-  @doc "Claude Code's own folder on this machine: what a process started here uses."
-  def claude_dir,
-    do:
-      Application.get_env(:loopyard_runner, :claude_dir) ||
-        Path.join(System.user_home() || "/", ".claude")
+  @doc "Where a coding agent keeps the record of one session here (`LoopyardRunner.Records`)."
+  defdelegate session(unit), to: LoopyardRunner.Records, as: :find
 
   @doc "The name Claude Code gives a working folder under `projects`."
-  def claude_name(cwd), do: String.replace(cwd, ~r/[^A-Za-z0-9]/, "-")
+  defdelegate claude_name(cwd), to: LoopyardRunner.Records.Claude, as: :name
 
   # --- walking ---
 
