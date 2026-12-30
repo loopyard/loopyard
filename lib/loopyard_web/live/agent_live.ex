@@ -982,20 +982,17 @@ defmodule LoopyardWeb.AgentLive do
   end
 
   @impl true
-  # The right column on a phone: the same two views, in a sheet that comes
-  # up from the bottom, with the switch between them in the page (a wide
-  # window's is in its toolbar).
+  # The right column on a phone: one of its two views, in a sheet that comes
+  # up from the bottom, named for what it shows. The bar has a button for
+  # each (the model's name, the laptop), so there is no switch in here.
   def render(%{live_action: :details} = assigns) do
     ~H"""
-    <.sheet id="details-sheet" title="Details" close={~p"/agents/#{@id}"} class="pb-major">
-      <.segmented
-        label="Details"
-        event="inspect"
-        name="view"
-        value={@view}
-        options={[{"inference", "Inference"}, {"machine", "Machine"}]}
-        class="mx-major"
-      />
+    <.sheet
+      id="details-sheet"
+      title={if @view == "machine", do: "Machine", else: "Inference"}
+      close={~p"/agents/#{@id}"}
+      class="pb-major"
+    >
       <.about
         at="side"
         view={@view}
@@ -1243,8 +1240,7 @@ defmodule LoopyardWeb.AgentLive do
         there={there(@origin, @ports, @agent, @person)}
       >
         Nothing yet. {@agent.inference.name} starts in
-        <span class="literal">{Agents.full_folder(@agent)}</span>
-        when you send the first message.
+        <span class="literal">{Agents.full_folder(@agent)}</span> when you send the first message.
       </.conversation>
       <.waiting
         :if={
@@ -2748,7 +2744,7 @@ defmodule LoopyardWeb.AgentLive do
       data-shell-toolbar={@app && "compact"}
       data-shell-label={@name}
       data-shell="sheet"
-      data-shell-href={~p"/agents/#{@agent.id}/details"}
+      data-shell-href={~p"/agents/#{@agent.id}/details?view=inference"}
       class={[
         "focus-ring flex min-h-11 min-w-0 items-center gap-minor rounded-lg px-near text-body font-medium",
         quiet_class(),

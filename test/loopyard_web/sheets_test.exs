@@ -22,7 +22,7 @@ defmodule LoopyardWeb.SheetsTest do
     agent = agent(ctx)
 
     item =
-      ~s|header [data-shell-item="resources"][data-shell="sheet"][data-shell-href="/agents/#{agent.id}/details"][popovertarget="using-menu"]|
+      ~s|header [data-shell-item="resources"][data-shell="sheet"][data-shell-href="/agents/#{agent.id}/details?view=inference"][popovertarget="using-menu"]|
 
     {:ok, view, html} = live(app(conn), ~p"/agents/#{agent.id}")
     refute html =~ ~s(href="/agents/#{agent.id}/attach" data-shell="sheet")
@@ -163,7 +163,8 @@ defmodule LoopyardWeb.SheetsTest do
     assert render(sheet) =~ ~r/aria-checked="true"[^>]*>(?:(?!<\/button>).)*Extra high/s
   end
 
-  test "a phone's details are the wide window's column, in a sheet", %{conn: conn} = ctx do
+  test "a phone's details are the wide window's column, a sheet for each view, named for it",
+       %{conn: conn} = ctx do
     agent = agent(ctx)
     {:ok, sheet, _html} = live(app(conn), ~p"/agents/#{agent.id}/details")
     assert has_element?(sheet, ~s|#details-sheet[data-shell-present="sheet"]|)
@@ -173,7 +174,13 @@ defmodule LoopyardWeb.SheetsTest do
     assert has_element?(sheet, "#inference-side-account", ctx.a.name)
     refute has_element?(sheet, "#machine-head")
 
-    sheet |> element("#details-sheet [phx-value-view=machine]") |> render_click()
+    # Each view has a button of its own in the bar: no switch in the sheet.
+    assert has_element?(sheet, ~s|[data-shell-title="Inference"]|)
+    refute has_element?(sheet, "#details-sheet [phx-value-view]")
+
+    {:ok, sheet, _html} = live(app(conn), ~p"/agents/#{agent.id}/details?view=machine")
+    assert has_element?(sheet, ~s|[data-shell-title="Machine"]|)
+    refute has_element?(sheet, "#details-sheet [phx-value-view]")
     assert has_element?(sheet, "#machine-head")
     assert has_element?(sheet, "#agent-view-machine")
     # What a thumb presses is a finger tall there.

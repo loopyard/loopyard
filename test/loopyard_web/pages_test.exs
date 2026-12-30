@@ -1285,7 +1285,12 @@ defmodule LoopyardWeb.PagesTest do
     refute has_element?(page, "#items")
     refute has_element?(page, "form#box")
 
-    page |> element("#details-sheet [phx-value-view=inference]") |> render_click()
+    assert has_element?(
+             view,
+             ~s|#using[data-shell-href="/agents/#{agent.id}/details?view=inference"]|
+           )
+
+    {:ok, page, _html} = live(app, "/agents/#{agent.id}/details?view=inference")
     page |> element("#side-steps-pop button", "Every step") |> render_click()
     assert Agents.get(agent.id).every_step
 

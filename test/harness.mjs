@@ -248,7 +248,7 @@ try {
     await guard(models, width)
     await guard(desktop, width)
   }
-  await settings.locator("#details-sheet [phx-value-view=machine]").click()
+  await settings.goto(settings.url().replace("view=inference", "view=machine"))
   await settings.locator("#agent-process").scrollIntoViewIfNeeded()
   await shot(settings, "settings")
 
