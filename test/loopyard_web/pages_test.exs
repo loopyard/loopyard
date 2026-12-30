@@ -2898,7 +2898,7 @@ defmodule LoopyardWeb.PagesTest do
       "the command in the conversation"
     )
 
-    refute has_element?(view, "[data-going-group]")
+    refute has_element?(view, "[data-going-group]", "Background commands")
     render_click(view, "inspect", %{"view" => "machine"})
     eventually(fn -> has_element?(view, "a[data-going]") end, "the list of what is going on")
     # Under it, whose it is: the agent's own here, not a sub-agent's.
@@ -2998,8 +2998,29 @@ defmodule LoopyardWeb.PagesTest do
       "the sub-agent among what is going on"
     )
 
+    # All of them, drawn: this one hangs from the agent, at work now.
+    assert has_element?(view, ~s|a[href="/agents/#{agent.id}/sub-agents"]|, "All sub-agents")
+    {:ok, graph, _html} = live(conn, ~p"/agents/#{agent.id}/sub-agents")
+    row = ~s|[data-family] li[data-depth="0"] a[href^="/agents/#{agent.id}/tasks/tool_"]|
+    assert has_element?(graph, row, "Look around")
+    assert has_element?(graph, "[data-run=running].activity-now")
+
     :ok = Loopyard.Agents.stop(agent.id)
     eventually(fn -> not has_element?(view, "a[data-going]") end, "nothing going on any more")
+
+    # Over, it is still listed, and still in the graph, which nobody reloaded.
+    assert has_element?(view, "#sub-agents-side a", "Look around")
+    eventually(fn -> has_element?(graph, "[data-run=stopped]") end, "stopped in the graph")
+    refute has_element?(graph, ".activity-now")
+  end
+
+  test "an agent that has used no sub-agents says so, in its column and on their page",
+       %{conn: conn} = ctx do
+    {agent, view, _html} = open_agent(conn, ctx, %{"name" => "alone"})
+    assert has_element?(view, "#sub-agents-side", "None yet")
+    refute has_element?(view, "#sub-agents-side a")
+    {:ok, page, _html} = live(conn, ~p"/agents/#{agent.id}/sub-agents")
+    assert has_element?(page, "[data-empty]", "No sub-agents yet")
   end
 
   test "a turn over with a command still going is still at work: the turn bar says so and moves",

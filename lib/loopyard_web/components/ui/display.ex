@@ -1466,7 +1466,8 @@ defmodule LoopyardWeb.UI.Display do
       :server,
       :package,
       :sort,
-      :person
+      :person,
+      :branch
     ]
 
   attr :class, :any, default: "h-6 w-6"
@@ -1499,6 +1500,7 @@ defmodule LoopyardWeb.UI.Display do
   defp line(:reply), do: "M9 14 4 9l5-5M4 9h10.5a5.5 5.5 0 0 1 0 11H11"
   defp line(:bell), do: "M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9M10.3 21a1.94 1.94 0 0 0 3.4 0"
 
+  defp line(:branch), do: "M6 4v13a3 3 0 0 0 3 3h9M6 8a3 3 0 0 0 3 3h9M16 8l3 3-3 3M16 17l3 3-3 3"
   defp line(:home), do: "M3 11 12 3l9 8M5 10v11h5v-7h4v7h5V10"
   defp line(:usage), do: "M4 20v-6h3v6zM10.5 20V9h3v11zM17 20V4h3v16z"
 

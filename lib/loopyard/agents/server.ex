@@ -167,7 +167,7 @@ defmodule Loopyard.Agents.Server do
 
   require Logger
   alias Loopyard.Agents.{Log, Pause}
-  alias Loopyard.Inference.{Reader, Tasks}
+  alias Loopyard.Inference.{Reader, SubAgents, Tasks}
   alias Loopyard.Moves
   alias Loopyard.Moves.{Sources, Stage, Turns}
 
@@ -455,6 +455,11 @@ defmodule Loopyard.Agents.Server do
       end
 
     {:reply, reply, state}
+  end
+
+  def handle_call(:sub_agents, _from, state) do
+    runs = SubAgents.runs(Transcript.list(state.transcript))
+    {:reply, Map.put(summary(state), :runs, runs), state}
   end
 
   def handle_call({:receive_message, _, stamp}, _, state) when is_map_key(state.stamps, stamp),

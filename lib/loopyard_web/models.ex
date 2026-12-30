@@ -21,8 +21,11 @@ defmodule LoopyardWeb.Models do
   # Claude says it is using. Never "default": that names nothing.
   def model_label(models, set, now) do
     case chosen(models, set, now) do
-      nil -> model_name(Enum.find([set, now], &(&1 not in [nil, "", "default"])))
-      value -> Enum.find_value(model_choices(models, set), fn {name, v} -> v == value && name end)
+      nil ->
+        model_name(Enum.find([set, now], &(&1 not in [nil, "", "default"])))
+
+      value ->
+        Enum.find_value(model_choices(models, value), fn {name, v} -> v == value && name end)
     end
   end
 
@@ -32,6 +35,12 @@ defmodule LoopyardWeb.Models do
     choices = model_choices(models, set)
 
     cond do
+      # Set to one the session does not list, while it answers with one it
+      # does: an account is not given every model (Google gives Neon to
+      # some plans only), and the page says what is really at work.
+      set not in [nil, "", "default"] and not listed?(models, set) and listed?(models, now) ->
+        now
+
       set not in [nil, "", "default"] ->
         set
 
@@ -48,6 +57,8 @@ defmodule LoopyardWeb.Models do
           Enum.find_value(choices, fn {name, value} -> name == model_name(now) && value end)
     end
   end
+
+  defp listed?(models, value), do: Enum.any?(models, &(&1.value == value))
 
   # Until the new process answers, offer only its provider's models.
   def available(view),
@@ -364,15 +375,17 @@ defmodule LoopyardWeb.Models do
   attr :spent, :list, default: []
 
   def model_picker(assigns) do
+    model = chosen(assigns.models, assigns.agent.model, assigns.model_now)
+
     choices =
-      for {name, value} <- model_choices(assigns.models, assigns.agent.model),
+      for {name, value} <- model_choices(assigns.models, model),
           do: %{title: name, value: value, limit: model_out(assigns.agent, name)}
 
     assigns =
       assign(assigns,
         choices: choices,
         scope: assigns.target || "model-sheet",
-        model: chosen(assigns.models, assigns.agent.model, assigns.model_now),
+        model: model,
         effort: assigns.agent.effort || assigns.effort_now,
         account: Enum.find(assigns.accounts, &(&1.id == assigns.agent.account_id)),
         machine: assigns.status && Loopyard.Machines.get(assigns.agent.machine_id),

@@ -8,6 +8,11 @@ and in a scene one turn for each message the agent is sent. A step is
   ("serve", port, folder)               a real web server, left running
   ("port", port, name)                  that port, registered with Loopyard
   ("inside", description, prompt, [said])   a sub-agent, left working
+  ("several", [sub-agent])              many at once, each a dict: name, does,
+                                        by (another's name, None for the agent
+                                        itself), start and end in seconds (no
+                                        end: left working), type, tools, tokens,
+                                        and fails when it did not manage
   ("ask", questions)                    a question, left waiting for an answer
   ("decide", tool, arguments)           do_action or confirm, left waiting for
                                         the person to approve
@@ -139,6 +144,36 @@ SCENES = {
                      "find the first release that supports Postgres 17 and whether it needs a dump and restore.",
                      ["pg_stat_statements, pgcrypto and pg_trgm ship with Postgres, so they move with it.",
                       "postgis 3.4.2 does not build against 17. Checking which 3.5 release does."]),
+                ],
+            },
+            {
+                "context": 61000,
+                "steps": [
+                    ("say", "Five things have to be true before we move. I'll have a sub-agent look into each, "
+                            "all at once, and put the plan together from what they find."),
+                    ("several", [
+                        {"name": "Check each extension against Postgres 17", "by": None, "start": 0, "end": 26,
+                         "type": "general-purpose", "tools": 31, "tokens": 48200,
+                         "does": "Reading the PostGIS 3.5 release notes"},
+                        {"name": "Find which PostGIS builds on 17", "by": "Check each extension against Postgres 17",
+                         "start": 6, "end": 19, "type": "Explore", "tools": 12, "tokens": 18400,
+                         "does": "Running make check in postgis-3.5.1"},
+                        {"name": "Time a dump and restore of a copy", "by": None, "start": 3,
+                         "type": "general-purpose", "tools": 14, "tokens": 22900,
+                         "does": "Running pg_restore -j 8 on the staging copy"},
+                        {"name": "Restore with eight workers", "by": "Time a dump and restore of a copy",
+                         "start": 15, "type": "general-purpose", "tools": 6, "tokens": 9100,
+                         "does": "Restoring orders, 41 of 118 tables"},
+                        {"name": "Find queries whose plans change", "by": None, "start": 4,
+                         "type": "Explore", "tools": 57, "tokens": 121800,
+                         "does": "Comparing plans for lib/reports/revenue.sql"},
+                        {"name": "Try logical replication from 16 to 17", "by": None, "start": 5, "end": 17,
+                         "type": "general-purpose", "tools": 22, "tokens": 35600, "fails": True,
+                         "does": "Creating a publication for all tables"},
+                        {"name": "Read what changed in 17 for backups", "by": None, "start": 21,
+                         "type": "Explore", "tools": 4, "tokens": 7200,
+                         "does": "Reading the pg_basebackup page"},
+                    ]),
                 ],
             },
         ],

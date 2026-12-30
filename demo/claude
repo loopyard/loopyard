@@ -226,6 +226,9 @@ def play(turn):
                 time.sleep(pace(turn))
                 assistant([{"type": "text", "text": text}], 9000, parent=tid)
             return False
+        elif kind == "several":  # sub-agents beside one another, some still at work
+            several(step[1], context)
+            return False
         elif kind == "decide":  # do_action or confirm, left waiting for the person
             _, tool, arguments = step
             tid = "toolu_" + uuid.uuid4().hex[:22]
@@ -243,6 +246,42 @@ def play(turn):
                              "input": {"questions": questions}, "tool_use_id": tid}})
             return False
     return True
+
+
+def several(agents, context):
+    calls = {a["name"]: "toolu_" + uuid.uuid4().hex[:22] for a in agents}
+    tasks = {a["name"]: uuid.uuid4().hex[:17] for a in agents}
+    began = time.time()
+    due = sorted([(a["start"], 0, i) for i, a in enumerate(agents)]
+                 + [(a["end"], 1, i) for i, a in enumerate(agents) if "end" in a])
+    going = []
+
+    def used(a, share):
+        return {"total_tokens": int(a["tokens"] * share), "tool_uses": max(1, int(a["tools"] * share)),
+                "duration_ms": 1000}
+
+    for at, ends, i in due:
+        while time.time() - began < at:
+            time.sleep(min(1, max(0, at - (time.time() - began))))
+        a = agents[i]
+        name, tid, task = a["name"], calls[a["name"]], tasks[a["name"]]
+        if ends:
+            going.remove(a)
+            out({"type": "system", "subtype": "task_notification", "task_id": task, "tool_use_id": tid,
+                 "status": "failed" if a.get("fails") else "completed",
+                 "summary": "It could not: a table has no primary key." if a.get("fails") else name,
+                 "usage": used(a, 1), "session_id": sid, "uuid": str(uuid.uuid4())})
+            continue
+        assistant([{"type": "tool_use", "id": tid, "name": "Agent", "input": {
+            "description": name, "prompt": name + ".", "subagent_type": a["type"]}}], context,
+            **({"parent": calls[a["by"]]} if a["by"] else {}))
+        out({"type": "system", "subtype": "task_started", "task_id": task, "tool_use_id": tid,
+             "description": name, "subagent_type": a["type"], "is_backgrounded": False,
+             "task_type": "local_agent", "prompt": name + ".", "uuid": str(uuid.uuid4()), "session_id": sid})
+        going.append(a)
+        out({"type": "system", "subtype": "task_progress", "task_id": task, "tool_use_id": tid,
+             "description": a["does"], "last_tool_name": "Bash", "subagent_type": a["type"],
+             "usage": used(a, 0.6), "session_id": sid, "uuid": str(uuid.uuid4())})
 
 
 def finish(turn):

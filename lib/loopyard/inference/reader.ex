@@ -443,7 +443,7 @@ defmodule Loopyard.Inference.Reader do
   end
 
   defp out(r, %{"type" => "system", "subtype" => kind} = message)
-       when kind in ~w(task_started task_updated task_notification background_tasks_changed),
+       when kind in ~w(task_started task_updated task_progress task_notification background_tasks_changed),
        do: Providers.fetch(r.provider).tasks.read(r, message)
 
   defp out(

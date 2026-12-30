@@ -303,6 +303,9 @@ defmodule Loopyard.Agents do
   @doc "One sub-agent or background command of an agent, by the id of the call that started it, or nil."
   def task(id, tool), do: call(id, {:task, tool})
 
+  @doc "The agent with every sub-agent it has used, as `runs` (`Loopyard.Inference.SubAgents`)."
+  def sub_agents(id), do: call(id, :sub_agents)
+
   def stop_task(id, tool, generation), do: call(id, {:stop_task, tool, generation})
 
   @doc """

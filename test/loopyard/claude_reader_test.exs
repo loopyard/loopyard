@@ -259,6 +259,32 @@ defmodule Loopyard.Inference.ReaderTest do
     assert Reader.going(result.reader) == []
   end
 
+  test "a sub-agent at work says what it is at and how much it has done" do
+    result = read("subagent")
+    line = &%{"k" => "out", "t" => 1_000, "m" => Map.put(&1, "type", "system")}
+
+    progress = %{
+      "subtype" => "task_progress",
+      "description" => "Running the tests",
+      "last_tool_name" => "Bash",
+      "usage" => %{"tool_uses" => 12, "total_tokens" => 4_000}
+    }
+
+    started = Enum.find(result.entries, &(&1["m"]["subtype"] == "task_started"))
+    {reader, _} = Reader.read(%Reader{provider: "claude"}, started)
+    task = started["m"]["task_id"]
+    tool = "t:" <> started["m"]["tool_use_id"]
+
+    {reader, ops} = Reader.read(reader, line.(Map.put(progress, "task_id", task)))
+    assert {:merge, ^tool, :task, fields} = List.keyfind(ops, :merge, 0)
+    assert %{doing: "Running the tests", usage: %{"tool_uses" => 12}} = fields
+    assert [%{agent: true}] = Reader.going(reader)
+
+    # Of one it does not know, or that is over, nothing is said.
+    {_, ops} = Reader.read(reader, line.(Map.put(progress, "task_id", "other")))
+    refute List.keyfind(ops, :merge, 0)
+  end
+
   test "a command left in the background outlives its turn and is known until it stops" do
     result = read("background")
 

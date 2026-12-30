@@ -169,6 +169,17 @@ defmodule Loopyard.Inference.Tasks do
     task_op(r, task, fields)
   end
 
+  # What a sub-agent is at right now, and how much it has done so far.
+  def lifecycle(r, %{"type" => "system", "subtype" => "task_progress", "task_id" => task} = m)
+      when is_map_key(r.open, task) do
+    doing = m["description"]
+
+    task_op(r, task, %{
+      doing: if(is_binary(doing), do: String.slice(doing, 0, 200)),
+      usage: if(is_map(m["usage"]), do: m["usage"])
+    })
+  end
+
   def lifecycle(
         r,
         %{"type" => "system", "subtype" => "task_notification", "task_id" => task} = m

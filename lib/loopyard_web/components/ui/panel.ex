@@ -138,7 +138,7 @@ defmodule LoopyardWeb.UI.Panel do
     quiet: the heading is what the eye finds first, and the groups are told
     apart by the space between them (apart) against none between rows. --%>
     <h2 class="flex-none text-meta font-semibold text-neutral-900 dark:text-neutral-100">{@label}</h2>
-    <span :if={@identity} class="min-w-0 flex-1 truncate text-right text-meta capitalize">
+    <span :if={@identity} class="min-w-0 flex-1 truncate text-right text-meta">
       {@identity}
     </span>
     <span :if={!@identity} class="flex-1"></span>
@@ -298,6 +298,7 @@ defmodule LoopyardWeb.UI.Panel do
   attr :popover, :string, default: nil, doc: "the id of the menu it opens, under it"
   attr :rest, :global, include: ~w(href target rel navigate)
   slot :icon, doc: "its kind, in the icons' column"
+  slot :figure, doc: "in the detail's place, one that moves by itself (a time ticking)"
   slot :inner_block, required: true
 
   @doc """
@@ -319,12 +320,26 @@ defmodule LoopyardWeb.UI.Panel do
       class={[item_class(), hover_class()]}
       {@rest}
     >
-      <.item_inside icon={@icon} detail={@detail} mono={@mono} sub={@sub} sign={:menu}>
+      <.item_inside
+        icon={@icon}
+        figure={@figure}
+        detail={@detail}
+        mono={@mono}
+        sub={@sub}
+        sign={:menu}
+      >
         {render_slot(@inner_block)}
       </.item_inside>
     </button>
     <.link :if={!@popover} class={[item_class(), hover_class()]} {@rest}>
-      <.item_inside icon={@icon} detail={@detail} mono={@mono} sub={@sub} sign={@sign}>
+      <.item_inside
+        icon={@icon}
+        figure={@figure}
+        detail={@detail}
+        mono={@mono}
+        sub={@sub}
+        sign={@sign}
+      >
         {render_slot(@inner_block)}
       </.item_inside>
     </.link>
@@ -352,6 +367,7 @@ defmodule LoopyardWeb.UI.Panel do
       <span class={["block truncate", quiet_class()]}>{@sub}</span>
     </span>
     <span :if={@detail} class={["flex-none tabular-nums", quiet_class()]}>{@detail}</span>
+    {render_slot(@figure)}
     <span
       :if={@sign}
       aria-hidden="true"

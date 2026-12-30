@@ -128,6 +128,7 @@ defmodule LoopyardWeb.Router do
       # Continuing it on another machine: set up here, watched on its page.
       live "/agents/:id/move", AgentMoveLive, :show
       live "/agents/:id/tasks/:task", TaskLive, :show
+      live "/agents/:id/sub-agents", SubAgentsLive, :show
       live "/settings", SettingsLive, :index
       live "/permissions", PermissionsLive, :index
       live "/remote", RemoteLive, :index

@@ -14,6 +14,7 @@ defmodule LoopyardWeb.AgentLive do
   import LoopyardWeb.Chat
 
   alias Loopyard.{Accounts, Agents, People, Ports}
+  alias Loopyard.Inference.SubAgents
   alias LoopyardWeb.Chat.Window
   import LoopyardWeb.Models
 
@@ -86,6 +87,7 @@ defmodule LoopyardWeb.AgentLive do
           )
           |> assign(open: view.agent.every_step == true)
           |> assign(links: %{}, looking: nil, ports: Ports.for_agent(id))
+          |> assign(runs: runs(id))
           |> port_tick()
           |> summary(view)
           |> stream_configure(:items, dom_id: &dom_id/1)
@@ -347,6 +349,14 @@ defmodule LoopyardWeb.AgentLive do
     end
   end
 
+  # Its sub-agents, for the column (`Loopyard.Inference.SubAgents`).
+  defp runs(id) do
+    case Agents.sub_agents(id) do
+      %{runs: runs} -> runs
+      _ -> %{}
+    end
+  end
+
   # Once: archiving here and hearing of it are the same leaving.
   defp leave(%{assigns: %{left: true}} = socket), do: socket
   defp leave(socket), do: socket |> assign(left: true) |> Hyperkit.Shell.close()
@@ -361,12 +371,17 @@ defmodule LoopyardWeb.AgentLive do
        |> Enum.filter(&in_conversation?/1)
        |> Enum.reduce(socket, &Window.arrive/2)
        |> asked(items)
-       |> look_changed()}
+       |> look_changed()
+       |> update(:runs, &SubAgents.changed(&1, items))}
 
   # A rewind took items away: the page is drawn again from the conversation
   # as it now is, on its end.
   def handle_info({:agent_rewound, id}, socket),
-    do: {:noreply, socket |> assign(rewinding: nil) |> tail(Agents.conversation(id).items)}
+    do:
+      {:noreply,
+       socket
+       |> assign(rewinding: nil, runs: runs(id))
+       |> tail(Agents.conversation(id).items)}
 
   def handle_info({:agent_view, id}, socket) do
     case Agents.summary(id) do
@@ -1032,6 +1047,7 @@ defmodule LoopyardWeb.AgentLive do
         model_now={@model_now}
         effort_now={@effort_now}
         going={@going}
+        runs={@runs}
         sources={@sources}
         spent={@spent}
         links={@links}
@@ -1075,6 +1091,7 @@ defmodule LoopyardWeb.AgentLive do
         model_now={@model_now}
         effort_now={@effort_now}
         going={@going}
+        runs={@runs}
         sources={@sources}
         spent={@spent}
         links={@links}
@@ -1109,6 +1126,7 @@ defmodule LoopyardWeb.AgentLive do
         model_now={@model_now}
         effort_now={@effort_now}
         going={@going}
+        runs={@runs}
         sources={@sources}
         spent={@spent}
         links={@links}
@@ -1279,6 +1297,7 @@ defmodule LoopyardWeb.AgentLive do
           model_now={@model_now}
           effort_now={@effort_now}
           going={@going}
+          runs={@runs}
           sources={@sources}
           spent={@spent}
           links={@links}
@@ -2116,6 +2135,7 @@ defmodule LoopyardWeb.AgentLive do
   attr :model_now, :string, default: nil
   attr :effort_now, :string, default: nil
   attr :going, :list, default: []
+  attr :runs, :map, default: %{}, doc: "its sub-agents (`Loopyard.Inference.SubAgents`)"
   attr :sources, :list, default: [], doc: "what its moves left on other machines"
   attr :spent, :list, default: []
   attr :links, :map, default: %{}
@@ -2233,18 +2253,14 @@ defmodule LoopyardWeb.AgentLive do
       />
       <%!-- Sub-agents are the model's work; background commands are
       processes on the machine, with its dev servers. --%>
-      <.running_now
+      <.sub_agents
         :if={@at != "panel" and @view in ~w(both inference)}
-        kinds={if @view == "both", do: ~w(agents commands)a, else: [:agents]}
         id={@id}
-        name={@agent.name}
-        going={@going}
-        links={@links}
-        origin={@origin}
+        at={@at}
+        runs={@runs}
       />
       <.running_now
-        :if={@at != "panel" and @view == "machine"}
-        kinds={[:commands]}
+        :if={@at != "panel" and @view in ~w(both machine)}
         id={@id}
         name={@agent.name}
         going={@going}
@@ -2531,7 +2547,8 @@ defmodule LoopyardWeb.AgentLive do
                 name="model"
                 value={chosen(@models, @agent.model, @model_now)}
                 options={
-                  for {name, value} <- model_choices(@models, @agent.model),
+                  for {name, value} <-
+                        model_choices(@models, chosen(@models, @agent.model, @model_now)),
                       do:
                         {name <>
                            if(LoopyardWeb.Models.model_out(@agent, name),
@@ -2735,31 +2752,92 @@ defmodule LoopyardWeb.AgentLive do
   attr :going, :list, required: true
   attr :links, :any, required: true
   attr :origin, :string, required: true
-  attr :kinds, :list, default: [:agents, :commands], doc: "`:agents`, `:commands`: which to show"
 
   attr :name, :string,
     default: nil,
     doc: "the agent's name: whose a command is, when not a sub-agent's"
 
-  # What the agent has going right now, under its day: its sub-agents and
-  # background commands, each kind a group of its own; each row one height
-  # (`panel_item`), as every other group's.
+  # The background commands the agent has going right now: processes on its
+  # machine, so in the machine's view, each a row as every other group's.
   defp running_now(assigns) do
+    assigns = assign(assigns, :commands, Enum.reject(assigns.going, & &1.agent))
+
     ~H"""
     <.panel_group
-      :for={{label, tasks} <- going_groups(@going, @kinds)}
-      label={label}
-      identity={to_string(length(tasks))}
+      :if={@commands != []}
+      label="Background commands"
+      identity={to_string(length(@commands))}
       data-going-group
     >
       <.going_row
-        :for={task <- tasks}
+        :for={task <- @commands}
         task={task}
         id={@id}
         links={@links}
         origin={@origin}
-        by={!task.agent && started_by(task, @going, @name)}
+        by={started_by(task, @going, @name)}
       />
+    </.panel_group>
+    """
+  end
+
+  attr :id, :string, required: true
+  attr :at, :string, required: true
+  attr :runs, :map, required: true
+
+  # The agent's sub-agents: the ones working, then the last to finish, and
+  # the way to the graph of them all (`SubAgentsLive`). Always here, so it
+  # is known where to look: a list that came and went with the work was
+  # taken for one that was missing (Dec 2026).
+  defp sub_agents(assigns) do
+    counts = SubAgents.counts(assigns.runs)
+    top = SubAgents.top(assigns.runs, max(3, min(counts.going, 5)))
+    assigns = assign(assigns, counts: counts, top: top)
+
+    ~H"""
+    <.panel_group
+      id={"sub-agents-" <> @at}
+      label="Sub-agents"
+      identity={
+        cond do
+          @counts.going > 0 -> "#{@counts.going} working"
+          @counts.all == 0 -> "None yet"
+          true -> nil
+        end
+      }
+      data-going-group
+    >
+      <.panel_item
+        :for={run <- @top}
+        href={~p"/agents/#{@id}/tasks/#{run.tool}"}
+        target="_blank"
+        data-shell="window"
+        data-going={run.going}
+        title="Open in a window of its own"
+        sub={run.doing}
+      >
+        <:icon>
+          <span class={["flex", run.going && tone_class(:live)]}>
+            <Brand.mark class="size-4" />
+          </span>
+        </:icon>
+        {run.name}
+        <:figure>
+          <LoopyardWeb.UI.Family.how_long run={run} id={"sub-agents-#{@at}-#{run.tool}"} />
+        </:figure>
+      </.panel_item>
+      <.panel_item
+        :if={@counts.all > 0}
+        href={~p"/agents/#{@id}/sub-agents"}
+        target="_blank"
+        data-shell="window"
+        title="Who started whom, and when each worked"
+        detail={to_string(@counts.all)}
+        sign={:window}
+      >
+        <:icon><.line_icon name={:branch} class="size-4" weight="2" /></:icon>
+        All sub-agents
+      </.panel_item>
     </.panel_group>
     """
   end
@@ -2825,23 +2903,14 @@ defmodule LoopyardWeb.AgentLive do
   defp started_by(_task, _going, name) when is_binary(name), do: "By " <> name
   defp started_by(_task, _going, _name), do: nil
 
-  defp going_groups(going, kinds) do
-    {agents, commands} = Enum.split_with(going, & &1.agent)
-
-    [{:agents, "Sub-agents", agents}, {:commands, "Background commands", commands}]
-    |> Enum.filter(fn {kind, _label, tasks} -> kind in kinds and tasks != [] end)
-    |> Enum.map(fn {_kind, label, tasks} -> {label, tasks} end)
-  end
-
   attr :task, :map, required: true
   attr :id, :string, required: true
   attr :links, :map, required: true
   attr :origin, :string, required: true
   attr :by, :any, default: nil, doc: "who started it, said under it"
 
-  # One thing running now, as a line: what kind it is drawn at its head (a
-  # sub-agent as the mark, a command as a prompt), what the agent said it
-  # was for, and the way in to watch it: a window of its own, as from its row
+  # One command running now, as a line: a prompt at its head, what the agent
+  # said it was for, and the way in to watch it: a window of its own, as from its row
   # in the conversation (`Chat.step_row`), with the same sign. Under it, the
   # address it serves.
   defp going_row(assigns) do
@@ -2858,10 +2927,7 @@ defmodule LoopyardWeb.AgentLive do
       sign={:window}
     >
       <:icon>
-        <span :if={@task.agent} class={["flex", tone_class(:live)]}>
-          <Brand.mark class="size-4" />
-        </span>
-        <.line_icon :if={!@task.agent} name={:terminal} class="size-4" weight="2.16" />
+        <.line_icon name={:terminal} class="size-4" weight="2.16" />
       </:icon>
       {@task.description}
     </.panel_item>
