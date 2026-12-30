@@ -28,10 +28,10 @@ defmodule LoopyardWeb.ReconnectTest do
     account = chatgpt()
     agent = agent(ctx, %{"account_id" => account.id})
     {:ok, page, _} = live(conn, ~p"/agents/#{agent.id}")
-    refute has_element?(page, "#signed-out")
+    refute has_element?(page, "#trouble")
 
     Accounts.refuse(account.id, "OpenAI no longer accepts this sign-in.")
-    eventually(fn -> has_element?(page, "#signed-out", "Can't sign in") end)
+    eventually(fn -> has_element?(page, "#trouble", "Can't sign in") end)
     to = "/accounts/#{account.id}/codex?agent=#{agent.id}"
     assert has_element?(page, ~s|#reconnect[href="#{to}"]|, "Reconnect")
 
@@ -42,7 +42,7 @@ defmodule LoopyardWeb.ReconnectTest do
     assert_redirect(sign_in, ~p"/agents/#{agent.id}")
 
     {:ok, _} = Accounts.renew_codex(account.id, ~s({"tokens":{"refresh_token":"new"}}))
-    eventually(fn -> not has_element?(page, "#signed-out") end)
+    eventually(fn -> not has_element?(page, "#trouble") end)
   end
 
   test "a Claude account is signed in on its own page, and goes back too", %{conn: conn} = ctx do

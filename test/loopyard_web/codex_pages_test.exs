@@ -187,11 +187,14 @@ defmodule LoopyardWeb.CodexPagesTest do
     :ok = Agents.send_message(agent.id, "Still there?")
     eventually(fn -> phase(agent.id) == :idle end)
     {:ok, page, _} = live(conn, "/agents/#{agent.id}")
-    assert has_element?(page, "#working", "Waiting to start")
+    # Red, with the way on; the message is still there to go with it.
+    assert has_element?(page, "#trouble", "Couldn't start")
+    assert has_element?(page, "#try-again", "Try again")
+    assert has_element?(page, "#queue", "Still there?")
     assert has_element?(page, "#using-menu", "GPT-6.3 Astra")
     refute has_element?(page, "#using-menu", "Opus")
     before = Agents.get(agent.id).incarnation
-    page |> element("#queue button[phx-click=send_now]") |> render_click()
+    page |> element("#try-again") |> render_click()
     eventually(fn -> Agents.get(agent.id).incarnation == before + 1 end)
     assert Agents.summary(agent.id).status.queued == 1
   end

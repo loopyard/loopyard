@@ -267,36 +267,38 @@ defmodule LoopyardWeb.UI.Look do
   def status_words(%{update: word}, _) when word in [:draining, :held, :starting],
     do: {"Updating", :quiet}
 
-  # Its account's sign-in no longer works: nothing it is sent can start.
-  # One still at work, or with something left going, says that instead.
-  def status_words(%{signed_out: true, phase: phase} = status, account)
-      when phase in [:idle, :ready] do
-    if phase == :ready and (going_words(status) || (status[:background] || 0) > 0),
-      do: status_words(%{status | signed_out: false}, account),
-      else: {"Can't sign in", :bad}
+  # An error stopped it: its account's sign-in no longer works, or what it
+  # was doing failed. Red is for these alone, and the agent's page has the
+  # way on for each. One with something left going says that instead.
+  def status_words(%{phase: phase} = status, account) when phase in [:idle, :ready] do
+    going? = phase == :ready and (going_words(status) || (status[:background] || 0) > 0)
+    word = if status[:signed_out], do: "Can't sign in", else: status[:trouble]
+    if word && !going?, do: {word, :bad}, else: standing(status, account)
   end
 
+  def status_words(status, account), do: standing(status, account)
+
   # A limit pauses work until reset. Keep its label alongside idle agents.
-  def status_words(%{resumes_in: min} = status, _) when is_integer(min) do
+  defp standing(%{resumes_in: min} = status, _) when is_integer(min) do
     case status[:limited] do
       %{} = limit -> {limit_words(limit) <> " · goes on in " <> wait_left(min), :quiet}
       _ -> {"Goes on in " <> wait_left(min), :quiet}
     end
   end
 
-  def status_words(%{limited: %{} = limit}, _), do: {limit_words(limit), :quiet}
+  defp standing(%{limited: %{} = limit}, _), do: {limit_words(limit), :quiet}
 
-  def status_words(%{phase: :working} = status, _),
+  defp standing(%{phase: :working} = status, _),
     do: {join_going("Working", going_words(status)), :live}
 
-  def status_words(%{phase: :starting, installing: cli}, _) when is_binary(cli),
+  defp standing(%{phase: :starting, installing: cli}, _) when is_binary(cli),
     do: {"Installing " <> cli, :live}
 
-  def status_words(%{phase: :starting}, _), do: {"Starting", :live}
-  def status_words(%{phase: :stopping}, _), do: {"Stopping", :warn}
+  defp standing(%{phase: :starting}, _), do: {"Starting", :live}
+  defp standing(%{phase: :stopping}, _), do: {"Stopping", :warn}
 
   # Left running after its turn: what, counted ("2 sub-agents · 5 commands").
-  def status_words(%{phase: :ready} = status, account) do
+  defp standing(%{phase: :ready} = status, account) do
     cond do
       going = going_words(status) -> {going, :live}
       (status[:background] || 0) > 0 -> {"In the background", :live}
@@ -304,8 +306,8 @@ defmodule LoopyardWeb.UI.Look do
     end
   end
 
-  def status_words(%{queued: n}, _) when n > 0, do: {"Waiting to start", :warn}
-  def status_words(status, account), do: blocked(status, account) || {"Idle", :quiet}
+  defp standing(%{queued: n}, _) when n > 0, do: {"Waiting to start", :warn}
+  defp standing(status, account), do: blocked(status, account) || {"Idle", :quiet}
 
   defp blocked(%{account_block: label}, _) when is_binary(label), do: {label, :quiet}
   defp blocked(_, account), do: account_block(account)

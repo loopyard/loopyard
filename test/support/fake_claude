@@ -5,6 +5,7 @@
 # token and session it was started with, so a test can see an account move.
 #
 # What a user message's text makes it do:
+#   fails ...  end the turn with an error of the provider's
 #   slow ...   start a turn and never finish it (until interrupted)
 #   later ...  answer after a second
 #   ask ...    ask a question and wait for the answer
@@ -167,6 +168,8 @@ while IFS= read -r line; do
           printf '{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"tool_%s_%s","content":"Command running in background with ID: bg_%s_%s. Output is being written to: %s. You will be notified when it completes."}]},"parent_tool_use_id":null,"session_id":"%s","tool_use_result":{"backgroundTaskId":"bg_%s_%s","stdout":"","stderr":""}}\n' "$$" "$turn" "$$" "$turn" "$out" "$sid" "$$" "$turn"
           say "it runs in the background"
           done_ok ;;
+        fails*)
+          printf '{"type":"result","subtype":"error_during_execution","is_error":true,"result":"API Error: 529 Overloaded","uuid":"res_%s_%s","session_id":"%s","queued_turn_count":0,"terminal_reason":"completed"}\n' "$$" "$turn" "$sid" ;;
         shot*)
           printf '{"type":"assistant","message":{"id":"msg_%s_%s_t","role":"assistant","content":[{"type":"tool_use","id":"tool_%s_%s","name":"Read","input":{"file_path":"/tmp/shot.png"}}]},"parent_tool_use_id":null,"session_id":"%s"}\n' "$$" "$turn" "$$" "$turn" "$sid"
           printf '{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"tool_%s_%s","content":[{"type":"image","source":{"type":"base64","media_type":"image/png","data":"%s"}}]}]},"parent_tool_use_id":null,"session_id":"%s","tool_use_result":{"type":"image","file":{"base64":"%s"}}}\n' "$$" "$turn" "$png" "$sid" "$png"

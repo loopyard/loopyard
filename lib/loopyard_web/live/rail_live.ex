@@ -240,6 +240,11 @@ defmodule LoopyardWeb.RailLive do
   defp chime(%{waiting: false}, %{waiting: true}), do: "ask"
   # A machine that drops and is back in a moment is not trouble.
   defp chime(%{online: false, settling: true}, %{online: false, settling: false}), do: "trouble"
+
+  defp chime(was, %{trouble: now}) when is_binary(now) and :erlang.map_get(:trouble, was) == nil,
+    do: "trouble"
+
+  defp chime(%{signed_out: false}, %{signed_out: true}), do: "trouble"
   defp chime(%{phase: :working}, %{phase: :ready, waiting: false}), do: "done"
   defp chime(_was, _now), do: nil
 
