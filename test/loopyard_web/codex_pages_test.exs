@@ -229,6 +229,22 @@ defmodule LoopyardWeb.CodexPagesTest do
     eventually(fn -> has_element?(again, ~s|a[download="Report.pdf"]|) end)
     assert has_element?(again, "[data-delivery=preview] a", "Preview")
     assert has_element?(again, ~s|a:not([target]):not([download])|, "Report.pdf")
+
+    # Pictures are drawn as pictures, together, and one given twice once.
+    png = fn n ->
+      <<137, "PNG\r\n", 26, 10, 13::32, "IHDR", n::32, 20::32, 8, 6, 0, 0, 0, 0::32>>
+    end
+
+    for {ref, n} <- [{"p1", 10}, {"p2", 11}, {"p3", 10}] do
+      picture = %{request | "name" => ref <> ".png", "data" => Base.encode64(png.(n))}
+      Agents.from_runner(agent.machine_id, {:propose, proc, ref, picture})
+    end
+
+    eventually(fn -> has_element?(again, ~s|[data-pictures="2"]|) end)
+    refute render(again) =~ "p1.png"
+    assert render(again) =~ "Attached 3 pictures"
+    {:ok, reloaded, _} = live(conn, "/agents/#{agent.id}")
+    assert has_element?(reloaded, ~s|[data-pictures="2"]|)
     response = get(conn, path)
     assert response.resp_body == bytes
     assert [disposition] = Plug.Conn.get_resp_header(response, "content-disposition")

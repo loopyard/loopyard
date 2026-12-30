@@ -788,9 +788,16 @@ defmodule LoopyardWeb.Chat do
     """
   end
 
+  # An attached picture is a picture, not a card with a file's name.
+  def item(%{item: %{kind: :note, attachment: _, images: [_ | _]}} = assigns) do
+    ~H"""
+    <.images id={dom_id(@item) <> "-pictures"} images={@item.images} base={@base} shell={@pictures} />
+    """
+  end
+
   def item(%{item: %{kind: :note, attachment: file}} = assigns) do
     href = "#{assigns.base}/artifacts/#{file.sha}?name=#{URI.encode_www_form(file.name)}"
-    preview = file.type == "application/pdf" or Loopyard.Artifacts.image?(file.type)
+    preview = file.type == "application/pdf"
     assigns = assign(assigns, file: file, href: href, preview: preview)
 
     ~H"""

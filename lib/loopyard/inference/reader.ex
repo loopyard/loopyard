@@ -1091,7 +1091,14 @@ defmodule Loopyard.Inference.Reader do
   defp note(r, %{"e" => "attachment", "name" => name, "source" => source, "ref" => ref} = entry) do
     item = note_item("attachment:" <> ref, :ok, "Attached a file", nil, entry)
     file = %{name: name, sha: source["sha"], type: source["media_type"]}
-    {r, [{:put, Map.put(item, :attachment, file)}]}
+
+    # A picture is one of the conversation's, as one a tool gave back is.
+    images =
+      if Loopyard.Artifacts.image?(file.type),
+        do: images([%{"type" => "image", "source" => source}]),
+        else: []
+
+    {r, [{:put, Map.merge(item, %{attachment: file, images: images})}]}
   end
 
   defp note(r, _entry), do: {r, []}
