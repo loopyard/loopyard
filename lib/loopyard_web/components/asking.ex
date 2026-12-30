@@ -250,7 +250,7 @@ defmodule LoopyardWeb.Asking do
         </p>
         <div :if={@allow} class="flex items-center justify-between gap-apart pt-major">
           <.button
-            kind={:primary}
+            kind={:ask}
             phx-click="allow"
             phx-value-code={key(entry)}
             disabled={!ready?(entry)}

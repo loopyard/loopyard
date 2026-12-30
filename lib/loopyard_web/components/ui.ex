@@ -389,7 +389,10 @@ defmodule LoopyardWeb.UI do
 
   # --- controls ---
 
-  attr :kind, :atom, default: :plain, values: [:primary, :plain, :quiet, :caution, :danger]
+  attr :kind, :atom,
+    default: :plain,
+    values: [:primary, :ask, :trouble, :plain, :quiet, :caution, :danger]
+
   attr :type, :string, default: "button"
   attr :class, :string, default: nil
 
@@ -425,6 +428,12 @@ defmodule LoopyardWeb.UI do
       "focus-ring inline-flex min-h-9 flex-none items-center justify-center whitespace-nowrap rounded-lg px-mid text-body disabled:opacity-50 coarse:min-h-11",
       kind == :primary &&
         "bg-brand-iris text-white font-medium hover:bg-brand-iris-deep dark:bg-brand-iris-deep dark:hover:bg-brand-iris",
+      # The main way on in a part that has a colour of its own is in that
+      # colour: orange where a person is asked, red where an error stopped it.
+      kind == :ask &&
+        "bg-brand-flame font-medium text-white hover:brightness-110 dark:bg-brand-flame-bright dark:text-brand-ink",
+      kind == :trouble &&
+        "bg-brand-rose/10 font-medium text-brand-rose hover:bg-brand-rose/20 dark:bg-brand-rose-bright/15 dark:text-brand-rose-bright dark:hover:bg-brand-rose-bright/25",
       kind == :plain &&
         [
           inset_class(),
