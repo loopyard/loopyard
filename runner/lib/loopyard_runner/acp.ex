@@ -28,6 +28,7 @@ defmodule LoopyardRunner.Acp do
     cwd: :string,
     codex_account: :string,
     antigravity_account: :string,
+    antigravity_google: :boolean,
     agent_version: :string
   ]
 

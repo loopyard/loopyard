@@ -450,6 +450,7 @@ defmodule Loopyard.Application do
       Loopyard.Screens,
       Loopyard.SignIn,
       Loopyard.CodexSignIn,
+      Loopyard.GeminiSignIn,
       Loopyard.Installs,
       # One version of each coding agent for every machine.
       {Task.Supervisor, name: Loopyard.Harnesses.Tasks},

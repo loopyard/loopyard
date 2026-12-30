@@ -33,11 +33,44 @@ defmodule LoopyardRunner.Acp.Antigravity.Launch do
     with {:ok, home} <- Launch.account_home(opts, "antigravity", opts.antigravity_account) do
       {mcp, env} = tools(home, mcp)
 
+      env =
+        sign_in(home, opts[:antigravity_google] && System.get_env("LOOPYARD_GEMINI_AUTH")) ++ env
+
       # Loopyard names the version every node runs; it does not update itself.
       # GOOGLE_API_KEY, from the machine, would be used before the account's.
       {:ok, mcp, [{~c"AGY_CLI_DISABLE_AUTO_UPDATE", ~c"1"}, {~c"GOOGLE_API_KEY", false} | env],
        ["acp", "--disable-telemetry", "--gemini-dir", home]}
     end
+  end
+
+  # The account's Google sign-in, as files in its own folder, never in the
+  # Mac's keychain: that holds one for the whole machine, and the owner's
+  # own `agy` uses it. The CLI refreshes the files in place and all of the
+  # account's agents here read them, so they are written only when another
+  # sign-in was given than last time, or when one is gone.
+  @files ~w(antigravity-oauth-token antigravity-oauth-token-unified)
+
+  defp sign_in(home, given) do
+    dir = Path.join(home, "antigravity-cli")
+    mark = Path.join(home, "sign-in-given")
+
+    files =
+      with text when is_binary(text) <- given,
+           {:ok, %{"google" => %{} = files}} <- JSON.decode(text),
+           do: Map.take(files, @files),
+           else: (_ -> %{})
+
+    sum = :crypto.hash(:sha256, given || "") |> Base.encode16()
+
+    unless File.read(mark) == {:ok, sum} and
+             Enum.all?(Map.keys(files), &File.regular?(Path.join(dir, &1))) do
+      for name <- @files -- Map.keys(files), do: File.rm(Path.join(dir, name))
+      for {name, sign_in} <- files, do: write(Path.join(dir, name), JSON.encode!(sign_in))
+      write(mark, sum)
+    end
+
+    unset = [{~c"LOOPYARD_GEMINI_AUTH", false}, {~c"AGY_CLI_FORCE_FILE_TOKEN_STORAGE", ~c"true"}]
+    if files == %{}, do: unset, else: [{~c"GEMINI_API_KEY", false} | unset]
   end
 
   defp tools(home, mcp) do
@@ -89,12 +122,17 @@ defmodule LoopyardRunner.Acp.Antigravity.Launch do
         :ok
 
       now ->
-        File.mkdir_p!(Path.dirname(file))
-        beside = "#{file}.#{System.unique_integer([:positive])}.#{System.pid()}"
-        File.write!(beside, JSON.encode!(now))
-        File.chmod!(beside, 0o600)
-        File.rename!(beside, file)
+        write(file, JSON.encode!(now))
     end
+  end
+
+  defp write(file, text) do
+    File.mkdir_p!(Path.dirname(file))
+    beside = "#{file}.#{System.unique_integer([:positive])}.#{System.pid()}"
+    File.write!(beside, "")
+    File.chmod!(beside, 0o600)
+    File.write!(beside, text)
+    File.rename!(beside, file)
   end
 
   defp map(%{} = m), do: m

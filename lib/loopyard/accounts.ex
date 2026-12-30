@@ -245,12 +245,13 @@ defmodule Loopyard.Accounts do
       check =
         case result do
           :ok -> %{"ok" => true, "at" => Loopyard.now()}
+          :untested -> nil
           {:refused, text} -> %{"ok" => false, "at" => Loopyard.now(), "error" => text}
           {:error, text} -> %{"ok" => nil, "at" => Loopyard.now(), "error" => text}
         end
 
       changed(Store.put(%{account | check: check}))
-      if check["ok"], do: :ok, else: {:error, check["error"]}
+      if check == nil or check["ok"], do: :ok, else: {:error, check["error"]}
     else
       false -> :ok
       nil -> {:error, "No such account."}

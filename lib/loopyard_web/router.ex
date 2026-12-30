@@ -142,12 +142,14 @@ defmodule LoopyardWeb.Router do
       live "/accounts/new", AccountsLive, :new
       live "/accounts/new/claude", ClaudeAccountLive, :claude
       live "/accounts/new/codex", CodexAccountLive, :new
-      live "/accounts/new/gemini", GeminiAccountLive, :new
+      live "/accounts/new/gemini", GoogleAccountLive, :new
+      live "/accounts/new/gemini/key", GeminiAccountLive, :new
       live "/accounts/:id", AccountLive, :show
       live "/accounts/:id/agents", FleetLive, :account
       live "/accounts/:id/settings", AccountLive, :settings
       live "/accounts/:id/codex", CodexAccountLive, :renew
-      live "/accounts/:id/gemini", GeminiAccountLive, :renew
+      live "/accounts/:id/gemini", GoogleAccountLive, :renew
+      live "/accounts/:id/gemini/key", GeminiAccountLive, :renew
       # Several agents moved from one machine to another.
       live "/moves", MovesLive, :index
       live "/machines", MachinesLive, :index

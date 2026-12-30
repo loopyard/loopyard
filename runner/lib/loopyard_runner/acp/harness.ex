@@ -69,8 +69,9 @@ defmodule LoopyardRunner.Acp.Harness do
   def steps(modules), do: %{steps: List.wrap(modules)}
 
   @doc "The harness for the flags the bridge was started with."
-  def for(%{antigravity_account: account}) when is_binary(account),
-    do: Acp.Antigravity.harness()
+  def for(%{antigravity_account: account} = opts) when is_binary(account),
+    do:
+      if(opts[:antigravity_google], do: Acp.Antigravity.google(), else: Acp.Antigravity.harness())
 
   # A bridge started with no account runs codex-acp, as it always has.
   def for(_opts), do: Acp.Codex.harness()

@@ -12,9 +12,10 @@ defmodule Loopyard.Gemini.Harness do
         sign_in: %{
           path: "/accounts/new/gemini",
           renew: "gemini",
-          plan: "Gemini API key",
+          plan: "Google account",
           login_hint: nil,
-          hint: "To use another key, paste it here. Your agents and account name stay the same."
+          hint:
+            "Sign in with Google again, or change the key. Your agents and account name stay the same."
         },
         wire: Loopyard.Inference.StreamJSON,
         name: "Gemini",

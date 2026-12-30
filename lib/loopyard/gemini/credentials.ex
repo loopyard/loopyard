@@ -1,10 +1,52 @@
 defmodule Loopyard.Gemini.Credentials do
-  @moduledoc "A Gemini API key, and whether Google takes it."
+  @moduledoc """
+  What a Gemini account runs on: a Google sign-in, as Google's own CLI
+  wrote it, or an API key.
+
+  A sign-in is kept as the CLI's files by name and is given back to the CLI
+  as it was. Loopyard never uses it with Google itself: Google's terms leave
+  that to the CLI. So only a key can be asked about.
+  """
   @behaviour Loopyard.Inference.Credentials
+
+  # The CLI's own names for it, under its folder: which one it writes
+  # depends on the kind of Google account.
+  @files ~w(antigravity-oauth-token antigravity-oauth-token-unified)
+
+  @doc "The sign-in the CLI left in `dir`."
+  def collect(dir) do
+    found =
+      for name <- @files,
+          {:ok, text} <- [File.read(Path.join([dir, "antigravity-cli", name]))],
+          {:ok, %{} = sign_in} <- [Jason.decode(text)],
+          into: %{},
+          do: {name, sign_in}
+
+    if Enum.any?(found, &refreshes?/1),
+      do: {:ok, Jason.encode!(%{"google" => found})},
+      else: :error
+  end
+
+  @doc "Whether a credential is a Google sign-in, not a key."
+  def google?(credential), do: String.starts_with?(credential, "{")
+
+  defp refreshes?({name, %{"token" => %{"refresh_token" => token}}}),
+    do: name in @files and is_binary(token) and token != ""
+
+  defp refreshes?(_), do: false
 
   # Google does not say what a key looks like and has changed it, so only
   # what plainly is none is turned away: Google is asked for the rest.
   @impl true
+  def parse("{" <> _ = text) do
+    with {:ok, %{"google" => %{} = found}} <- Jason.decode(text),
+         true <- Enum.any?(found, &refreshes?/1) do
+      {:ok, text, Enum.find_value(found, &email/1)}
+    else
+      _ -> {:error, "That is not a Google sign-in."}
+    end
+  end
+
   def parse(text) do
     key = String.trim(text)
 
@@ -13,8 +55,13 @@ defmodule Loopyard.Gemini.Credentials do
       else: {:error, "That is not a Gemini API key."}
   end
 
+  defp email({_, %{"id_token_email" => email}}) when is_binary(email) and email != "", do: email
+  defp email(_), do: nil
+
   # Listing the models costs nothing.
   @impl true
+  def check("{" <> _), do: {:untested, nil}
+
   def check(key) do
     base =
       Application.get_env(:loopyard, :gemini_api, "https://generativelanguage.googleapis.com")

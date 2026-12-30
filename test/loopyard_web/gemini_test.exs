@@ -62,7 +62,7 @@ defmodule LoopyardWeb.GeminiTest do
     assert has_element?(new, ~s|#provider-gemini[href="/accounts/new/gemini"]|)
     assert get(conn, "/icons/providers/gemini.svg").status == 200
 
-    {:ok, page, html} = live(conn, ~p"/accounts/new/gemini")
+    {:ok, page, html} = live(conn, ~p"/accounts/new/gemini/key")
     assert has_element?(page, ~s|#gemini-keys-open[href="https://aistudio.google.com/api-keys"]|)
     assert html =~ "needs billing"
 
@@ -85,7 +85,7 @@ defmodule LoopyardWeb.GeminiTest do
   end
 
   test "a key Google refuses is not kept, and the page says what to do", %{conn: conn} do
-    {:ok, page, _} = live(conn, ~p"/accounts/new/gemini")
+    {:ok, page, _} = live(conn, ~p"/accounts/new/gemini/key")
 
     assert page |> form("#gemini-key", %{key: "short"}) |> render_submit() =~ "not a whole Gemini"
     openai = "sk-proj-" <> String.duplicate("a", 40)
@@ -117,7 +117,7 @@ defmodule LoopyardWeb.GeminiTest do
              ~s|#gemini-sign-in-again[href="/accounts/#{account.id}/gemini"]|
            )
 
-    {:ok, page, html} = live(conn, ~p"/accounts/#{account.id}/gemini")
+    {:ok, page, html} = live(conn, ~p"/accounts/#{account.id}/gemini/key")
     assert html =~ "Change the key for Work"
     page |> form("#gemini-key", %{key: @key <> "2"}) |> render_submit()
     assert_redirect(page, 5_000)
@@ -126,7 +126,7 @@ defmodule LoopyardWeb.GeminiTest do
 
     {:ok, claude} = Accounts.add("Claude", "sk-ant-oat01-" <> String.duplicate("a", 80))
     on_exit(fn -> Accounts.remove(claude.id) end)
-    assert {:error, {:live_redirect, _}} = live(conn, ~p"/accounts/#{claude.id}/gemini")
+    assert {:error, {:live_redirect, _}} = live(conn, ~p"/accounts/#{claude.id}/gemini/key")
   end
 
   test "an agent starts with the key in its environment only" do

@@ -326,6 +326,57 @@ defmodule LoopyardRunner.AntigravityAbilitiesTest do
       {:ok, opts: %{home: dir, antigravity_account: "a1"}}
     end
 
+    test "a Google sign-in is a file of the account's own, kept as the CLI refreshes it", %{
+      opts: opts
+    } do
+      file = Path.join(opts.home, "antigravity/a1/antigravity-cli/antigravity-oauth-token")
+      on_exit(fn -> System.delete_env("LOOPYARD_GEMINI_AUTH") end)
+
+      start = fn refresh ->
+        sign_in = %{"token" => %{"refresh_token" => refresh}}
+        given = %{"google" => %{"antigravity-oauth-token" => sign_in, "../../elsewhere" => %{}}}
+        System.put_env("LOOPYARD_GEMINI_AUTH", JSON.encode!(given))
+
+        {:ok, _, env, _} =
+          Antigravity.Launch.configure(Map.put(opts, :antigravity_google, true), [])
+
+        env
+      end
+
+      env = start.("one")
+      assert {~c"LOOPYARD_GEMINI_AUTH", false} in env and {~c"GEMINI_API_KEY", false} in env
+      assert {~c"AGY_CLI_FORCE_FILE_TOKEN_STORAGE", ~c"true"} in env
+      assert File.read!(file) =~ "one"
+      assert Bitwise.band(File.stat!(file).mode, 0o777) == 0o600
+      refute File.exists?(Path.join(opts.home, "antigravity/elsewhere"))
+
+      # Refreshed here by the CLI: the next agent leaves it.
+      File.write!(file, "refreshed")
+      start.("one")
+      assert File.read!(file) == "refreshed"
+      # Gone, or another sign-in given: written.
+      File.rm!(file)
+      start.("one")
+      assert File.read!(file) =~ "one"
+      start.("two")
+      assert File.read!(file) =~ "two"
+
+      # On a key instead, nothing of it stays.
+      {:ok, _, env, _} = Antigravity.Launch.configure(opts, [])
+      refute File.exists?(file)
+      refute {~c"GEMINI_API_KEY", false} in env
+    end
+
+    test "with a Google sign-in it is not asked to sign in, which would open a browser" do
+      init = %{"id" => 1, "result" => %{"protocolVersion" => 1, "agentCapabilities" => %{}}}
+
+      for {more, method} <- [{%{antigravity_google: true}, "session/new"}, {%{}, "authenticate"}] do
+        {t, _} = Translate.start(Map.merge(%{cwd: "/w", antigravity_account: "a1"}, more))
+        {_, [{:agent, %{"method" => asked}} | _]} = Translate.from_agent(t, init)
+        assert asked == method
+      end
+    end
+
     defp loopyard_tools(agent) do
       %{
         "name" => "loopyard",

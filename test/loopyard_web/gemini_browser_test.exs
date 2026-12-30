@@ -2,7 +2,8 @@ defmodule LoopyardWeb.GeminiBrowserTest do
   @moduledoc """
   A key added in the browser, then an agent on it: the server, the runner's
   bridge and Google's real Antigravity CLI, with only Google's API replaced.
-  No account is used and nothing is sent to Google. Asked for by name:
+  No account is used. Signing in is walked as far as Google refusing a
+  made-up code, the one thing sent to Google. Asked for by name:
 
       ANTIGRAVITY=/path/to/agy NODE_PATH=/path/to/node_modules \\
         mix test --only harness_browser test/loopyard_web/gemini_browser_test.exs
@@ -20,6 +21,10 @@ defmodule LoopyardWeb.GeminiBrowserTest do
     was = Application.fetch_env!(:loopyard, :gemini_api)
     Application.put_env(:loopyard, :gemini_api, api)
     on_exit(fn -> Application.put_env(:loopyard, :gemini_api, was) end)
+
+    sign_in = [agy, "acp", "--disable-telemetry", "--login", "--gemini-dir"]
+    Application.put_env(:loopyard, :gemini_sign_in_command, sign_in)
+    on_exit(fn -> Application.delete_env(:loopyard, :gemini_sign_in_command) end)
 
     browse(["key"])
     assert [account] = Enum.filter(Accounts.list(), &(&1.kind == "gemini"))

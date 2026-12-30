@@ -12,26 +12,31 @@ defmodule LoopyardRunner.Acp.Antigravity do
   @behaviour LoopyardRunner.Acp.Harness
   alias LoopyardRunner.Acp.{Antigravity, Harness}
 
-  @harness Harness.compose(%{name: "Gemini"}, [
-             Harness.launch(Antigravity.Launch),
-             # It opens no session until told which sign-in to use, also
-             # when the key is in its environment.
-             Harness.sign_in("gemini-api-key"),
-             Harness.opening(Antigravity.Opening),
-             Harness.options(Antigravity.Options),
-             Harness.steering(Antigravity.Takeover),
-             Harness.steps([
-               Antigravity.Unprompted,
-               Antigravity.Plan,
-               Antigravity.Background,
-               Antigravity.Tools
-             ]),
-             Harness.questions(Antigravity.Questions),
-             Harness.tokens(Antigravity.Tokens),
-             Harness.failures(Antigravity.Failures),
-             Harness.media(Antigravity.Media)
-           ])
+  @parts [
+    Harness.launch(Antigravity.Launch),
+    Harness.opening(Antigravity.Opening),
+    Harness.options(Antigravity.Options),
+    Harness.steering(Antigravity.Takeover),
+    Harness.steps([
+      Antigravity.Unprompted,
+      Antigravity.Plan,
+      Antigravity.Background,
+      Antigravity.Tools
+    ]),
+    Harness.questions(Antigravity.Questions),
+    Harness.tokens(Antigravity.Tokens),
+    Harness.failures(Antigravity.Failures),
+    Harness.media(Antigravity.Media)
+  ]
+
+  # With a key in its environment it opens no session until told to use it.
+  @harness Harness.compose(%{name: "Gemini"}, [Harness.sign_in("gemini-api-key") | @parts])
+
+  # A Google sign-in in its folder is used by itself. Asked to sign in, it
+  # would open a browser on this machine when that one no longer works.
+  @google Harness.compose(%{name: "Gemini"}, @parts)
 
   @impl true
   def harness, do: @harness
+  def google, do: @google
 end

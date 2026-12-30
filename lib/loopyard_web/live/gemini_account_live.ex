@@ -1,7 +1,7 @@
 defmodule LoopyardWeb.GeminiAccountLive do
   @moduledoc """
   Adding a Gemini account with an API key from Google AI Studio, and at
-  `/accounts/:id/gemini` giving one another key. Google is asked whether it
+  `/accounts/:id/gemini/key` giving one another key. Google is asked whether it
   takes the key before anything is kept.
   """
   use LoopyardWeb, :live_view
@@ -37,7 +37,7 @@ defmodule LoopyardWeb.GeminiAccountLive do
 
   defp target(_params), do: :new
 
-  defp title(:new), do: "Add a Gemini account"
+  defp title(:new), do: "Add a Gemini API key"
   defp title({:account, id}), do: "Change the key for #{Accounts.get(id).name}"
 
   @impl true
@@ -95,8 +95,8 @@ defmodule LoopyardWeb.GeminiAccountLive do
   # As on the other sign-in pages: before the first agent, a step of setup.
   defp setting_up?, do: Loopyard.Agents.list() == []
 
-  defp back(:new), do: ~p"/accounts/new"
-  defp back({:account, id}), do: ~p"/accounts/#{id}"
+  defp back(:new), do: ~p"/accounts/new/gemini"
+  defp back({:account, id}), do: ~p"/accounts/#{id}/gemini"
 
   @impl true
   def render(assigns) do
@@ -111,13 +111,7 @@ defmodule LoopyardWeb.GeminiAccountLive do
       centered={setting_up?()}
       title={@page_title}
       back={back(@target)}
-      back_label={
-        cond do
-          @target != :new -> "Account"
-          setting_up?() -> "Connect an account"
-          true -> "Add an account"
-        end
-      }
+      back_label="Sign in with Google"
     >
       <LoopyardWeb.JoinHTML.setup show={setting_up?() and Accounts.list() == []} at={3}>
         <div class="space-y-mid px-mid">
