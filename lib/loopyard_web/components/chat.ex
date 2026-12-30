@@ -858,9 +858,12 @@ defmodule LoopyardWeb.Chat do
     ~H"""
     <div class={["text-meta", note_tone(@item.tone)]}>
       <p>{note_text(@item, @accounts)}</p>
-      <p :if={@item.detail} class="whitespace-pre-wrap break-words pt-minor opacity-80">
-        {@item.detail}
-      </p>
+      <%!-- Its own line breaks are kept, so none of the markup's may be in it. --%>
+      <p
+        :if={@item.detail}
+        class="whitespace-pre-wrap break-words pt-minor opacity-80"
+        phx-no-format
+      >{@item.detail}</p>
     </div>
     """
   end

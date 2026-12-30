@@ -26,10 +26,14 @@ defmodule Loopyard.Inference.SignInCLI do
            HTTP_PROXY HTTPS_PROXY ALL_PROXY NO_PROXY http_proxy https_proxy all_proxy no_proxy
            SSL_CERT_FILE SSL_CERT_DIR NODE_EXTRA_CA_CERTS)
 
-  def open(exe, args, config_var, vars \\ %{}) do
-    home = Path.join(System.tmp_dir!(), "loopyard-sign-in-#{Loopyard.new_id()}")
+  # `home` is a folder already made for it, with a sign-in in it; without
+  # one it gets an empty folder of its own.
+  def open(exe, args, config_var, vars \\ %{}, home \\ nil) do
+    made = home || Path.join(System.tmp_dir!(), "loopyard-sign-in-#{Loopyard.new_id()}")
 
-    with :ok <- File.mkdir(home) do
+    with :ok <- if(home, do: :ok, else: File.mkdir(made)) do
+      home = made
+
       try do
         File.chmod!(home, 0o700)
 

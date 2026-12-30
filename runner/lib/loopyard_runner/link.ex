@@ -85,7 +85,7 @@ defmodule LoopyardRunner.Link do
   alias Loopyard.Wire
   alias Loopyard.Wire.Shapes
   alias LoopyardRunner.Link.Handler
-  alias LoopyardRunner.{Files, LinkAt, OS, Peek, Ports, Proc, Procs, RelayAt}
+  alias LoopyardRunner.{CodexSignIn, Files, LinkAt, OS, Peek, Ports, Proc, Procs, RelayAt}
 
   @backoff_min 500
   @backoff_max 10_000
@@ -785,6 +785,17 @@ defmodule LoopyardRunner.Link do
     LoopyardRunner.Tools.follow(versions)
     catch_up(state)
   end
+
+  # An account's sign-in as the server has it now, or nil when it has no
+  # business here. One this machine renewed itself since is handed back.
+  defp act({:sign_in, "codex" = kind, account, auth}, state) when is_binary(account) do
+    case CodexSignIn.given(account, auth) do
+      nil -> state
+      newer -> send_term(state, {:sign_in, kind, account, newer})
+    end
+  end
+
+  defp act({:sign_in, _kind, _account, _auth}, state), do: state
 
   # Asked for one this runner does not have. Its keeper gone too, it was
   # killed with everything here, or the machine restarted: said as the end it

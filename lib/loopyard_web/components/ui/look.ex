@@ -267,6 +267,15 @@ defmodule LoopyardWeb.UI.Look do
   def status_words(%{update: word}, _) when word in [:draining, :held, :starting],
     do: {"Updating", :quiet}
 
+  # Its account's sign-in no longer works: nothing it is sent can start.
+  # One still at work, or with something left going, says that instead.
+  def status_words(%{signed_out: true, phase: phase} = status, account)
+      when phase in [:idle, :ready] do
+    if phase == :ready and (going_words(status) || (status[:background] || 0) > 0),
+      do: status_words(%{status | signed_out: false}, account),
+      else: {"Can't sign in", :bad}
+  end
+
   # A limit pauses work until reset. Keep its label alongside idle agents.
   def status_words(%{resumes_in: min} = status, _) when is_integer(min) do
     case status[:limited] do

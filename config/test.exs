@@ -19,6 +19,8 @@ config :loopyard,
   claude_cmd: Path.expand("../test/support/fake_claude", __DIR__),
   # Tests do not ask Claude whether their made-up tokens work.
   check_accounts: false,
+  # Nor renews a sign-in by itself (`Loopyard.SignIns`).
+  sign_ins_every_ms: false,
   gemini_api: "http://127.0.0.1:9",
   # Nor ask the shop by themselves whether this server has a place.
   remote_renewal: false

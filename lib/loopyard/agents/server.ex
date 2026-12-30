@@ -1227,7 +1227,10 @@ defmodule Loopyard.Agents.Server do
       end
 
     {:noreply,
-     state |> schedule_ack() |> publish(match?(%{"m" => %{"subtype" => "init"}}, entry))}
+     state
+     |> heard_of_sign_in(entry)
+     |> schedule_ack()
+     |> publish(match?(%{"m" => %{"subtype" => "init"}}, entry))}
   end
 
   def handle_cast({:runner, {:exited, proc, seq, status, tail}}, %{proc: proc} = state) do
@@ -1418,13 +1421,17 @@ defmodule Loopyard.Agents.Server do
 
   def handle_cast({:runner, _other}, state), do: {:noreply, state}
 
+  def handle_cast(:sign_in_changed, state),
+    do: {:noreply, state |> signed_in_again() |> publish()}
+
   def handle_cast(:attached, state) do
     state = reconcile(%{state | online: true})
     # What was written while the machine was away goes to the process that
     # kept running there, unless it is mid-turn: then it waits for the turn
     # to end, as it would have, and can still be taken back.
     state = if state.phase == :ready, do: flush_queue(state), else: state
-    {:noreply, publish(state)}
+    # Its account may have been signed in while it was away.
+    {:noreply, state |> signed_in_again() |> publish()}
   end
 
   def handle_cast(:detached, state),
@@ -2820,12 +2827,14 @@ defmodule Loopyard.Agents.Server do
     case AgentVersions.cause(status, tail) do
       :account ->
         text =
-          "#{name} could not sign in with this agent's account. That is the account, not the version, " <>
-            "so nothing was rolled back. Sign in to the account again, then send the message again."
+          "#{name} could not sign in with this agent's account. " <>
+            "It goes on by itself once the account is signed in."
+
+        {_how, working?} = how_working
 
         state
         |> record(note("exited", %{"why" => "handled", "status" => status}))
-        |> record(note("error", %{"text" => text, "detail" => tail}))
+        |> not_signed_in(text, tail, working?)
 
       :fetch ->
         text =
@@ -2839,6 +2848,88 @@ defmodule Loopyard.Agents.Server do
       :version ->
         roll_back(state, tried, named, status, tail, how_working)
     end
+  end
+
+  # Said here, and looked into for the account (`Loopyard.SignIns`), which
+  # tells this agent when it changed. `owed?`: it was at work when it was
+  # refused, so it is asked to go on then.
+  defp not_signed_in(state, text, detail, owed?) do
+    Loopyard.SignIns.failed(state.agent.account_id, state.id)
+
+    record(
+      state,
+      note("error", %{"text" => text, "detail" => detail, "sign_in" => true, "owed" => owed?})
+    )
+  end
+
+  # The end of a turn says how its account stands, too: answered, its
+  # sign-in works; refused in the middle of it, it is as one that could not
+  # start.
+  @refused_turn ~r/access token could not be refreshed|please run \/login|authentication_failed|invalid authentication credentials|oauth token has expired|\b401 unauthorized\b/i
+
+  defp heard_of_sign_in(state, %{"m" => %{"type" => "result"} = m}) do
+    text = m["result"]
+
+    cond do
+      m["is_error"] != true ->
+        Accounts.works(state.agent.account_id)
+        state
+
+      is_binary(text) and text =~ @refused_turn ->
+        not_signed_in(
+          state,
+          "This agent's account was refused partway. It goes on by itself once the account is signed in.",
+          nil,
+          true
+        )
+
+      true ->
+        state
+    end
+  end
+
+  defp heard_of_sign_in(state, _entry), do: state
+
+  # Its account's sign-in changed. One that stopped for it goes on: with
+  # what is waiting to be sent, or with what it was doing.
+  defp signed_in_again(state) do
+    trouble = signed_out(state)
+
+    cond do
+      trouble == nil or Accounts.refused?(Accounts.get(state.agent.account_id)) or
+        state.move != nil or state.pause != nil or not state.online ->
+        state
+
+      state.phase == :idle and map_size(state.reader.pending) > 0 ->
+        maybe_start(state)
+
+      state.phase == :idle and trouble[:owed] == true ->
+        say(
+          state,
+          Protocol.user(
+            "You were stopped because your account's sign-in had ended. It works again. " <>
+              "Go on with what you were doing; check what already finished before you do anything twice."
+          ),
+          %{"ly" => "continue"}
+        )
+
+      # Up, with the sign-in it began with: it starts again on this one.
+      state.phase == :ready and trouble[:owed] == true ->
+        stop_process(state, :restart)
+
+      true ->
+        state
+    end
+  end
+
+  # What it last said of not being signed in, if it has not been answered
+  # since.
+  defp signed_out(state) do
+    state.transcript
+    |> Transcript.list()
+    |> Enum.reverse()
+    |> Enum.find(&(&1.kind == :text or &1[:sign_in] == true))
+    |> then(&if &1[:sign_in] == true, do: &1)
   end
 
   # If the version is what changed, it is held back for every machine, and
@@ -3060,7 +3151,9 @@ defmodule Loopyard.Agents.Server do
     state = retire_process(state)
     # A session started over is still the move's start.
     state = if lost_session?, do: state, else: account_moved(state, why)
-    rolled = early? && did_not_work(state, status, tail, {how, working?})
+    # Refused by its account, however long it had run (`AgentVersions.cause/2`).
+    refused? = why == "unexpected" and status == 77
+    rolled = (early? or refused?) && did_not_work(state, status, tail, {how, working?})
 
     cond do
       # Started again on another version, or not: then the move did not work.
@@ -4613,6 +4706,8 @@ defmodule Loopyard.Agents.Server do
       proposals: map_size(state.proposals),
       # Refused for a plan's limit and not past its reset.
       limited: limited(state.reader.limited),
+      # Its account's provider refuses the sign-in, for every agent on it.
+      signed_out: Accounts.refused?(Accounts.get(state.agent.account_id)),
       # Waiting for the limit to reset, then going on: whole minutes left.
       resumes_in: resumes_in(state.reader.waiting_until),
       online: state.online,

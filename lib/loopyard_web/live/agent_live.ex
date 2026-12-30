@@ -1329,7 +1329,7 @@ defmodule LoopyardWeb.AgentLive do
       </.conversation>
       <.waiting
         :if={
-          @queued != [] or @status.phase == :working or @going != [] or
+          @queued != [] or @status.phase == :working or @going != [] or @status[:signed_out] or
             Enum.any?(@status[:activity] || [], &(&1 > 0))
         }
         status={@status}
@@ -1343,6 +1343,10 @@ defmodule LoopyardWeb.AgentLive do
         activity={@status[:activity] || []}
         going={@going}
         account={(a = @agent && account(@accounts, @agent.account_id)) && a.name}
+        reconnect={
+          @status[:signed_out] && @agent &&
+            reconnect_path(account(@accounts, @agent.account_id), @id)
+        }
       />
       <%!-- The local echo lasts until the matching server card arrives. --%>
       <div :if={not @alone} id="outgoing" phx-update="ignore" aria-live="polite" class="space-y-mid">
@@ -1957,6 +1961,10 @@ defmodule LoopyardWeb.AgentLive do
   attr :going, :list, default: [], doc: "sub-agents and background commands running now"
   attr :account, :string, default: nil, doc: "the account the turn is paid from"
 
+  attr :reconnect, :any,
+    default: nil,
+    doc: "where its account is signed in again, when it must be"
+
   # The end of the conversation while Claude works: a line that says so, with
   # Stop at its far end (nowhere near Send), and under it what has been typed
   # and not yet sent. Queued turns have a removable header until delivery.
@@ -1972,7 +1980,33 @@ defmodule LoopyardWeb.AgentLive do
     >
       <% busy = @working or @going != [] %>
       <div
-        :if={busy or @queued != [] or Enum.any?(@activity, &(&1 > 0))}
+        :if={@status[:signed_out] && !busy}
+        id="signed-out"
+        role="status"
+        class="flex items-center gap-mid md:py-minor"
+      >
+        <LoopyardWeb.UI.Rail.agent_mark tone={:bad} />
+        <div class="min-w-0 flex-1">
+          <p class={["text-body font-medium", tone_class(:bad)]}>Can't sign in</p>
+          <p class={["text-meta", quiet_class()]}>
+            {@account || "Its account"} is signed out on every machine.
+          </p>
+        </div>
+        <.link
+          :if={@reconnect}
+          id="reconnect"
+          navigate={@reconnect}
+          data-shell="push"
+          class={[button_class(:primary), "flex-none"]}
+        >
+          Reconnect
+        </.link>
+      </div>
+      <div
+        :if={
+          !(@status[:signed_out] && !busy) and
+            (busy or @queued != [] or Enum.any?(@activity, &(&1 > 0)))
+        }
         id="working"
         data-working={@working}
         class="flex items-center gap-near md:gap-mid md:py-minor"
@@ -2089,7 +2123,7 @@ defmodule LoopyardWeb.AgentLive do
       <div
         :if={
           @queued != [] and not Enum.any?(@queued, & &1[:sending]) and is_nil(@status[:moving]) and
-            is_nil(@status[:update]) and
+            is_nil(@status[:update]) and @status[:signed_out] != true and
             (not @working or @status[:steering] == true or
                (next_turn and @status[:online] == true and is_integer(@since)))
         }
@@ -3551,6 +3585,11 @@ defmodule LoopyardWeb.AgentLive do
     </div>
     """
   end
+
+  defp reconnect_path(nil, _agent), do: nil
+
+  defp reconnect_path(account, agent),
+    do: Loopyard.Inference.Providers.reconnect_path(account, agent)
 
   defp first_up(<<first::utf8, rest::binary>>), do: String.upcase(<<first::utf8>>) <> rest
   defp first_up(other), do: other

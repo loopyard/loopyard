@@ -263,7 +263,8 @@ defmodule LoopyardRunner.Tools do
   @doc """
   What this machine has of each tool, for the mothership: "versions"
   (program => version => path), "bad" (program => versions) and "checked"
-  (program => unix seconds); "follows" (true: it takes `{:harness, …}`
+  (program => unix seconds); "sign_ins" (true: it takes `{:sign_in, …}`, `LoopyardRunner.CodexSignIn`),
+  "follows" (true: it takes `{:harness, …}`
   and fetches what it names), "failed" (program => `%{"version",
   "reason"}`, a named version it could not fetch), "runs" (program =>
   version => whether the version the mothership names answered its
@@ -279,6 +280,7 @@ defmodule LoopyardRunner.Tools do
       "bad" => Map.new(programs, &{&1, bad(&1)}),
       "checked" => for(p <- programs, at = checked(p), into: %{}, do: {p, at}),
       "follows" => true,
+      "sign_ins" => true,
       "failed" => failed(),
       "runs" => runs(),
       "node" => for({v, _name} <- node_dirs(Path.join(dir(), "node")), do: "v" <> v)

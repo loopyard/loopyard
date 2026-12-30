@@ -1,0 +1,7 @@
+#!/bin/sh
+# A stand-in for codex-acp that signs in as Codex does: with the access
+# token in its home, taken only while it is one that works ("works" in it).
+if grep -q '"access_token": *"works' "$CODEX_HOME/auth.json"; then
+  exec /bin/sh "$(dirname "$0")/fake_codex_session" "$@"
+fi
+exec /bin/sh "$(dirname "$0")/fake_codex_signin" "$@"

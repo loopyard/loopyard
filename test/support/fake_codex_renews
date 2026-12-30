@@ -1,0 +1,26 @@
+#!/usr/bin/env python3
+"""A stand-in for `codex app-server` asked to renew a ChatGPT sign-in. What
+OpenAI would say is in the renewal token itself: "good" is taken, "used" is
+refused, and with anything else OpenAI cannot be reached."""
+import datetime, json, os, sys
+
+home = os.path.join(os.environ["CODEX_HOME"], "auth.json")
+for line in sys.stdin:
+    m = json.loads(line)
+    if m.get("id") == 1:
+        print(json.dumps({"id": 1, "result": {}}), flush=True)
+    if m.get("method") == "account/read":
+        auth = json.load(open(home))
+        token = auth["tokens"]["refresh_token"]
+        if token.startswith("good"):
+            auth["tokens"]["refresh_token"] = "good, the next"
+            auth["tokens"]["access_token"] = "works, renewed"
+            now = datetime.datetime.now(datetime.timezone.utc)
+            auth["last_refresh"] = now.strftime("%Y-%m-%dT%H:%M:%S.%fZ")
+            json.dump(auth, open(home, "w"))
+            answer = {"result": {"account": {"type": "chatgpt"}, "requiresOpenaiAuth": True}}
+        elif token.startswith("used"):
+            answer = {"result": {"account": None, "requiresOpenaiAuth": True}}
+        else:
+            answer = {"error": {"code": -32603, "message": "unreachable"}}
+        print(json.dumps({"id": m["id"], **answer}), flush=True)

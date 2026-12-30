@@ -463,6 +463,11 @@ defmodule Loopyard.RunnerLink do
   def handle_cast({:tools, report} = m, peer) when is_map(report),
     do: take(m, peer, plain?(report))
 
+  # A sign-in this machine renewed itself, newer than the server's.
+  def handle_cast({:sign_in, kind, account, auth} = m, peer)
+      when bytes(kind, 32) and bytes(account, 64) and bytes(auth, 65_536),
+      do: take(m, peer, utf8?([kind, account, auth]))
+
   def handle_cast({:ports, rows} = m, peer) when list(rows, 10_000),
     do: take(m, peer, port_rows?(rows))
 
@@ -612,6 +617,10 @@ defmodule Loopyard.RunnerLink do
   def deliver(machine, {:login, report}), do: Machines.login(machine, report)
   def deliver(machine, {:update, report}), do: Machines.update(machine, report)
   def deliver(machine, {:tools, report}), do: Machines.tools(machine, report)
+
+  def deliver(machine, {:sign_in, kind, account, auth}),
+    do: Loopyard.SignIns.offered(machine, kind, account, auth)
+
   def deliver(machine, message), do: Agents.from_runner(machine, message)
 
   @doc """

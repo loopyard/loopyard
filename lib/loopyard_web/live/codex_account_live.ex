@@ -28,6 +28,7 @@ defmodule LoopyardWeb.CodexAccountLive do
          assign(socket,
            page_title: title(target),
            target: target,
+           agent: LoopyardWeb.Reconnect.agent(params),
            sign_in: CodexSignIn.state(),
            error: nil
          )}
@@ -102,8 +103,8 @@ defmodule LoopyardWeb.CodexAccountLive do
 
     {:noreply,
      socket
-     |> put_flash(:info, "Signed in again. Agents use the new sign-in from their next start.")
-     |> push_navigate(to: ~p"/accounts/#{id}")}
+     |> put_flash(:info, LoopyardWeb.Reconnect.done())
+     |> push_navigate(to: LoopyardWeb.Reconnect.back(socket.assigns.agent, id))}
   end
 
   def handle_info({:codex_sign_in, state}, socket), do: {:noreply, assign(socket, sign_in: state)}
@@ -132,9 +133,10 @@ defmodule LoopyardWeb.CodexAccountLive do
       narrow
       centered={setting_up?()}
       title={@page_title}
-      back={back(@target)}
+      back={if @agent, do: ~p"/agents/#{@agent}", else: back(@target)}
       back_label={
         cond do
+          @agent -> "Agent"
           not match?({:new, _}, @target) -> "Account"
           setting_up?() -> "Connect an account"
           true -> "Add an account"

@@ -8,8 +8,9 @@ defmodule Loopyard.Codex do
   An account's credential is the `auth.json` Codex keeps for a sign-in: a
   ChatGPT sign-in's tokens, or an API key (`Loopyard.Accounts`). It rides
   in the process's environment (`LOOPYARD_CODEX_AUTH`), and the bridge puts
-  it in a Codex home of the account's own on that machine, which Codex then
-  keeps fresh.
+  it in a Codex home of the account's own on that machine. A ChatGPT sign-in
+  goes there without what renews it: only the server renews
+  (`Loopyard.SignIns`), and it gives every machine the new one.
   """
 
   @behaviour Loopyard.Inference.Launcher
@@ -51,7 +52,7 @@ defmodule Loopyard.Codex do
         env:
           (acp["env"] || %{})
           |> config(Loopyard.AgentSettings.codex_config())
-          |> Map.put("LOOPYARD_CODEX_AUTH", auth_json(credential))
+          |> Map.put("LOOPYARD_CODEX_AUTH", Loopyard.Codex.Credentials.for_machine(credential))
       }
     else
       _ -> nil
@@ -73,15 +74,6 @@ defmodule Loopyard.Codex do
 
     Map.put(env, "CODEX_CONFIG", Jason.encode!(Map.merge(was, pass)))
   end
-
-  @doc """
-  A credential as Codex's `auth.json`: kept as given when it is one already
-  (a ChatGPT sign-in), or made from an API key.
-  """
-  def auth_json("{" <> _ = json), do: json
-
-  def auth_json(key),
-    do: Jason.encode!(%{"auth_mode" => "apikey", "OPENAI_API_KEY" => String.trim(key)})
 
   defp resume(%Agent{session_id: id} = agent) when is_binary(id) and id != "",
     do: ["--resume", id] ++ opt("--fork-at", agent.resume_at)

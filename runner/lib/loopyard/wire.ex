@@ -16,6 +16,9 @@ defmodule Loopyard.Wire do
       mothership numbers them from 1 and may send one more than once; the
       runner writes each number once, in order
     * `{:stop, proc}` — end the process and everything it started
+    * `{:sign_in, kind, account, auth}`: the account's sign-in as the server
+      has it now (`LoopyardRunner.CodexSignIn`), nil when nothing here runs
+      on it, `:forget` once what was here was handed over
     * `{:bad_version, program, version, bad}` — that version of a coding
       agent did not start on this machine (`true`): the runner passes over
       it (`LoopyardRunner.Tools.mark/3`) until a newer one comes; `false`

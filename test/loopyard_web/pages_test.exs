@@ -2102,6 +2102,16 @@ defmodule LoopyardWeb.PagesTest do
     assert has_element?(form, ~s(input[name="agent[machine_id]"][value="#{machine.id}"][checked]))
   end
 
+  test "Home has the places' tabs over it, its own in force", %{conn: conn} do
+    for path <- ["/", "/home"] do
+      {:ok, home, _html} = live(conn, path)
+      assert has_element?(home, ~s|nav[aria-label="Home"] a[aria-current="page"]|, "Home")
+      assert has_element?(home, ~s|nav[aria-label="Home"] a[href="/software"]|)
+      # A new agent is made from the column beside it.
+      refute has_element?(home, "#place-add")
+    end
+  end
+
   test "a machine asking is said over Home and the places on a phone, as a device is", %{
     conn: conn
   } do

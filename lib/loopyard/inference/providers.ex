@@ -15,6 +15,22 @@ defmodule Loopyard.Inference.Providers do
     end
   end
 
+  @doc """
+  The page where `account` is signed in again, begun as it opens; with an
+  agent's id, it goes back to that agent once done. Nil for an account that
+  is not signed in from a page.
+  """
+  def reconnect_path(account, agent \\ nil) do
+    case for_account(account).sign_in do
+      nil -> nil
+      %{renew: page} when is_binary(page) -> "/accounts/#{account.id}/#{page}" <> back(agent, "?")
+      _ -> "/accounts/#{account.id}?sign_in=now" <> back(agent, "&")
+    end
+  end
+
+  defp back(nil, _), do: ""
+  defp back(agent, sep), do: sep <> "agent=" <> agent
+
   def interactive, do: Enum.filter(@providers, & &1.sign_in)
 
   # Older records have only the human label. Never apply Claude policy

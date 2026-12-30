@@ -12,7 +12,7 @@ defmodule LoopyardWeb.AccountLive do
   @settle 250
 
   @impl true
-  def mount(%{"id" => id}, _session, socket) do
+  def mount(%{"id" => id} = params, _session, socket) do
     case Loopyard.id?(id) && Accounts.get(id) do
       %{} = account ->
         inline = Providers.inline_sign_in(account)
@@ -23,12 +23,18 @@ defmodule LoopyardWeb.AccountLive do
           Machines.subscribe()
           if inline, do: inline.subscribe()
           Accounts.check_soon(id)
+          # Come to sign in again (`Providers.reconnect_path/2`): it is begun.
+          if inline && params["sign_in"] == "now" &&
+               Application.get_env(:loopyard, :sign_in_on_open, true) &&
+               not mine?(inline.state(), id),
+             do: inline.start({:account, id})
         end
 
         {:ok,
          socket
          |> assign(
            id: id,
+           agent: LoopyardWeb.Reconnect.agent(params),
            editing: nil,
            removing: false,
            inline: inline,
@@ -127,10 +133,13 @@ defmodule LoopyardWeb.AccountLive do
       ) do
     socket.assigns.inline.cancel({:account, socket.assigns.id})
 
-    {:noreply,
-     socket
-     |> assign(sign_in: socket.assigns.inline.state())
-     |> put_flash(:info, "Signed in again. Agents use the new token from their next start.")}
+    socket = put_flash(socket, :info, LoopyardWeb.Reconnect.done())
+
+    if socket.assigns.agent,
+      do:
+        {:noreply,
+         push_navigate(socket, to: LoopyardWeb.Reconnect.back(socket.assigns.agent, id))},
+      else: {:noreply, assign(socket, sign_in: socket.assigns.inline.state())}
   end
 
   def handle_info({:sign_in, state}, socket), do: {:noreply, assign(socket, sign_in: state)}
@@ -314,7 +323,7 @@ defmodule LoopyardWeb.AccountLive do
   defp signing_in(assigns) do
     ~H"""
     <div
-      :if={Accounts.refused?(@account) or mine?(@sign_in, @id)}
+      :if={Accounts.refused?(@account) or Accounts.ending?(@account) or mine?(@sign_in, @id)}
       id="account-sign-in"
       class="space-y-mid px-mid pb-major"
     >
@@ -328,6 +337,12 @@ defmodule LoopyardWeb.AccountLive do
         <p class="text-body">{@account.check["error"]}</p>
         <.button :if={@provider.sign_in} kind={:primary} phx-click="sign_in" class="w-full">Sign in again</.button>
       </div>
+      <.note
+        :if={Accounts.ending?(@account) and not mine?(@sign_in, @id)}
+        class={tone_class(:warn)}
+      >
+        {@account.check["error"]}
+      </.note>
       <.sign_in_steps :if={mine?(@sign_in, @id)} state={@sign_in} />
     </div>
     """
