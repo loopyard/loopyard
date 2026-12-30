@@ -84,8 +84,11 @@ defmodule Loopyard.SignIns do
     {:noreply, state}
   end
 
+  # Only where the server's own no longer works: a machine must not be able
+  # to put another in the place of one that does, for every machine.
   def handle_cast({:offered, machine, "codex", id, auth}, state) do
-    with %{kind: "codex"} <- Accounts.get(id),
+    with %{kind: "codex"} = account <- Accounts.get(id),
+         true <- spent?(account),
          true <-
            Enum.any?(
              Agents.list() ++ Agents.archived(),
@@ -140,8 +143,13 @@ defmodule Loopyard.SignIns do
   end
 
   def handle_info({:DOWN, ref, :process, _, _}, %{asking: asking} = state)
-      when is_map_key(asking, ref),
-      do: {:noreply, %{state | asking: Map.delete(asking, ref)}}
+      when is_map_key(asking, ref) do
+    # It ended without an answer, which says nothing of the sign-in: the
+    # agents that wait on it may ask again.
+    {id, asking} = Map.pop(asking, ref)
+    Logger.warning("sign-ins: account #{id}: the renewal ended without an answer")
+    {:noreply, %{state | asking: asking, told: Map.delete(state.told, id)}}
+  end
 
   def handle_info(_other, state), do: {:noreply, state}
 
@@ -261,15 +269,15 @@ defmodule Loopyard.SignIns do
 
   # Kept first, then given to every machine, then the agents it stopped.
   defp renewed(state, id, credential) do
-    {:ok, ours} = Accounts.token(id)
-
-    if Credentials.newer?(credential, ours) do
+    with {:ok, ours} <- Accounts.token(id),
+         true <- Credentials.newer?(credential, ours) or Credentials.replaces?(credential, ours) do
       Accounts.renewed(id, credential)
       Renewal.done(id)
       give_all(id)
       Agents.sign_in_changed(id)
     else
-      Renewal.done(id)
+      # Kept already, or the account was removed meanwhile.
+      _ -> Renewal.done(id)
     end
 
     state
@@ -286,11 +294,22 @@ defmodule Loopyard.SignIns do
 
     Enum.reduce(due, state, fn {id, account, ended?}, state ->
       cond do
-        not all_follow?(id) -> state
+        not all_follow?(id) ->
+          Logger.warning(
+            "sign-ins: account #{id} is due, and waits for a machine whose Loopyard is out of date"
+          )
+
+          state
+
         # A machine that is away may hold the one that still renews.
-        ended? and Enum.any?(users(id), &(&1 not in attached_machines())) -> state
-        Accounts.ending?(account) and not ended? -> state
-        true -> ask(state, id, &renew/1)
+        ended? and Enum.any?(users(id), &(&1 not in attached_machines())) ->
+          state
+
+        Accounts.ending?(account) and not ended? ->
+          state
+
+        true ->
+          ask(state, id, &renew/1)
       end
     end)
   end
@@ -334,6 +353,14 @@ defmodule Loopyard.SignIns do
     else
       _ -> nil
     end
+  end
+
+  defp spent?(account) do
+    Accounts.refused?(account) or Accounts.ending?(account) or
+      case chatgpt(account.id) do
+        nil -> false
+        sign_in -> ends(sign_in) <= now()
+      end
   end
 
   defp ends(%{ends: at}) when is_integer(at), do: at

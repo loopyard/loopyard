@@ -114,8 +114,12 @@ defmodule Loopyard.AgentVersions do
   end
 
   @doc "Hold every machine's agents of `kind` at `version`."
-  def pin(kind, version) when kind in @kinds and is_binary(version),
-    do: put(kind, Map.put(get(kind), "pin", version))
+  def pin(kind, version) when kind in @kinds and is_binary(version) do
+    # It becomes part of a command on every machine.
+    if version =~ ~r/\A[0-9][0-9A-Za-z.+-]{0,63}\z/,
+      do: put(kind, Map.put(get(kind), "pin", version)),
+      else: :error
+  end
 
   @doc "Let agents of `kind` follow the newest release again."
   def unpin(kind) when kind in @kinds, do: put(kind, Map.put(get(kind), "pin", nil))

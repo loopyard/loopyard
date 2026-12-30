@@ -6,7 +6,7 @@ defmodule LoopyardWeb.AccountLive do
   """
   use LoopyardWeb, :live_view
 
-  alias Loopyard.{Accounts, Agents, Fleet, Machines, Inference.Providers}
+  alias Loopyard.{Accounts, Agents, Fleet, Machines, People, Inference.Providers}
 
   # Changes that arrive close together are read once.
   @settle 250
@@ -16,6 +16,7 @@ defmodule LoopyardWeb.AccountLive do
     case Loopyard.id?(id) && Accounts.get(id) do
       %{} = account ->
         inline = Providers.inline_sign_in(account)
+        owner? = People.owner?(socket.assigns.person)
 
         if connected?(socket) do
           Accounts.subscribe()
@@ -24,7 +25,7 @@ defmodule LoopyardWeb.AccountLive do
           if inline, do: inline.subscribe()
           Accounts.check_soon(id)
           # Come to sign in again (`Providers.reconnect_path/2`): it is begun.
-          if inline && params["sign_in"] == "now" &&
+          if owner? && inline && params["sign_in"] == "now" &&
                Application.get_env(:loopyard, :sign_in_on_open, true) &&
                not mine?(inline.state(), id),
              do: inline.start({:account, id})
@@ -34,6 +35,7 @@ defmodule LoopyardWeb.AccountLive do
          socket
          |> assign(
            id: id,
+           owner?: owner?,
            agent: LoopyardWeb.Reconnect.agent(params),
            editing: nil,
            removing: false,
@@ -68,7 +70,13 @@ defmodule LoopyardWeb.AccountLive do
     end
   end
 
+  # Its sign-in, and whether it is here at all, are an owner's
+  # (`LoopyardWeb.OwnerOnly`).
   @impl true
+  def handle_event(event, _params, %{assigns: %{owner?: false}} = socket)
+      when event in ~w(sign_in sign_in_code sign_in_cancel remove),
+      do: {:noreply, socket}
+
   def handle_event("edit", %{"row" => row}, socket),
     do: {:noreply, update(socket, :editing, &if(&1 == row, do: nil, else: row))}
 
@@ -202,7 +210,7 @@ defmodule LoopyardWeb.AccountLive do
             </form>
           </.setting>
           <.setting
-            :if={@provider.sign_in}
+            :if={@owner? && @provider.sign_in}
             row="sign_in"
             label="Sign-in"
             value={signed(@account)}
@@ -227,6 +235,7 @@ defmodule LoopyardWeb.AccountLive do
           </.setting>
         </div>
         <.button
+          :if={@owner?}
           kind={:danger}
           class="mx-mid"
           phx-click="remove"
@@ -311,12 +320,13 @@ defmodule LoopyardWeb.AccountLive do
     """
   end
 
-  defp signing(assigns), do: Map.take(assigns, [:id, :account, :provider, :sign_in])
+  defp signing(assigns), do: Map.take(assigns, [:id, :account, :provider, :sign_in, :owner?])
 
   attr :id, :string, required: true
   attr :account, :map, required: true
   attr :provider, :map, required: true
   attr :sign_in, :any, required: true
+  attr :owner?, :boolean, required: true
 
   # What keeps the account from running agents, and signing it in again as
   # it goes: on both its pages, since either can start it.
@@ -335,7 +345,8 @@ defmodule LoopyardWeb.AccountLive do
           This account can't run agents
         </p>
         <p class="text-body">{@account.check["error"]}</p>
-        <.button :if={@provider.sign_in} kind={:primary} phx-click="sign_in" class="w-full">Sign in again</.button>
+        <.button :if={@owner? && @provider.sign_in} kind={:primary} phx-click="sign_in" class="w-full">Sign in again</.button>
+        <p :if={!@owner?} class="text-body">An owner can sign it in again.</p>
       </div>
       <.note
         :if={Accounts.ending?(@account) and not mine?(@sign_in, @id)}
@@ -343,7 +354,7 @@ defmodule LoopyardWeb.AccountLive do
       >
         {@account.check["error"]}
       </.note>
-      <.sign_in_steps :if={mine?(@sign_in, @id)} state={@sign_in} />
+      <.sign_in_steps :if={@owner? && mine?(@sign_in, @id)} state={@sign_in} />
     </div>
     """
   end

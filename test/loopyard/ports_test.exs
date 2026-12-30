@@ -661,6 +661,57 @@ defmodule Loopyard.PortsTest do
     {listener, port}
   end
 
+  test "what a dev server answers cannot have the browser forget Loopyard's sign-in" do
+    {head, false} =
+      Loopyard.Ports.Door.answer_head(
+        "HTTP/1.1 200 OK\r\nClear-Site-Data: \"cookies\"\r\nContent-Type: text/plain"
+      )
+
+    head = IO.iodata_to_binary(head)
+    refute head =~ ~r/clear-site-data/i
+    assert head =~ "Content-Type: text/plain"
+  end
+
+  test "a visitor that says who it is a byte at a time is let go in time" do
+    {:ok, listener} = :gen_tcp.listen(0, [:binary, active: false, ip: {127, 0, 0, 1}])
+    {:ok, port} = :inet.port(listener)
+    {:ok, slow} = :gen_tcp.connect({127, 0, 0, 1}, port, [:binary, active: false])
+    {:ok, client} = :gen_tcp.accept(listener)
+    test = self()
+
+    door =
+      spawn(fn ->
+        receive do: (:go -> :ok)
+        Loopyard.Ports.Door.run(client, fn _ -> send(test, :let_in) end, 1)
+      end)
+
+    ref = Process.monitor(door)
+    :gen_tcp.controlling_process(client, door)
+    send(door, :go)
+    began = System.monotonic_time(:millisecond)
+
+    dripping =
+      spawn_link(fn ->
+        for _ <- 1..40, do: {:gen_tcp.send(slow, "x"), Process.sleep(500)}
+      end)
+
+    assert_receive {:DOWN, ^ref, _, _, _}, 14_000
+    assert System.monotonic_time(:millisecond) - began < 13_000
+    refute_received :let_in
+    Process.unlink(dripping)
+    Process.exit(dripping, :kill)
+  end
+
+  test "a link in a moved folder climbs only at its beginning" do
+    inside? = &LoopyardRunner.Pack.Format.inside?/2
+    assert inside?.("a/b/l", "../../c")
+    assert inside?.("l", "a/b")
+    refute inside?.("l", "../c")
+    # `p` may be a link to `.`: then this is above the folder.
+    refute inside?.("l", "p/p/../../..")
+    refute inside?.("l", "p/..")
+  end
+
   defp far_reader, do: Process.get(:far_reader)
 
   defp echo(socket) do

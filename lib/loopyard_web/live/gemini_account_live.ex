@@ -5,6 +5,7 @@ defmodule LoopyardWeb.GeminiAccountLive do
   takes the key before anything is kept.
   """
   use LoopyardWeb, :live_view
+  on_mount LoopyardWeb.OwnerOnly
 
   alias Loopyard.{Accounts, Gemini.Credentials}
 

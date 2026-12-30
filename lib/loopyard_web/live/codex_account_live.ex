@@ -9,6 +9,7 @@ defmodule LoopyardWeb.CodexAccountLive do
   itself once OpenAI says yes.
   """
   use LoopyardWeb, :live_view
+  on_mount LoopyardWeb.OwnerOnly
 
   alias Loopyard.{Accounts, CodexSignIn}
 

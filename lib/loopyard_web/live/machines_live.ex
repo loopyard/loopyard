@@ -283,7 +283,11 @@ defmodule LoopyardWeb.MachinesLive do
              "terminal",
              "screen",
              "screen_share",
-             "without"
+             "without",
+             "pin",
+             "unpin",
+             "check_harnesses",
+             "install"
            ],
       do: {:noreply, socket}
 
@@ -2035,7 +2039,13 @@ defmodule LoopyardWeb.MachinesLive do
                 {if(a.have == :unread, do: "Installed, version not read", else: a.have)}
               </:trail>
               <:trail :if={a.phase != :running and !a.have}>
-                <.button phx-click="install" phx-value-id={@m.machine.id} phx-value-name={a.name}>
+                <span :if={!@owner?}>Not installed</span>
+                <.button
+                  :if={@owner?}
+                  phx-click="install"
+                  phx-value-id={@m.machine.id}
+                  phx-value-name={a.name}
+                >
                   {if a.phase == :failed, do: "Try again", else: "Install"}
                 </.button>
               </:trail>

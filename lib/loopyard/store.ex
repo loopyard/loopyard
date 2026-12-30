@@ -51,7 +51,7 @@ defmodule Loopyard.Store do
 
   @doc "Save a record (create or replace)."
   def put(%module{id: id} = record) when is_map_key(@kinds, module) and is_binary(id),
-    do: GenServer.call(__MODULE__, {:put, record})
+    do: kept(GenServer.call(__MODULE__, {:put, record}))
 
   @doc """
   Change a record that is still there: `fun` is given it as it stands now
@@ -60,7 +60,12 @@ defmodule Loopyard.Store do
   was removed since.
   """
   def update(module, id, fun) when is_map_key(@kinds, module) and is_function(fun, 1),
-    do: GenServer.call(__MODULE__, {:update, module, id, fun})
+    do: kept(GenServer.call(__MODULE__, {:update, module, id, fun}))
+
+  # What could not be kept (the disk is full) is the caller's to know of,
+  # and only the caller's: everything else stands on this process.
+  defp kept({:raised, error, stacktrace}), do: reraise(error, stacktrace)
+  defp kept(record), do: record
 
   @doc "Forget a record. Its file is removed; anything else in its folder stays."
   def delete(module, id), do: GenServer.call(__MODULE__, {:delete, module, id})
@@ -83,11 +88,12 @@ defmodule Loopyard.Store do
   end
 
   @impl true
-  def handle_call({:put, record}, _from, state), do: {:reply, keep(record), state}
+  def handle_call({:put, record}, _from, state),
+    do: {:reply, attempt(fn -> keep(record) end), state}
 
   def handle_call({:update, module, id, fun}, _from, state) do
     case :ets.lookup(@table, {module, id}) do
-      [{_, record}] -> {:reply, keep(fun.(record)), state}
+      [{_, record}] -> {:reply, attempt(fn -> keep(fun.(record)) end), state}
       [] -> {:reply, nil, state}
     end
   end
@@ -96,6 +102,12 @@ defmodule Loopyard.Store do
     File.rm(file(module, id))
     :ets.delete(@table, {module, id})
     {:reply, :ok, state}
+  end
+
+  defp attempt(fun) do
+    fun.()
+  rescue
+    error -> {:raised, error, __STACKTRACE__}
   end
 
   defp keep(%module{id: id} = record) do

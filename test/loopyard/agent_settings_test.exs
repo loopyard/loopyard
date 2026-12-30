@@ -139,6 +139,11 @@ defmodule Loopyard.AgentSettingsTest do
       "/tmp/ls",
       "sort -o out.txt in.txt",
       "sort --output=out in",
+      "sort --outpu=out in",
+      "sort --compress-prog=./x in",
+      "git diff --outp=/tmp/x",
+      "git diff --ext-d",
+      "file --comp -m x",
       "tree -o out.txt",
       "rg --pre ./x foo",
       "file -C -m x",
@@ -183,6 +188,21 @@ defmodule Loopyard.AgentSettingsTest do
         assert bash(unquote(command)) == :ask
         refute Shell.read_only?(unquote(command))
       end
+    end
+
+    test "what is read goes to the model: where keys are kept is asked about" do
+      for command <- ["cat ~/.ssh/id_ed25519", "ls && head ~/.aws/credentials", "jq env x"],
+          do: assert(bash(command) == :ask)
+
+      read = &AgentSettings.decide("claude", "Read", %{"file_path" => &1})
+      assert read.("/Users/a/p/README.md") == :allow
+      assert read.("/Users/a/.netrc") == :ask
+
+      assert AgentSettings.decide("claude", "Grep", %{"pattern" => "x", "path" => "/a/.ssh"}) ==
+               :ask
+
+      # The person said never to ask: that stands.
+      assert AgentSettings.decide("claude", "Read", %{"file_path" => "/a/.netrc"}, true) == :allow
     end
 
     test "a request without a command asks" do

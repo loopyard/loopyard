@@ -434,7 +434,14 @@ defmodule Loopyard.Application do
       Loopyard.Kernels,
       Loopyard.WireWatch,
       {Registry, keys: :unique, name: Loopyard.Agents.Registry},
-      {DynamicSupervisor, name: Loopyard.Agents.Supervisor, strategy: :one_for_one},
+      # Each agent holds back its own starts when it keeps ending
+      # (`Loopyard.Agents.Server`); the count here is for all of them at
+      # once, and one agent must not reach it and end the server.
+      {DynamicSupervisor,
+       name: Loopyard.Agents.Supervisor,
+       strategy: :one_for_one,
+       max_restarts: 1_000,
+       max_seconds: 5},
       {Registry, keys: :unique, name: Loopyard.Attached.Previews},
       Loopyard.Ports.Grants,
       Loopyard.Ports,

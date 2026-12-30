@@ -4,7 +4,7 @@ defmodule LoopyardWeb.AccountsLive do
 
   import LoopyardWeb.UI.Home, only: [account_rows: 1, inference_week: 1, provider_mark: 1]
 
-  alias Loopyard.{Accounts, Agents, Fleet}
+  alias Loopyard.{Accounts, Agents, Fleet, People}
 
   # Changes that arrive close together are read once.
   @settle 250
@@ -32,12 +32,17 @@ defmodule LoopyardWeb.AccountsLive do
 
   @impl true
   def handle_event("remove", %{"id" => id}, socket) do
-    if Enum.any?(Agents.list(), &(&1.account_id == id)) do
-      {:noreply,
-       put_flash(socket, :error, "Agents still use that account. Move them to another first.")}
-    else
-      Accounts.remove(id)
-      {:noreply, load(socket)}
+    cond do
+      not People.owner?(socket.assigns.person) ->
+        {:noreply, socket}
+
+      Enum.any?(Agents.list(), &(&1.account_id == id)) ->
+        {:noreply,
+         put_flash(socket, :error, "Agents still use that account. Move them to another first.")}
+
+      true ->
+        Accounts.remove(id)
+        {:noreply, load(socket)}
     end
   end
 

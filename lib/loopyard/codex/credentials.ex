@@ -77,6 +77,22 @@ defmodule Loopyard.Codex.Credentials do
     end
   end
 
+  @doc """
+  Whether `a` came of renewing `b`: the same account with another renewal
+  token, not older than it. The token before works once, so one that takes
+  its place must be kept even when it says nothing of when it was renewed.
+  """
+  def replaces?(a, b) do
+    with %{account: account} when is_binary(account) <- sign_in(a),
+         %{account: ^account} <- sign_in(b) do
+      renews(a) != renews(b) and not newer?(b, a)
+    else
+      _ -> false
+    end
+  end
+
+  defp renews(credential), do: Jason.decode!(credential)["tokens"]["refresh_token"]
+
   defp validate_key(key, text) do
     if not String.starts_with?(key, "sk-ant-") and key =~ ~r/\Ask-[A-Za-z0-9_-]{20,}\z/,
       do: {:ok, text, nil},

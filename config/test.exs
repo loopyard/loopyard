@@ -1,5 +1,19 @@
 import Config
 
+# Everything a run writes to the system's temporary folder, and what it
+# starts writes there, goes in one folder of the run's own, removed when it
+# is over (`test/test_helper.exs`): names in tests are only unique within a
+# run, and one that found an earlier run's file there read it as its own.
+# Short, for the sockets that tests keep in it.
+scratch = "/tmp/lyt-#{System.pid()}"
+
+if System.get_env("LOOPYARD_TEST_SCRATCH") != scratch do
+  File.rm_rf!(scratch)
+  File.mkdir_p!(scratch)
+  File.chmod!(scratch, 0o700)
+  System.put_env(%{"TMPDIR" => scratch, "LOOPYARD_TEST_SCRATCH" => scratch})
+end
+
 # LOOPYARD_TEST_PORT moves the listener, for two checkouts testing at once;
 # the range agents' ports are given moves with it, a thousand above, since
 # a port test in one run cannot have a number the other run holds.

@@ -337,6 +337,34 @@ defmodule LoopyardWeb.PagesTest do
     assert has_element?(home, ~s|#home-grow a[href="/accounts/new"]|)
   end
 
+  test "a member adds accounts and names them; signing one in again and removing it are an owner's",
+       ctx do
+    member = Loopyard.TestSession.conn(build_conn(), "Ana", "member")
+    assert {:ok, _, _} = live(member, "/accounts/new")
+
+    {:ok, codex} = Loopyard.Accounts.add_codex("Codex", "sk-abcdefghijklmnopqrstuvwxyz")
+    on_exit(fn -> Loopyard.Accounts.remove(codex.id) end)
+
+    assert {:error, {:redirect, %{to: "/inference"}}} =
+             live(member, "/accounts/#{codex.id}/codex")
+
+    {:ok, page, html} = live(member, "/accounts/#{codex.id}/settings")
+    refute html =~ "Remove account"
+    refute html =~ "Sign in again"
+    for _ <- 1..2, do: render_hook(page, "remove", %{})
+    assert Loopyard.Accounts.get(codex.id)
+
+    {:ok, list, _} = live(member, "/inference")
+    render_hook(list, "remove", %{"id" => codex.id})
+    assert Loopyard.Accounts.get(codex.id)
+
+    Loopyard.Accounts.refuse(ctx.a.id, "No longer accepted.")
+    on_exit(fn -> Loopyard.Accounts.works(ctx.a.id) end)
+    {:ok, _, html} = live(member, "/accounts/#{ctx.a.id}")
+    assert html =~ "An owner can sign it in again."
+    refute html =~ ~s(phx-click="sign_in")
+  end
+
   test "Inference leads with seven-day usage and estimated cost, then account details",
        %{conn: conn} = ctx do
     agent = agent(ctx, %{"name" => "billing"})

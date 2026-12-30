@@ -5,6 +5,7 @@ defmodule LoopyardWeb.GoogleAccountLive do
   page of its own (`LoopyardWeb.GeminiAccountLive`).
   """
   use LoopyardWeb, :live_view
+  on_mount LoopyardWeb.OwnerOnly
   alias Loopyard.{Accounts, GeminiSignIn}
 
   @impl true

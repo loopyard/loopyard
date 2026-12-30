@@ -173,6 +173,7 @@ defmodule Loopyard.Agents.Server do
   alias Loopyard.Moves.{Sources, Stage, Turns}
 
   @ack_ms 150
+  @write_again_ms 10_000
   @flush_ms 50
   # What a move to another machine changes in the agent's record, and is put
   # back if the agent does not start there.
@@ -191,40 +192,72 @@ defmodule Loopyard.Agents.Server do
   @impl true
   def init(id) do
     case Store.get(Agent, id) do
-      %Agent{archived: false} = agent -> {:ok, %{id: id, agent: agent}, {:continue, :load}}
-      _ -> :ignore
+      %Agent{archived: false} = agent ->
+        if again_and_again?(id),
+          do: :ignore,
+          else: {:ok, %{id: id, agent: agent}, {:continue, :load}}
+
+      _ ->
+        :ignore
+    end
+  end
+
+  # One that ends as often as it starts is left alone for a while, and then
+  # tried again: it must take nothing else down with it, and its machine
+  # keeps what it said until it is back.
+  @starts 5
+  @rest_ms 60_000
+
+  defp again_and_again?(id) do
+    registry = Loopyard.Agents.Registry
+    key = {:starts, id}
+    now = System.monotonic_time(:millisecond)
+
+    recent =
+      case Registry.meta(registry, key) do
+        {:ok, times} -> Enum.filter(times, &(now - &1 < @rest_ms))
+        :error -> []
+      end
+
+    if length(recent) >= @starts do
+      # Said, and its next start arranged, once for each rest.
+      if Registry.meta(registry, {:resting, id}) != {:ok, hd(recent)} do
+        Registry.put_meta(registry, {:resting, id}, hd(recent))
+        Logger.error("agent #{id}: ended #{@starts} times within a minute; left for a while")
+        :timer.apply_after(@rest_ms + 1_000, Agents, :wake, [id])
+      end
+
+      true
+    else
+      Registry.put_meta(registry, key, [now | recent])
+      false
     end
   end
 
   @impl true
   def handle_continue(:load, %{id: id, agent: agent}) do
-    entries = Log.read(id)
-    {reader, transcript, meter, model, steps} = replay(entries)
+    was = replay(id, Log.stream(id), agent.incarnation)
+    {reader, transcript, meter, model, steps} = was.read
     proc = if reader.proc != :none, do: Agents.proc_id(agent)
 
     state = %{
       id: id,
       # The stamps of the messages sent from a page, so one sent again after
       # a reload goes once (`{:send, …, stamp}`).
-      stamps: Map.new(for(%{"stamp" => stamp} <- entries, is_binary(stamp), do: {stamp, true})),
-      receipts: AgentMessages.receipts(entries, proc),
+      stamps: was.stamps,
+      receipts: AgentMessages.receipts(Enum.reverse(was.deliveries), proc),
       agent: agent,
       log: Log.open(id),
-      n: entries |> Enum.map(&(&1["n"] || 0)) |> Enum.max(fn -> 0 end),
+      n: was.n,
       # When it last did something: not when it last started or stopped.
-      at: Log.last_activity(entries) || agent.active_at,
+      at: was.at || agent.active_at,
       reader: reader,
       transcript: transcript,
       meter: meter,
       proc: proc,
       os_pid: nil,
       # The last line stored for the process that is (believed) running.
-      seq:
-        Enum.find_value(
-          Enum.reverse(entries),
-          0,
-          &(&1["i"] == agent.incarnation && is_integer(&1["s"]) && &1["s"])
-        ),
+      seq: was.seq,
       phase:
         cond do
           proc == nil -> :idle
@@ -338,28 +371,71 @@ defmodule Loopyard.Agents.Server do
   (`Loopyard.Transcript`), read without a server: for an archived agent.
   """
   def record_items(id) do
-    {_reader, transcript, _meter, _model, _steps} = replay(Log.read(id))
+    {_reader, transcript, _meter, _model, _steps} = replay(id, Log.stream(id), nil).read
     Transcript.list(transcript)
   end
 
-  defp replay(entries) do
+  # Gone through once, an entry at a time, keeping only what is needed.
+  defp replay(id, entries, incarnation) do
     cutoff = minute() - 11
 
-    Enum.reduce(entries, {%Reader{}, Transcript.new(), %{}, nil, %{}}, fn entry,
-                                                                          {reader, transcript,
-                                                                           meter, model, steps} ->
-      {reader, ops} = Reader.read(reader, entry)
+    start = %{
+      read: {%Reader{}, Transcript.new(), %{}, nil, %{}},
+      stamps: %{},
+      deliveries: [],
+      n: 0,
+      at: nil,
+      seq: 0
+    }
 
-      {r, t, m, model} =
-        Enum.reduce(ops, {reader, transcript, meter, model}, fn
-          {:meter, fields}, {r, t, m, model} -> {r, t, Map.merge(m, fields), model}
-          {:model, nil}, {r, t, _m, _was} -> {r, t, %{}, nil}
-          {:model, model}, {r, t, m, _was} -> {r, t, m, model}
-          op, {r, t, m, model} -> {r, Transcript.change(t, op), m, model}
-        end)
+    Enum.reduce(entries, start, fn entry, was ->
+      was = %{
+        was
+        | n: if(is_integer(entry["n"]), do: max(was.n, entry["n"]), else: was.n),
+          at: (Log.activity?(entry) && is_integer(entry["t"]) && entry["t"]) || was.at,
+          seq:
+            if(incarnation != nil and entry["i"] == incarnation and is_integer(entry["s"]),
+              do: entry["s"],
+              else: was.seq
+            ),
+          stamps:
+            if(is_binary(entry["stamp"]),
+              do: Map.put(was.stamps, entry["stamp"], true),
+              else: was.stamps
+            ),
+          deliveries:
+            if(entry["e"] == "delivery", do: [entry | was.deliveries], else: was.deliveries)
+      }
 
-      {r, t, m, model, count(steps, entry, ops, cutoff)}
+      # One that cannot be read is passed over, as it was when it came
+      # (`set_aside/5`): it is in the record for good, and an agent that
+      # ended on it would end on it at every start.
+      try do
+        %{was | read: replay_entry(entry, was.read, cutoff)}
+      rescue
+        error ->
+          Logger.error(
+            "agent #{id}: entry #{inspect(entry["n"])} of its record passed over: " <>
+              Exception.format(:error, error, __STACKTRACE__)
+          )
+
+          was
+      end
     end)
+  end
+
+  defp replay_entry(entry, {reader, transcript, meter, model, steps}, cutoff) do
+    {reader, ops} = Reader.read(reader, entry)
+
+    {r, t, m, model} =
+      Enum.reduce(ops, {reader, transcript, meter, model}, fn
+        {:meter, fields}, {r, t, m, model} -> {r, t, Map.merge(m, fields), model}
+        {:model, nil}, {r, t, _m, _was} -> {r, t, %{}, nil}
+        {:model, model}, {r, t, m, _was} -> {r, t, m, model}
+        op, {r, t, m, model} -> {r, Transcript.change(t, op), m, model}
+      end)
+
+    {r, t, m, model, count(steps, entry, ops, cutoff)}
   end
 
   # Each new item (a step, a reply, a message) counts for the minute it was
@@ -1265,8 +1341,15 @@ defmodule Loopyard.Agents.Server do
   end
 
   def handle_cast({:runner, {:exited, proc, seq, status, tail}}, %{proc: proc} = state) do
-    send_runner(state, {:ack, proc, seq})
-    {:noreply, state |> exited(status, tail) |> publish()}
+    now = state |> exited(status, tail) |> publish()
+    # Not in the record yet (`record/2`): said again when it is asked for.
+    if Log.kept?(), do: send_runner(state, {:ack, proc, seq})
+    {:noreply, now}
+  rescue
+    # Taken all the same, or it comes again and ends this process each time.
+    error ->
+      send_runner(state, {:ack, proc, seq})
+      reraise error, __STACKTRACE__
   end
 
   # Its Claude asks, through its Loopyard tools, what it may change or for
@@ -1721,8 +1804,21 @@ defmodule Loopyard.Agents.Server do
   end
 
   def handle_info(:ack, state) do
-    if state.proc, do: send_runner(state, {:ack, state.proc, state.seq})
+    # Only what is in the record: the runner keeps the rest until it is.
+    if state.proc && Log.kept?(), do: send_runner(state, {:ack, state.proc, state.seq})
     {:noreply, %{state | ack: nil}}
+  end
+
+  def handle_info(:write_again, state) do
+    case Log.flush(state.log) do
+      :ok ->
+        Logger.info("agent #{state.id}: its record is written again")
+        {:noreply, schedule_ack(state)}
+
+      {:error, _} ->
+        Process.send_after(self(), :write_again, @write_again_ms)
+        {:noreply, state}
+    end
   end
 
   def handle_info({:timeout, timer, :interrupt}, %{interrupt: timer} = state),
@@ -1929,7 +2025,15 @@ defmodule Loopyard.Agents.Server do
   defp record(state, entry) do
     n = state.n + 1
     entry = Map.merge(entry, %{"n" => n, "t" => Loopyard.now()})
-    Log.append(state.log, entry)
+    held? = not Log.kept?()
+
+    # Not written (the disk is full): held here, tried again, and not
+    # acknowledged to its machine until it is.
+    with {:error, reason} when not held? <- Log.append(state.log, entry) do
+      Logger.error("agent #{state.id}: its record cannot be written (#{inspect(reason)}); held")
+      Process.send_after(self(), :write_again, @write_again_ms)
+    end
+
     state = if Log.activity?(entry), do: %{state | at: entry["t"]}, else: state
     fold(%{state | n: n}, entry)
   end

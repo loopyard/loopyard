@@ -86,7 +86,7 @@ defmodule Loopyard.Accounts do
          ^kind <- Providers.kind(account),
          {:ok, credential, _} <- provider(account).credentials.parse(text) do
       Loopyard.write_private!(token_file(id), credential)
-      {:ok, changed(Store.put(%{account | signed_at: Loopyard.now(), check: nil}))}
+      change(id, &%{&1 | signed_at: Loopyard.now(), check: nil})
     else
       _ -> :error
     end
@@ -94,9 +94,9 @@ defmodule Loopyard.Accounts do
 
   @doc "The account's own sign-in, renewed (`Loopyard.SignIns`)."
   def renewed(id, credential) do
-    with %Account{} = account <- get(id) do
+    with %Account{} <- get(id) do
       Loopyard.write_private!(token_file(id), credential)
-      changed(Store.put(%{account | check: nil}))
+      change(id, &%{&1 | check: nil})
     end
 
     :ok
@@ -115,15 +115,13 @@ defmodule Loopyard.Accounts do
   def works(id) do
     with %Account{} = account <- get(id),
          true <- refused?(account),
-         do: changed(Store.put(%{account | check: nil}))
+         do: change(id, &%{&1 | check: nil})
 
     :ok
   end
 
   defp checked(id, check) do
-    with %Account{} = account <- get(id),
-         do: changed(Store.put(%{account | check: Map.put(check, "at", Loopyard.now())}))
-
+    change(id, &%{&1 | check: Map.put(check, "at", Loopyard.now())})
     :ok
   end
 
@@ -148,6 +146,14 @@ defmodule Loopyard.Accounts do
 
   defp provider(account), do: Loopyard.Inference.Providers.for_account(account)
 
+  # An account as it stands now, changed: two changes at once keep both.
+  defp change(id, fun) do
+    case Store.update(Account, id, fun) do
+      %Account{} = account -> {:ok, changed(account)}
+      nil -> :error
+    end
+  end
+
   defp create(name, token, kind) do
     now = Loopyard.now()
 
@@ -164,21 +170,16 @@ defmodule Loopyard.Accounts do
   end
 
   def rename(id, name) do
-    with %Account{} = account <- get(id), name when name != "" <- String.trim(name) do
-      {:ok, changed(Store.put(%{account | name: name}))}
-    else
-      _ -> :error
+    case String.trim(name) do
+      "" -> :error
+      name -> change(id, &%{&1 | name: name})
     end
   end
 
   @doc "Note which Claude login an account is, for the owner to tell them apart."
   def note(id, login) when is_binary(login) do
-    with %Account{} = account <- get(id) do
-      login = login |> String.trim() |> String.slice(0, 120)
-      {:ok, changed(Store.put(%{account | login: if(login == "", do: nil, else: login)}))}
-    else
-      _ -> :error
-    end
+    login = login |> String.trim() |> String.slice(0, 120)
+    change(id, &%{&1 | login: if(login == "", do: nil, else: login)})
   end
 
   @doc "Remove an account and its token."
@@ -222,8 +223,9 @@ defmodule Loopyard.Accounts do
         out = Map.put(account.models_out || %{}, family, resets)
 
         if out != account.models_out,
-          do: changed(Store.put(%{account | models_out: out})),
-          else: :ok
+          do: change(id, &%{&1 | models_out: Map.put(&1.models_out || %{}, family, resets)})
+
+        :ok
 
       nil ->
         :ok
@@ -253,8 +255,9 @@ defmodule Loopyard.Accounts do
       %Account{limits: ^info} ->
         :ok
 
-      %Account{} = account ->
-        changed(Store.put(%{account | limits: info, limits_at: Loopyard.now()}))
+      %Account{} ->
+        change(id, &%{&1 | limits: info, limits_at: Loopyard.now()})
+        :ok
 
       nil ->
         :ok
@@ -275,8 +278,6 @@ defmodule Loopyard.Accounts do
           _ -> {{:refused, "It has no working sign-in. Sign in again."}, nil}
         end
 
-      account = if info, do: %{account | limits: info, limits_at: Loopyard.now()}, else: account
-
       check =
         case result do
           :ok -> %{"ok" => true, "at" => Loopyard.now()}
@@ -285,7 +286,17 @@ defmodule Loopyard.Accounts do
           {:error, text} -> %{"ok" => nil, "at" => Loopyard.now(), "error" => text}
         end
 
-      changed(Store.put(%{account | check: check}))
+      # Asked over the network, which takes a while: only what was learned is
+      # changed, and nothing when it was signed in again meanwhile.
+      change(id, fn
+        %{signed_at: at} = now when at == account.signed_at ->
+          now = if info, do: %{now | limits: info, limits_at: Loopyard.now()}, else: now
+          %{now | check: check}
+
+        now ->
+          now
+      end)
+
       if check == nil or check["ok"], do: :ok, else: {:error, check["error"]}
     else
       false -> :ok

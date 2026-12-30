@@ -133,6 +133,13 @@ export LOOPYARD_BUILD="$id"
 # A crash must not leave a dump in whatever folder the person happened to be in.
 export ERL_CRASH_DUMP_SECONDS=0
 
+# Each page, machine and agent is an open file or more, and what macOS
+# starts at login may have 256 of them at first. Raised, never lowered.
+files=$(ulimit -S -n)
+if [ "$files" != unlimited ] && [ "$files" -lt 65536 ]; then
+  ulimit -S -n 65536 2>/dev/null || ulimit -S -n "$(ulimit -H -n)" 2>/dev/null || true
+fi
+
 # +Bd: Ctrl-C stops it, without the Erlang break menu. +fnu: file names are
 # UTF-8 whatever the machine's locale says (a bare Linux box says none).
 # standard_io_encoding: the same for what a program reads and writes, since

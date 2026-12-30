@@ -50,8 +50,10 @@ defmodule LoopyardRunner.Proc do
   @max_buffer 128_000_000
   # Between the polite signal and the kill.
   @grace_ms 5_000
-  # How long an exited process waits for its exit to be acknowledged.
-  @linger_ms :timer.minutes(60)
+  # How long an exited process waits for its exit to be acknowledged: what
+  # it said last is only here until then, and the mothership may be away for
+  # days (the network there, a Mac waiting for its password).
+  @linger_ms :timer.hours(24 * 7)
   # How often the process tree is looked at, and how often while stopping.
   @tree_ms 3_000
   @stopping_ms 200

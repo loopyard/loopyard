@@ -24,10 +24,25 @@ defmodule Loopyard.Codex.Renewal do
     home = Loopyard.path(["accounts", id <> ".renewing"])
     left = with {:ok, text} <- File.read(file(home)), do: text, else: (_ -> "")
 
-    if Credentials.newer?(left, credential) do
+    if kept?(left, credential) do
       {:ok, left}
     else
-      with {:ok, codex} <- codex(), do: ask(codex, home, credential)
+      with {:ok, codex} <- codex(), :ok <- room(home), do: ask(codex, home, credential)
+    end
+  end
+
+  defp kept?(new, old), do: Credentials.newer?(new, old) or Credentials.replaces?(new, old)
+
+  # What comes back can be had once. With no room to write it down, the
+  # sign-in would be spent and lost, so none is asked for.
+  defp room(home) do
+    file = home <> ".room"
+    made = File.write(file, :binary.copy(<<1>>, 1_000_000), [:sync])
+    File.rm(file)
+
+    case made do
+      :ok -> :ok
+      {:error, _} -> {:error, "There is no room on this server's disk to renew this sign-in."}
     end
   end
 
@@ -73,7 +88,7 @@ defmodule Loopyard.Codex.Renewal do
         now = with {:ok, text} <- File.read(file(home)), do: text, else: (_ -> "")
 
         cond do
-          Credentials.newer?(now, credential) ->
+          kept?(now, credential) ->
             {:ok, now}
 
           match?(%{"result" => %{"account" => nil, "requiresOpenaiAuth" => true}}, answer) ->

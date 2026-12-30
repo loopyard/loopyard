@@ -90,7 +90,11 @@ defmodule Loopyard.AgentSettings.Shell do
   # search across a whole home folder still passes over such files.
   @private ~r/(\.ssh|\.aws|\.gnupg|\.netrc|\.npmrc|\.pgpass|\.docker\/config|\.kube|\.config\/gh|\.loopyard|\.claude\/\.credentials|\.codex\/auth|keychain|id_rsa|id_ed25519|id_ecdsa|\.pem\b|\.p12\b|\.key\b|\.env\b|credential|secret|token|password|passwd|shadow)/i
 
-  defp private?(%{words: [name | args]}) do
+  @doc "Whether a word names a place where keys and sign-ins are kept."
+  def private_word?(word), do: is_binary(word) and word =~ @private
+
+  @doc "Whether a simple command (`parse/1`) reads such a place."
+  def private?(%{words: [name | args]}) do
     Enum.any?(args, &(&1 =~ @private)) or
       (name == "jq" and Enum.any?(args, &(&1 =~ ~r/env/i)))
   end
@@ -228,7 +232,7 @@ defmodule Loopyard.AgentSettings.Shell do
 
   # `file -C` writes a compiled magic file.
   defp allowed?("file", args),
-    do: not Enum.any?(args, &(&1 == "--compile" or &1 =~ ~r/\A-[a-zA-Z]*C/))
+    do: not Enum.any?(args, &(String.starts_with?(&1, "--c") or &1 =~ ~r/\A-[a-zA-Z]*C/))
 
   @find_actions ~w(-delete -exec -execdir -ok -okdir -fprint -fprint0 -fprintf -fls)
   defp allowed?("find", args), do: not Enum.any?(args, &(&1 in @find_actions))
@@ -237,13 +241,14 @@ defmodule Loopyard.AgentSettings.Shell do
   defp allowed?("rg", args),
     do: not Enum.any?(args, &String.starts_with?(&1, ["--pre", "--hostname-bin"]))
 
-  # `-o` writes the output to a file; `--compress-program` runs one.
+  # `-o` writes the output to a file; `--compress-program` runs one. A long
+  # option may be cut short (`--outp=x`), so none that begins so is let by.
   defp allowed?("sort", args),
     do:
       not Enum.any?(
         args,
         &(&1 =~ ~r/\A-[a-zA-Z]*[oT]/ or
-            String.starts_with?(&1, ~w(--output --temporary-directory --compress-program)))
+            String.starts_with?(&1, ~w(--o --t --co)))
       )
 
   # `tree -o FILE` writes its output there; `-R` with `-H` writes a page
@@ -275,8 +280,7 @@ defmodule Loopyard.AgentSettings.Shell do
     do:
       not Enum.any?(
         args,
-        &(String.starts_with?(&1, "--output") or &1 in ["--ext-diff", "-o"] or
-            String.starts_with?(&1, "--exec"))
+        &String.starts_with?(&1, ~w(--ou --ext --exe -o -O --op))
       )
 
   defp git_sub(sub, _)

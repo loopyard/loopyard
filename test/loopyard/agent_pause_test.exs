@@ -314,6 +314,7 @@ defmodule Loopyard.AgentPauseTest do
 
   test "a sub-agent cut by the update: after, Claude is asked to have it go on, by its id", ctx do
     agent = working(ctx, "sub look around")
+    eventually(fn -> Agents.status(Agents.get(agent.id)).work != [] end, "its sub-agent")
 
     [%{id: id, name: "Look around", agent: true, at: at}] =
       Agents.status(Agents.get(agent.id)).work

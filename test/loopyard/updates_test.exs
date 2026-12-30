@@ -455,7 +455,9 @@ defmodule Loopyard.UpdatesTest do
       Fake.set("a", %{behind: ["Loopyard 3"], drained: true})
       until(fn -> pass(name).state == :done end, "the pass being done")
 
-      assert [%{"steps" => steps}] = Updates.history(name, "a", 5)
+      # It is behind on Loopyard 3 still, so another pass may have begun
+      # by now: this one is the oldest.
+      %{"steps" => steps} = name |> Updates.history("a", 5) |> List.last()
 
       assert %{"to" => "Loopyard 3, Claude Code 9"} =
                Enum.find(steps, &(&1["step"] == "switch"))

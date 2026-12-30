@@ -143,6 +143,14 @@ defmodule Loopyard.SignInsTest do
     assert Bitwise.band(File.stat!(home(account.id)).mode, 0o077) == 0
   end
 
+  test "one offered in the place of one that works is not taken", ctx do
+    account = account(sign_in("good", "works", 5))
+    agent(ctx, %{"account_id" => account.id})
+    SignIns.offered(ctx.machine.id, "codex", account.id, sign_in("theirs", "theirs", 1))
+    settled()
+    assert ours(account.id)["access_token"] == "works"
+  end
+
   test "one offered by a machine with no agent on the account is not taken", ctx do
     account = account(sign_in("good", "works", 5))
     SignIns.offered(ctx.machine.id, "codex", account.id, sign_in("good", "theirs", 1))
@@ -197,6 +205,14 @@ defmodule Loopyard.SignInsTest do
     eventually(fn -> said(agent.id) != [] and phase(agent.id) == :ready end, "the answer", 800)
     eventually(fn -> words(agent.id) != {"Can't sign in", :bad} end)
     refute Accounts.refused?(Accounts.get(ctx.a.id))
+  end
+
+  test "a renewed sign-in is kept though it does not say when it was renewed" do
+    old = sign_in("once", "works", 9)
+    new = old |> Jason.decode!() |> put_in(["tokens", "refresh_token"], "next") |> Jason.encode!()
+    assert Credentials.replaces?(new, old)
+    refute Credentials.replaces?(old, old)
+    refute Credentials.replaces?(sign_in("before", "works", 12), old)
   end
 
   test "what a machine is given: a key as it is, a sign-in without its renewal token" do

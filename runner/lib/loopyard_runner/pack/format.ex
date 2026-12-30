@@ -115,7 +115,10 @@ defmodule LoopyardRunner.Pack.Format do
   @doc """
   Whether a link called `name` pointing at `target` stays inside the
   folder: a relative target that, followed part by part from where the
-  link is, never steps above the top. A dangling one inside is fine.
+  link is, never steps above the top. A dangling one inside is fine. It may
+  only climb at its beginning, where what is above it is a folder: after a
+  name, `..` is above whatever that name leads to, and another link there
+  could have it lead outside.
   """
   def inside?(name, target) do
     String.valid?(target) and target != "" and not String.starts_with?(target, "/") and
@@ -127,5 +130,5 @@ defmodule LoopyardRunner.Pack.Format do
   defp climb([part | rest], depth) when part in ["", "."], do: climb(rest, depth)
   defp climb([".." | _rest], 0), do: false
   defp climb([".." | rest], depth), do: climb(rest, depth - 1)
-  defp climb([_part | rest], depth), do: climb(rest, depth + 1)
+  defp climb(rest, _depth), do: ".." not in rest
 end

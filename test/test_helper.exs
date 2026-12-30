@@ -16,4 +16,5 @@ ExUnit.start(
 ExUnit.after_suite(fn _ ->
   LoopyardRunner.Procs.end_all()
   File.rm_rf(LoopyardRunner.state_dir())
+  if dir = System.get_env("LOOPYARD_TEST_SCRATCH"), do: File.rm_rf(dir)
 end)

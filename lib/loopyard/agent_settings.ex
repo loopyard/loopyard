@@ -133,7 +133,7 @@ defmodule Loopyard.AgentSettings do
       matches?(entry["refuse"], tool, command) -> :refuse
       matches?(entry["always_ask"], tool, command) -> :ask
       never_ask? -> :allow
-      never_ask?(entry["never_ask"], tool, command) -> :allow
+      never_ask?(entry["never_ask"], tool, command || input) -> :allow
       true -> :ask
     end
   end
@@ -160,7 +160,8 @@ defmodule Loopyard.AgentSettings do
     case Shell.parse(Shell.unwrap(command)) do
       {:ok, segments} ->
         Enum.all?(segments, fn s ->
-          (reading? and Shell.read_only_segment?(s)) or Enum.any?(rules, &covers?(&1, s))
+          (reading? and Shell.read_only_segment?(s) and not Shell.private?(s)) or
+            Enum.any?(rules, &covers?(&1, s))
         end)
 
       :unknown ->
@@ -168,8 +169,14 @@ defmodule Loopyard.AgentSettings do
     end
   end
 
-  defp never_ask?(rules, tool, _),
-    do: (@reading in rules and tool in @reading_tools) or %{"tool" => tool} in rules
+  defp never_ask?(rules, tool, input),
+    do:
+      (@reading in rules and tool in @reading_tools and not private?(input)) or
+        %{"tool" => tool} in rules
+
+  # What a reading tool is pointed at: a file, a folder, a pattern of names.
+  defp private?(input),
+    do: Enum.any?(~w(file_path path glob), &Shell.private_word?(is_map(input) && input[&1]))
 
   defp covers?(%{"tool" => "Bash", "command" => prefix}, %{words: words}),
     do: List.starts_with?(words, String.split(prefix))

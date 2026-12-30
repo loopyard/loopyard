@@ -591,13 +591,18 @@ defmodule Loopyard.Agents do
     if elem(message, 0) == :exited, do: Loopyard.Ports.proc_ended(machine_id, proc)
 
     with {:ok, agent_id, _incarnation} <- parse(proc),
-         %Agent{machine_id: ^machine_id, archived: false} <- get(agent_id),
-         {:ok, pid} <- ensure(agent_id) do
-      GenServer.cast(pid, {:runner, message})
+         %Agent{machine_id: ^machine_id, archived: false} <- get(agent_id) do
+      # One that is not up for now (`Server`) is still answered for: its
+      # machine keeps what it said, and is asked for it when it is back.
+      with {:ok, pid} <- ensure(agent_id), do: GenServer.cast(pid, {:runner, message})
+      :ok
     else
       _ -> disown(machine_id, message)
     end
   end
+
+  @doc "Start an agent's server again, after it was left alone for a while."
+  def wake(id), do: ensure(id)
 
   # A process nobody here answers for is ended, and its exit acknowledged so
   # the runner can let go of it.

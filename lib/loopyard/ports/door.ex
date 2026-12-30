@@ -383,7 +383,9 @@ defmodule Loopyard.Ports.Door do
             [name, value] ->
               name = String.downcase(String.trim(name))
 
-              name in ["connection", "keep-alive"] or
+              # A dev server that has the browser forget everything for
+              # this host would have it forget Loopyard's sign-in too.
+              name in ["connection", "keep-alive", "clear-site-data"] or
                 (name == "set-cookie" and ours?(String.trim_leading(value)))
 
             _ ->
@@ -430,8 +432,10 @@ defmodule Loopyard.Ports.Door do
               Enum.reject(lines, fn text ->
                 case String.split(text, ":", parts: 2) do
                   [name, value] ->
-                    String.downcase(String.trim(name)) == "set-cookie" and
-                      ours?(String.trim_leading(value))
+                    name = String.downcase(String.trim(name))
+
+                    name == "clear-site-data" or
+                      (name == "set-cookie" and ours?(String.trim_leading(value)))
 
                   _ ->
                     false
@@ -521,23 +525,28 @@ defmodule Loopyard.Ports.Door do
   defp loopback?({0, 0, 0, 0, 0, 0xFFFF, 0x7F00, _}), do: true
   defp loopback?(_), do: false
 
-  defp read_head(_visitor, so_far) when byte_size(so_far) > @head_limit, do: :error
+  # All of it within one time: a visitor that sends a byte now and then,
+  # before saying who it is, must not hold one of the port's few places.
+  defp read_head(visitor, so_far),
+    do: read_head(visitor, so_far, System.monotonic_time(:millisecond) + @timeout)
 
-  defp read_head(visitor, so_far) do
+  defp read_head(_visitor, so_far, _until) when byte_size(so_far) > @head_limit, do: :error
+
+  defp read_head(visitor, so_far, until) do
     case :binary.split(so_far, "\r\n\r\n") do
       [head, rest] ->
         {:ok, head, rest}
 
       [_] ->
-        case recv(visitor) do
-          {:ok, more} -> read_head(visitor, so_far <> more)
+        case recv(visitor, max(until - System.monotonic_time(:millisecond), 0)) do
+          {:ok, more} -> read_head(visitor, so_far <> more, until)
           _ -> :error
         end
     end
   end
 
-  defp recv({:tcp, socket}), do: :gen_tcp.recv(socket, 0, @timeout)
-  defp recv({:ssl, socket}), do: :ssl.recv(socket, 0, @timeout)
+  defp recv({:tcp, socket}, wait), do: :gen_tcp.recv(socket, 0, wait)
+  defp recv({:ssl, socket}, wait), do: :ssl.recv(socket, 0, wait)
 
   @doc "A request's head as its first line and its headers, or `:error` if it is not HTTP/1."
   def parse(head) do

@@ -702,6 +702,82 @@ defmodule Loopyard.AgentsTest do
     eventually(fn -> length(answers(agent.id, "echo:")) == 2 end, "the next answer")
   end
 
+  test "an entry the record cannot be read back from is passed over, and the agent starts", ctx do
+    agent = agent(ctx)
+    :ok = Agents.send_message(agent.id, "hello")
+    ready(agent.id)
+    [{pid, _}] = Registry.lookup(Loopyard.Agents.Registry, agent.id)
+    n = :sys.get_state(pid).n
+
+    # As a version before this one may have kept it; and a line cut short.
+    File.write!(
+      Loopyard.path(["agents", agent.id, "log.jsonl"]),
+      ~s({"k":"out","n":#{n + 1},"m":{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":7,"content":"x"}]}}}\n{"k":"out","n":),
+      [:append]
+    )
+
+    down(pid)
+    eventually(fn -> answers(agent.id, "echo:") != [] end, "what it said before")
+    :ok = Agents.send_message(agent.id, "again")
+    eventually(fn -> length(answers(agent.id, "echo:")) == 2 end, "the next answer")
+    # What came after the line cut short is a line of its own.
+    down(hd(for {pid, _} <- Registry.lookup(Loopyard.Agents.Registry, agent.id), do: pid))
+    eventually(fn -> length(answers(agent.id, "echo:")) == 2 end, "both, read back")
+  end
+
+  test "with no room to write, an agent goes on, and its record is whole once there is", ctx do
+    agent = agent(ctx)
+    :ok = Agents.send_message(agent.id, "hello")
+    ready(agent.id)
+    [{pid, _}] = Registry.lookup(Loopyard.Agents.Registry, agent.id)
+    %{log: log} = :sys.get_state(pid)
+    # Written to a file opened for reading: refused, as by a full disk.
+    :sys.replace_state(pid, fn state ->
+      %{state | log: File.open!(Loopyard.Agents.Log.file(agent.id), [:read, :raw])}
+    end)
+
+    before = File.read!(Loopyard.Agents.Log.file(agent.id))
+    :ok = Agents.send_message(agent.id, "again")
+    eventually(fn -> length(answers(agent.id, "echo:")) == 2 end, "an answer all the same")
+    ready(agent.id)
+    assert File.read!(Loopyard.Agents.Log.file(agent.id)) == before
+
+    :sys.replace_state(pid, &%{&1 | log: log})
+    send(pid, :write_again)
+    :sys.get_state(pid)
+    numbers = for %{"n" => n} <- Loopyard.Agents.Log.read(agent.id), do: n
+    assert numbers == Enum.to_list(1..:sys.get_state(pid).n)
+
+    # Read back, it is all there.
+    down(pid)
+    eventually(fn -> is_map(Agents.view(agent.id)) end)
+    assert length(answers(agent.id, "echo:")) == 2
+  end
+
+  test "an agent that keeps ending is left alone a while, and nothing else ends", ctx do
+    agent = agent(ctx)
+    other = agent(ctx)
+    :ok = Agents.send_message(other.id, "hello")
+    ready(other.id)
+    [{stays, _}] = Registry.lookup(Loopyard.Agents.Registry, other.id)
+    supervisor = Process.whereis(Loopyard.Agents.Supervisor)
+
+    for _ <- 1..8 do
+      Agents.wake(agent.id)
+      for {pid, _} <- Registry.lookup(Loopyard.Agents.Registry, agent.id), do: down(pid)
+    end
+
+    assert Agents.wake(agent.id) == :error
+    assert Process.whereis(Loopyard.Agents.Supervisor) == supervisor
+    assert [{^stays, _}] = Registry.lookup(Loopyard.Agents.Registry, other.id)
+  end
+
+  defp down(pid) do
+    ref = Process.monitor(pid)
+    Process.exit(pid, :kill)
+    assert_receive {:DOWN, ^ref, _, _, _}, 1_000
+  end
+
   test "a picture whose data is not text is passed over, not raised on" do
     block = %{"type" => "image", "source" => %{"type" => "base64", "data" => 5}}
     assert ^block = Artifacts.externalize("nobody", block)

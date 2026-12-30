@@ -10,10 +10,27 @@ defmodule Loopyard.Settings do
   def all do
     Loopyard.Held.wait()
 
-    with {:ok, text} <- File.read(file()), {:ok, %{} = map} <- Jason.decode(text) do
-      map
-    else
+    case kept() do
+      {:ok, map} -> map
       _ -> %{}
+    end
+  end
+
+  # No file is no choices yet; one that cannot be read now (too many files
+  # are open) is not, and must not be written over as if it were.
+  defp kept do
+    case File.read(file()) do
+      {:ok, text} ->
+        case Jason.decode(text) do
+          {:ok, %{} = map} -> {:ok, map}
+          _ -> {:ok, %{}}
+        end
+
+      {:error, :enoent} ->
+        {:ok, %{}}
+
+      {:error, _} = error ->
+        error
     end
   end
 
@@ -21,9 +38,12 @@ defmodule Loopyard.Settings do
 
   def put(key, value) do
     alone(fn ->
+      Loopyard.Held.wait()
+      {:ok, was} = kept()
+
       Loopyard.write_private!(
         file(),
-        Jason.encode_to_iodata!(Map.put(all(), key, value), pretty: true)
+        Jason.encode_to_iodata!(Map.put(was, key, value), pretty: true)
       )
 
       :ok

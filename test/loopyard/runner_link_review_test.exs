@@ -346,7 +346,7 @@ defmodule Loopyard.RunnerLinkReviewTest do
     home = Loopyard.home()
     on_exit(fn -> Application.put_env(:loopyard, :home, home) end)
     stop_supervised!(RunnerLink)
-    long = Path.join(System.tmp_dir!(), "a-home-inside-a-project-#{String.duplicate("x", 30)}")
+    long = Path.join(System.tmp_dir!(), "a-home-inside-a-project-#{String.duplicate("x", 80)}")
     File.mkdir_p!(Path.join(long, "machines"))
     Loopyard.write_private!(Path.join(long, "machines/local.token"), ctx.link[:token])
     on_exit(fn -> File.rm_rf!(long) end)

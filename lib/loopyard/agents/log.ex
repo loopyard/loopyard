@@ -25,6 +25,17 @@ defmodule Loopyard.Agents.Log do
   never written here.
   """
 
+  defmodule WriteError do
+    @moduledoc "The record could not be written: most often, the disk is full."
+    defexception [:reason]
+
+    @impl true
+    def message(%{reason: reason}), do: "the record could not be written: #{inspect(reason)}"
+  end
+
+  # As much as is held of one agent's; past it, what comes is refused.
+  @most_held 64_000_000
+
   def file(agent_id), do: Loopyard.path(["agents", agent_id, "log.jsonl"])
 
   @doc """
@@ -34,22 +45,51 @@ defmodule Loopyard.Agents.Log do
   a string left pointing into the record kept the whole record's bytes
   alive for as long as one message from it was held.
   """
-  def read(agent_id) do
+  def read(agent_id), do: agent_id |> stream() |> Enum.to_list()
+
+  @doc """
+  The same, an entry at a time: a long record (hundreds of megabytes) is
+  gone through without all of it being held at once.
+  """
+  def stream(agent_id) do
     path = file(agent_id)
 
     if File.exists?(path) do
-      for line <- File.stream!(path, :line),
-          {:ok, %{} = entry} <- [Jason.decode(line, strings: :copy)],
-          do: entry
+      path
+      |> File.stream!(:line)
+      |> Stream.flat_map(fn line ->
+        case Jason.decode(line, strings: :copy) do
+          {:ok, %{} = entry} -> [entry]
+          _ -> []
+        end
+      end)
     else
       []
     end
   end
 
-  @doc "Open the record for appending."
+  @doc """
+  Open the record for appending, by the process that will write it. A last
+  line cut short (the power went as it was written) is ended first, so that
+  what is written next is a line of its own.
+  """
   def open(agent_id) do
-    File.mkdir_p!(Path.dirname(file(agent_id)))
-    File.open!(file(agent_id), [:append, :binary])
+    path = file(agent_id)
+    File.mkdir_p!(Path.dirname(path))
+    if cut_short?(path), do: Process.put({__MODULE__, :cut}, true)
+    # Raw: a failed write is an answer here. Through a file process, it
+    # would end that process, and the agent's server with it.
+    File.open!(path, [:append, :binary, :raw])
+  end
+
+  defp cut_short?(path) do
+    with {:ok, io} <- :file.open(path, [:read, :binary, :raw]) do
+      last = :file.pread(io, {:eof, -1}, 1)
+      :file.close(io)
+      match?({:ok, byte} when byte != "\n", last)
+    else
+      _ -> false
+    end
   end
 
   @doc """
@@ -96,8 +136,51 @@ defmodule Loopyard.Agents.Log do
     end
   end
 
-  @doc "Append one entry."
-  def append(device, %{} = entry), do: IO.binwrite(device, [encode(entry), ?\n])
+  @doc """
+  Append one entry. One that cannot be written (the disk is full) is held by
+  the calling process, with all that follow it, and written in its turn by a
+  later `append/2` or `flush/1`: `{:error, reason}` until then. What is held
+  must not be acknowledged to whoever said it (`kept?/0`).
+  """
+  def append(device, %{} = entry) do
+    line = [encode(entry), ?\n]
+    size = IO.iodata_length(line)
+    {held, bytes} = held()
+    if bytes + size > @most_held, do: raise(WriteError, reason: :enospc)
+    hold(:queue.in(line, held), bytes + size)
+    flush(device)
+  end
+
+  @doc "Write what is held, as far as it goes."
+  def flush(device) do
+    {held, bytes} = held()
+
+    case :queue.out(held) do
+      {:empty, _} ->
+        :ok
+
+      {{:value, line}, rest} ->
+        # What a failed write left of a line is ended first.
+        cut = if Process.get({__MODULE__, :cut}), do: [?\n], else: []
+
+        case :file.write(device, [cut, line]) do
+          :ok ->
+            Process.delete({__MODULE__, :cut})
+            hold(rest, bytes - IO.iodata_length(line))
+            flush(device)
+
+          {:error, _} = error ->
+            Process.put({__MODULE__, :cut}, true)
+            error
+        end
+    end
+  end
+
+  @doc "Whether all this process appended is in the record."
+  def kept?, do: :queue.is_empty(elem(held(), 0))
+
+  defp held, do: Process.get({__MODULE__, :held}, {:queue.new(), 0})
+  defp hold(queue, bytes), do: Process.put({__MODULE__, :held}, {queue, bytes})
 
   # The record is JSON and a program can print anything. An entry holding
   # bytes that are not text is written with each such byte replaced, never
