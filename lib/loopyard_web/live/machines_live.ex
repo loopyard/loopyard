@@ -2213,6 +2213,8 @@ defmodule LoopyardWeb.MachinesLive do
   end
 
   def render(%{live_action: :new} = assigns) do
+    assigns = assign(assigns, demo: Loopyard.Demo.open?())
+
     ~H"""
     <.shell
       panes={assigns[:panes] == true}
@@ -2228,7 +2230,12 @@ defmodule LoopyardWeb.MachinesLive do
       <div :if={!@owner?} class="px-mid">
         <.note id="machines-owner-only">{owner_only()}</.note>
       </div>
-      <div :if={@owner?} class="space-y-major px-mid">
+      <div :if={@owner? and @demo} class="px-mid">
+        <.note id="demo-machines">
+          This is a demo, with one made-up Mac. On your own Loopyard, you add another Mac of yours here.
+        </.note>
+      </div>
+      <div :if={@owner? and !@demo} class="space-y-major px-mid">
         <.note>
           Another Mac that runs agents for {Flow.name()}, with its accounts. Nothing to sign in to
           there: it is in once you allow it.

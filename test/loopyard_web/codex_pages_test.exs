@@ -13,7 +13,7 @@ defmodule LoopyardWeb.CodexPagesTest do
     {:ok, conn: Loopyard.TestSession.conn(build_conn())}
   end
 
-  test "a demo asks nobody to sign in with a real account", %{conn: conn} do
+  test "a demo asks nobody for a real account or a Mac of their own", %{conn: conn} do
     var = "LOOPYARD_DEMO_LETS_ANYONE_IN"
     System.put_env(var, "every-visitor-is-an-owner")
     on_exit(fn -> System.delete_env(var) end)
@@ -21,6 +21,10 @@ defmodule LoopyardWeb.CodexPagesTest do
     {:ok, new, _} = live(conn, ~p"/accounts/new")
     assert has_element?(new, "#demo-accounts", "made up")
     refute has_element?(new, "#providers")
+
+    {:ok, machine, html} = live(conn, ~p"/machines/new")
+    assert has_element?(machine, "#demo-machines", "made-up Mac")
+    refute html =~ "curl"
 
     for path <- ~w(claude codex gemini gemini/key),
         do:
