@@ -756,6 +756,9 @@ defmodule Loopyard.AgentsTest do
 
   test "an agent that keeps ending is left alone a while, and nothing else ends", ctx do
     agent = agent(ctx)
+    # Left alone, it cannot archive itself when the test is over, and the next
+    # test would find it among the agents.
+    on_exit(fn -> Loopyard.Store.put(%{Agents.get(agent.id) | archived: true}) end)
     other = agent(ctx)
     :ok = Agents.send_message(other.id, "hello")
     ready(other.id)
