@@ -31,10 +31,10 @@ defmodule LoopyardWeb.AgentSettingsPagesTest do
 
     [rid] = for %{kind: :permission, request_id: rid} <- Agents.view(agent.id).items, do: rid
     card = ~s(#items [data-keep])
-    assert has_element?(view, card, "never ask for")
+    assert has_element?(view, card, "Never ask for")
     assert has_element?(view, card <> " .literal", "mix test …")
 
-    # Three buttons in one row: Allow filled, the other two plain.
+    # One answer to a row: Allow filled, the others plain.
     assert has_element?(view, ~s(#items button[phx-value-answer=allow][phx-value-id="#{rid}"]))
     assert has_element?(view, ~s(#items button[phx-click=always_allow][phx-value-id="#{rid}"]))
     assert has_element?(view, ~s(#items button[phx-value-answer=deny][phx-value-id="#{rid}"]))
