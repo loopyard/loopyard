@@ -31,6 +31,7 @@ defmodule LoopyardWeb.DictationSendBrowserTest do
                "gamma words #{tag}",
                "delta words #{tag}",
                "epsilon words #{tag}"
+               | if(tag == "phone", do: ["zeta words phone", "eta words phone"], else: [])
              ]
     end
   end

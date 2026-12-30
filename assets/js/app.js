@@ -1186,6 +1186,30 @@ Hooks.Composer = {
       if (document.activeElement === box) e.preventDefault()
     })
 
+    // A thumb that slides a little as it presses Send still presses it, as
+    // it does a button of the phone's own. WebKit gives no click past about
+    // ten points of movement, though the finger lifts on the button: the
+    // words stayed in the box and nothing said why (Brad, 2026-12-29). A
+    // finger that slid off it, or that scrolled (`touchcancel`), does not.
+    let pressed = null
+    const send = form.querySelector('[data-box-tools] button[type="submit"]')
+    send?.addEventListener("touchstart", e => { pressed = e.touches.length === 1 ? {} : null }, {passive: true})
+    send?.addEventListener("touchcancel", () => { pressed = null }, {passive: true})
+    send?.addEventListener("click", () => { pressed = null })
+    send?.addEventListener("touchend", e => {
+      const press = pressed, t = e.changedTouches[0], on = send.getBoundingClientRect()
+      if (!press || t.clientX < on.left || t.clientX > on.right || t.clientY < on.top || t.clientY > on.bottom) {
+        pressed = null
+        return
+      }
+      // The click, where there is one, comes right behind.
+      setTimeout(() => {
+        if (pressed !== press || this.gone) return
+        pressed = null
+        form.requestSubmit(send)
+      }, 80)
+    }, {passive: true})
+
     // Typing again takes back a send that was waiting for the connection.
     box.addEventListener("input", () => { this.owe(false); this.follows(false) })
     // A key pressed while the last words are waited for is the next message's.

@@ -112,6 +112,32 @@ try {
     await saved("delta words " + tag)
     await saved("epsilon words " + tag).catch(() => { throw new Error(tag + ": a send pressed while one was going was lost") })
     await page.locator("[data-mic]").click()
+
+    // 5. A thumb that slides on Send as it presses: iOS gives the page no
+    // click, only the finger lifting. On the button it sends, once; off it,
+    // or with a click right behind, nothing is added.
+    if (touch) {
+      const box = page.locator("[data-dropbox] textarea")
+      const lift = (dx, click) => page.locator("[data-dropbox] button[type=submit]").first().evaluate((b, [dx, click]) => {
+        const r = b.getBoundingClientRect(), at = {clientX: r.x + r.width / 2, clientY: r.y + r.height / 2}
+        const touch = (type, key, x) => b.dispatchEvent(Object.assign(new Event(type, {bubbles: true}), {[key]: [{...at, clientX: at.clientX + x}]}))
+        touch("touchstart", "touches", 0)
+        touch("touchend", "changedTouches", dx)
+        if (click) b.click()
+      }, [dx, click])
+      await box.fill("slid off")
+      await lift(120, false)
+      await page.waitForTimeout(300)
+      assert.equal(await box.inputValue(), "slid off")
+      await box.fill("zeta words " + tag)
+      await lift(12, false)
+      await empties(": a press that slid on the button sends")
+      await saved("zeta words " + tag)
+      await box.fill("eta words " + tag)
+      await lift(0, true)
+      await saved("eta words " + tag)
+      await page.waitForTimeout(300)
+    }
     await context.close()
   }
   assert.deepEqual(errors, [])
