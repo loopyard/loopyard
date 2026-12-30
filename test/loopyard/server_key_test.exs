@@ -5,7 +5,9 @@ defmodule Loopyard.ServerKeyTest do
 
   alias Loopyard.{Pin, ServerKey}
 
-  @tls_port 4944
+  # Clear of the run's own listeners: the page (4942), the guide (4943) and
+  # the runners' (4944, `RunnerLink.network_port/1`).
+  @tls_port 4959
 
   setup do
     :ok = ServerKey.ensure!()
