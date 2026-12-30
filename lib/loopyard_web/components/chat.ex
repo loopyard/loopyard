@@ -570,7 +570,7 @@ defmodule LoopyardWeb.Chat do
             type={if question["multiSelect"], do: "checkbox", else: "radio"}
             name={"choice[#{index}][]"}
             value={option["label"]}
-            class="mt-minor h-dot w-dot flex-none accent-brand-iris"
+            class="mt-minor h-dot w-dot flex-none accent-brand-flame dark:accent-brand-flame-bright"
           />
           <span class="min-w-0">
             <span class="block text-body">{option["label"]}</span>
@@ -589,7 +589,7 @@ defmodule LoopyardWeb.Chat do
         />
       </fieldset>
       <div class="flex flex-wrap items-center gap-x-mid gap-y-near pt-major">
-        <.button type="submit" kind={:primary}>Send answer</.button>
+        <.button type="submit" kind={:ask}>Send answer</.button>
         <p :if={@item[:blank]} role="alert" class={["text-meta", tone_class(:ask)]}>
           Pick an answer or type one first.
         </p>
@@ -673,7 +673,7 @@ defmodule LoopyardWeb.Chat do
       </blockquote>
       <div :if={@item.status == :open} class="flex flex-wrap items-center gap-mid pt-mid">
         <.button
-          kind={:primary}
+          kind={:ask}
           phx-click="answer"
           phx-value-id={@item.request_id}
           phx-value-answer="allow"
@@ -726,7 +726,7 @@ defmodule LoopyardWeb.Chat do
       </p>
       <div :if={@item.status == :open} class="flex flex-wrap gap-near pt-mid">
         <.button
-          kind={:primary}
+          kind={:ask}
           phx-click="answer"
           phx-value-id={@item.request_id}
           phx-value-answer="allow"

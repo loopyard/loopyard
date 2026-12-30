@@ -1862,7 +1862,7 @@ defmodule LoopyardWeb.AgentLive do
             card, which Show leads to. --%>
             <.button
               :if={ask.kind == :permission and !handoff?(ask)}
-              kind={:primary}
+              kind={:ask}
               phx-click="answer"
               phx-value-id={ask.request_id}
               phx-value-answer="allow"
@@ -2013,7 +2013,7 @@ defmodule LoopyardWeb.AgentLive do
               id="see-machine"
               navigate={~p"/machines/#{@machine_id}"}
               data-shell="push"
-              class={[button_class(), "flex-none"]}
+              class={[button_class(:trouble), small_button_class()]}
             >
               See machine
             </.link>
@@ -2023,12 +2023,12 @@ defmodule LoopyardWeb.AgentLive do
               id="reconnect"
               navigate={@reconnect}
               data-shell="push"
-              class={[button_class(:primary), "flex-none"]}
+              class={[button_class(:trouble), small_button_class()]}
             >
               Reconnect
             </.link>
           <% true -> %>
-            <.button id="try-again" kind={:primary} phx-click="try_again" class="flex-none">
+            <.button id="try-again" kind={:trouble} small phx-click="try_again">
               Try again
             </.button>
         <% end %>
