@@ -125,7 +125,7 @@ defmodule LoopyardWeb.ClaudeAccountLive do
       <LoopyardWeb.JoinHTML.setup show={setting_up?() and Loopyard.Accounts.list() == []} at={3}>
         <div class="space-y-mid px-mid">
           <.note>
-            Loopyard runs Claude agents on your Claude subscription. Connecting it takes a minute and three steps:
+            Loopyard runs Claude agents on your own Claude account. Connecting it takes a minute and three steps:
           </.note>
           <div id="sign-in" class="space-y-major pt-near">
             <.step

@@ -104,7 +104,7 @@ defmodule LoopyardWeb.Router do
     # Where an agent's settings were a page of their own (until Dec 2026).
     get "/agents/:id/settings", AppController, :agent_settings
 
-    live_session :app, on_mount: [LoopyardWeb.Me, LoopyardWeb.RemoteGate] do
+    live_session :app, on_mount: [LoopyardWeb.Me, LoopyardWeb.RemoteGate, LoopyardWeb.DemoAccounts] do
       live "/", AgentsLive, :index
       live "/home", AgentsLive, :home
       live "/agents", RailPageLive, :index

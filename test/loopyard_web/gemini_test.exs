@@ -63,7 +63,7 @@ defmodule LoopyardWeb.GeminiTest do
 
     {:ok, page, html} = live(conn, ~p"/accounts/new/gemini/key")
     assert has_element?(page, ~s|#gemini-keys-open[href="https://aistudio.google.com/api-keys"]|)
-    assert html =~ "needs billing"
+    assert html =~ "not open to every project"
 
     page |> form("#gemini-key", %{key: "  #{@key}\n"}) |> render_submit()
     assert_redirect(page, 5_000)

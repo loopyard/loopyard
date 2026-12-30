@@ -13,6 +13,31 @@ defmodule LoopyardWeb.CodexPagesTest do
     {:ok, conn: Loopyard.TestSession.conn(build_conn())}
   end
 
+  test "a demo asks nobody to sign in with a real account", %{conn: conn} do
+    var = "LOOPYARD_DEMO_LETS_ANYONE_IN"
+    System.put_env(var, "every-visitor-is-an-owner")
+    on_exit(fn -> System.delete_env(var) end)
+
+    {:ok, new, _} = live(conn, ~p"/accounts/new")
+    assert has_element?(new, "#demo-accounts", "made up")
+    refute has_element?(new, "#providers")
+
+    for path <- ~w(claude codex gemini gemini/key),
+        do:
+          assert(
+            {:error, {:redirect, %{to: "/accounts/new"}}} = live(conn, "/accounts/new/" <> path)
+          )
+  end
+
+  # The app is in Apple's App Store, whose rules keep an app from leading
+  # people to pay anywhere else. What an account uses is said, not sold.
+  test "no page for adding an account talks of paying", %{conn: conn} do
+    for path <- ["", "/claude", "/codex", "/gemini", "/gemini/key"] do
+      {:ok, _, html} = live(conn, "/accounts/new" <> path)
+      refute html =~ ~r/\b(bills|billed|billing|pay for|rather pay|upgrade|buy)\b/i, path
+    end
+  end
+
   test "adding an account starts with whose it is, and Codex's page takes an API key", %{
     conn: conn
   } do

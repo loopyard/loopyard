@@ -118,13 +118,13 @@ defmodule LoopyardWeb.GeminiAccountLive do
       <LoopyardWeb.JoinHTML.setup show={setting_up?() and Accounts.list() == []} at={3}>
         <div class="space-y-mid px-mid">
           <.note>
-            Loopyard runs Gemini agents with an API key from Google. Google bills the key for what it uses.
+            Loopyard runs Gemini agents with an API key from Google. What they use counts on the key's own Google project.
           </.note>
           <div id="gemini-sign-in" class="space-y-major pt-near">
             <.step
               n={1}
               label="Create a key in Google AI Studio"
-              hint="Sign in with your Google account, choose Create API key and copy it. Gemini 4 Neon needs billing turned on for the key's project."
+              hint="Sign in with your Google account, choose Create API key and copy it. Some models, such as Gemini 4 Neon, are not open to every project."
             >
               <a
                 id="gemini-keys-open"

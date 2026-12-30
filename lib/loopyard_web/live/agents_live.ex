@@ -111,7 +111,7 @@ defmodule LoopyardWeb.AgentsLive do
       <%!-- New agent lives in the desktop rail or the phone toolbar. --%>
       <%!-- Nothing here yet: what Loopyard is for, and the one next step. --%>
       <.empty :if={@accounts == []} id="home-empty" title="Connect an account">
-        Agents run on your Claude or ChatGPT subscription.
+        Agents run on your own account with Claude, Codex or Gemini.
         <:action>
           <.link navigate={~p"/accounts/new"} data-shell="push" class={button_class(:primary)}>
             Connect

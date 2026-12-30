@@ -59,6 +59,8 @@ defmodule LoopyardWeb.AccountsLive do
 
   @impl true
   def render(%{live_action: :new} = assigns) do
+    assigns = assign(assigns, demo: Loopyard.Demo.open?())
+
     ~H"""
     <.shell
       panes={assigns[:panes] == true}
@@ -74,10 +76,13 @@ defmodule LoopyardWeb.AccountsLive do
     >
       <LoopyardWeb.JoinHTML.setup show={setting_up?() and Loopyard.Accounts.list() == []} at={3}>
         <div class="space-y-mid px-mid">
-          <.note>
+          <.note :if={@demo} id="demo-accounts">
+            This is a demo, and its accounts are made up. On your own Loopyard, you sign in here with the account your agents run on.
+          </.note>
+          <.note :if={!@demo}>
             Choose a provider. You can add more accounts later.
           </.note>
-          <.rows id="providers">
+          <.rows :if={!@demo} id="providers">
             <.row
               :for={provider <- Loopyard.Inference.Providers.interactive()}
               id={"provider-#{provider.kind}"}

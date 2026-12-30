@@ -198,7 +198,7 @@ defmodule LoopyardWeb.GoogleAccountLive do
             </.step>
           </div>
           <.note small quiet class="pt-mid">
-            Rather pay for what you use?
+            Have an API key?
             <.link
               id="gemini-with-key"
               navigate={key(@target) <> if(@agent, do: "?agent=" <> @agent, else: "")}

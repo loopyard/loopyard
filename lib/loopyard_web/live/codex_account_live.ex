@@ -147,7 +147,7 @@ defmodule LoopyardWeb.CodexAccountLive do
       <LoopyardWeb.JoinHTML.setup show={setting_up?() and Accounts.list() == []} at={3}>
         <div class="space-y-mid px-mid">
           <.note>
-            Loopyard runs Codex agents on your ChatGPT subscription. Signing in takes three steps:
+            Loopyard runs Codex agents on your own ChatGPT account. Signing in takes three steps:
           </.note>
           <div id="codex-sign-in" class="space-y-major pt-near">
             <.step
@@ -230,7 +230,7 @@ defmodule LoopyardWeb.CodexAccountLive do
           </form>
           <.alert :if={@error} class="mt-mid">{@error}</.alert>
           <.note small quiet class="pt-near">
-            Billed by OpenAI for what it uses, rather than your ChatGPT plan.
+            What it uses counts on your OpenAI API account, not on your ChatGPT plan.
           </.note>
         </.section>
       </LoopyardWeb.JoinHTML.setup>
