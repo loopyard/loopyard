@@ -717,37 +717,37 @@ defmodule LoopyardWeb.Chat do
         class="mt-near"
         text={tool_input(@item)}
       />
-      <%!-- What Always allow keeps, before it is pressed: the rule, not
-      the command. --%>
-      <p :if={@keep} class={["pt-near text-meta", quiet_class()]} data-keep>
-        Always allow: never ask for
-        <span class="literal">{Loopyard.AgentSettings.describe(@keep)}</span>
-        on any machine.
-      </p>
-      <div :if={@item.status == :open} class="flex flex-wrap gap-near pt-mid">
-        <.button
+      <%!-- One answer to a row, each with what it means under it: side by
+      side they are a jumble to tell apart. Deny is last, furthest from Allow. --%>
+      <div :if={@item.status == :open} class="space-y-near pt-mid" data-answers>
+        <.answer
           kind={:ask}
           phx-click="answer"
           phx-value-id={@item.request_id}
           phx-value-answer="allow"
-        >Allow</.button>
-        <.button :if={@keep} phx-click="always_allow" phx-value-id={@item.request_id}>
+        >
+          Allow
+        </.answer>
+        <.answer :if={@keep} phx-click="always_allow" phx-value-id={@item.request_id}>
           Always allow
-        </.button>
-        <.button
+          <:means>
+            <span data-keep>
+              Never ask for <span class="literal">{Loopyard.AgentSettings.describe(@keep)}</span>
+              on any machine
+            </span>
+          </:means>
+        </.answer>
+        <.answer
           :if={@item.tool != "ExitPlanMode"}
           phx-click="allow_never_ask"
           phx-value-id={@item.request_id}
         >
           Allow, never ask again
-        </.button>
-        <%!-- The discard furthest from the primary. --%>
-        <.button
-          phx-click="answer"
-          phx-value-id={@item.request_id}
-          phx-value-answer="deny"
-          class="ml-auto"
-        >Deny</.button>
+          <:means>This agent stops asking, whatever it runs</:means>
+        </.answer>
+        <.answer phx-click="answer" phx-value-id={@item.request_id} phx-value-answer="deny">
+          Deny
+        </.answer>
       </div>
       <.note :if={@item.status != :open} small quiet class="pt-near">
         {if @item[:by] == :settings,
@@ -1394,5 +1394,28 @@ defmodule LoopyardWeb.Chat do
       %{name: name} -> name
       nil -> "Someone no longer here"
     end
+  end
+
+  attr :kind, :atom, default: :plain
+  attr :rest, :global
+  slot :inner_block, required: true
+  slot :means, doc: "what choosing it does, when its name does not say"
+
+  # An answer as a row of its own, the width of the card.
+  defp answer(assigns) do
+    ~H"""
+    <.button
+      kind={@kind}
+      class="w-full !justify-start !whitespace-normal py-near text-left"
+      {@rest}
+    >
+      <span class="min-w-0">
+        <span class="block">{render_slot(@inner_block)}</span>
+        <span :if={@means != []} class={["block text-meta font-normal", quiet_class()]}>
+          {render_slot(@means)}
+        </span>
+      </span>
+    </.button>
+    """
   end
 end
