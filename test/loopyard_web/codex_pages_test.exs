@@ -1299,7 +1299,7 @@ defmodule LoopyardWeb.CodexPagesTest do
     assert has_element?(machine, "#machine-coding-agents #coding-agent-claude")
     assert has_element?(machine, "#machine-coding-agents #coding-agent-codex")
     # With what they need beside them: Loopyard's own runner, and Node.
-    assert has_element?(machine, "#machine-coding-agents #software-loopyard", "Loopyard")
+    assert has_element?(machine, "#machine-coding-agents #software-runner", "Runs the agents")
     assert has_element?(machine, "#machine-coding-agents #software-node", "What Codex runs on")
 
     # The test runner says nothing of how to start one (no "acp" fact): it is

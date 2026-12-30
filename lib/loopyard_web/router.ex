@@ -153,7 +153,9 @@ defmodule LoopyardWeb.Router do
       live "/machines", MachinesLive, :index
       live "/machines/new", MachinesLive, :new
       live "/machines/asking", MachinesLive, :asking
-      live "/machines/software", MachinesLive, :software
+      live "/software", MachinesLive, :software
+      # Where it was.
+      live "/machines/software", MachinesLive, :moved
       live "/machines/:id", MachinesLive, :show
       live "/machines/:id/cpu", MachinesLive, :cpu
       live "/machines/:id/memory", MachinesLive, :memory

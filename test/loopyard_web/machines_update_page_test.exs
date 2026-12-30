@@ -79,7 +79,7 @@ defmodule LoopyardWeb.MachinesUpdatePageTest do
 
   # The one page they are all updated on, from the list's Software row.
   defp software(conn) do
-    {:ok, view, _html} = live(conn, "/machines/software")
+    {:ok, view, _html} = live(conn, "/software")
     view
   end
 
@@ -95,7 +95,7 @@ defmodule LoopyardWeb.MachinesUpdatePageTest do
     assert pass_line(view) =~ ~r/^1 of \d+ machines is behind$/
     # Updating them all is on the page the Software row opens.
     refute has_element?(view, "#update-all")
-    assert has_element?(view, ~s|a#to-software[href="/machines/software"]|)
+    assert has_element?(view, ~s|a#to-software[href="/software"]|)
     all = software(ctx.conn)
     assert all |> element("#update-all") |> render() =~ "Update all machines"
 
@@ -113,7 +113,7 @@ defmodule LoopyardWeb.MachinesUpdatePageTest do
     stand_in("behind")
 
     {:ok, view, _} =
-      live(Loopyard.TestSession.conn(build_conn(), "Ana", "member"), "/machines/software")
+      live(Loopyard.TestSession.conn(build_conn(), "Ana", "member"), "/software")
 
     assert render(view) =~ "Behind: Loopyard srv-B"
     refute has_element?(view, "#check-harnesses")

@@ -44,6 +44,8 @@ defmodule LoopyardWeb.SettingsLive do
           end,
         "accounts" => count(Accounts.list(), "account"),
         "machines" => count(Machines.list(), "machine"),
+        "software" =>
+          LoopyardWeb.UpdateLine.pass_words(Loopyard.Updates.view(), Machines.list()).line,
         "ports" => if(ports == [], do: "None open", else: "#{length(ports)} open"),
         "people" => count(Loopyard.People.list(), "person") |> String.replace("persons", "people")
       },
