@@ -177,13 +177,15 @@ defmodule Loopyard.Inference.Session do
   # Another provider: the model New agent offers first, the one its catalog
   # prefers for coding (Opus on Claude) or else its first (GPT-6.3 Astra on
   # Codex). Left empty, the CLI chose the account's own default, which on
-  # Claude is Sonnet.
+  # Claude is Sonnet. Of the models this account is known to be given: Google
+  # gives Neon to some plans only.
   defp preferred_model(nil), do: nil
 
   defp preferred_model(account) do
-    provider = integrations(AgentVersions.kind(account))
+    kind = AgentVersions.kind(account)
+    listed = Loopyard.Inference.Listed.models(kind, account.id)
 
-    case Loopyard.Inference.Catalog.initial(provider, []) do
+    case Loopyard.Inference.Catalog.initial(integrations(kind), listed) do
       {_, %{value: value}} when value not in [nil, ""] -> value
       _ -> nil
     end

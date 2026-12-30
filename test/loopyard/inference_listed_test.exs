@@ -3,6 +3,27 @@ defmodule Loopyard.InferenceListedTest do
 
   alias Loopyard.{AgentVersions, Inference.Listed}
 
+  test "an agent moved to another provider gets a model that account is given" do
+    alias Loopyard.{Accounts, Agent, Inference.Session}
+    {:ok, account} = Accounts.connect("gemini", "", "AIza" <> String.duplicate("x", 35))
+    on_exit(fn -> Accounts.remove(account.id) end)
+    agent = %Agent{account_id: nil, model: "opus", session_id: "s"}
+
+    # Nothing heard from it yet: the one preferred for coding.
+    assert %{model: "gemini-4-neon", session_id: nil} = Session.move(agent, account.id)
+
+    Listed.keep("gemini", account.id, "1.6.5", [
+      %{value: "gemini-helium", name: "Gemini Helium"},
+      %{value: "gemini-4-hydrogen", name: "Gemini 4 Hydrogen"}
+    ])
+
+    assert %{model: "gemini-helium"} = Session.move(agent, account.id)
+
+    # Another account's list says nothing of this one.
+    Listed.keep("gemini", "other", "1.6.6", [%{value: "gemini-4-neon", name: "Gemini 4 Neon"}])
+    assert %{model: "gemini-helium"} = Session.move(agent, account.id)
+  end
+
   setup do
     was = Loopyard.Settings.get("agent_versions")
     :ets.delete_all_objects(Listed)

@@ -1036,6 +1036,41 @@ defmodule LoopyardRunner.PackTest do
                })
     end
 
+    test "Gemini's comes with the sub-agents it started, and theirs; no id reaches outside",
+         ctx do
+      home = Path.join([LoopyardRunner.state_dir(), "antigravity", "acct-g"])
+      cli = "antigravity-cli"
+      write(home, "#{cli}/conversations/one.db", "1")
+      write(home, "#{cli}/brain/one/.system_generated/subagents/two.json", "{}")
+      write(home, "#{cli}/conversations/two.db", "2")
+      write(home, "#{cli}/brain/two/.system_generated/subagents/three.json", "{}")
+      # One that names the first again is not walked for ever.
+      write(home, "#{cli}/brain/two/.system_generated/subagents/one.json", "{}")
+      write(home, "#{cli}/conversations/three.db", "3")
+      write(home, "#{cli}/conversations/other.db", "no")
+      _ = ctx
+
+      unit = %{
+        "kind" => "session",
+        "harness" => "gemini",
+        "session" => "one",
+        "account" => "acct-g"
+      }
+
+      assert {:ok, ^home, files} = Pack.session(unit)
+      names = Enum.map(files, &elem(&1, 0))
+
+      for id <- ~w(one two three),
+          do: assert("#{cli}/conversations/#{id}.db" in names)
+
+      refute "#{cli}/conversations/other.db" in names
+
+      assert Pack.session(%{unit | "account" => "../acct-g"}) == :error
+      assert Pack.session(%{unit | "session" => "*"}) == :error
+      assert Pack.session(Map.delete(unit, "account")) == :error
+      assert Pack.session(%{unit | "harness" => "unheard-of"}) == :error
+    end
+
     test "Codex's is found by the session's id under the account's home", ctx do
       home = Path.join(ctx.tmp, "state/codex/acct1")
       write(home, "sessions/2026/12/23/rollout-2026-12-23T10-00-00-abc-123.jsonl", "{}\n")

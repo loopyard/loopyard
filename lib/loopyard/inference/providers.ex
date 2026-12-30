@@ -21,10 +21,11 @@ defmodule Loopyard.Inference.Providers do
   is not signed in from a page.
   """
   def reconnect_path(account, agent \\ nil) do
-    case for_account(account).sign_in do
-      nil -> nil
-      %{renew: page} when is_binary(page) -> "/accounts/#{account.id}/#{page}" <> back(agent, "?")
-      _ -> "/accounts/#{account.id}?sign_in=now" <> back(agent, "&")
+    # A headless harness has none; the ones built in all do.
+    if sign_in = Map.get(for_account(account), :sign_in) do
+      if is_binary(sign_in.renew),
+        do: "/accounts/#{account.id}/#{sign_in.renew}" <> back(agent, "?"),
+        else: "/accounts/#{account.id}?sign_in=now" <> back(agent, "&")
     end
   end
 
