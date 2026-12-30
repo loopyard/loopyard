@@ -112,6 +112,9 @@ defmodule Loopyard.Inference.Reader do
             # Refused for a plan's limit, until a reply comes through again:
             # `%{text: what Claude said, short; resets: ms or nil}`.
             limited: nil,
+            # What an error stopped it with, in a few words for its badge,
+            # until it goes on: nil while nothing did (`stopped_by/2`).
+            trouble: nil,
             # The turn being read has said so in the conversation already.
             limit_said: false,
             # The line that said the last limit: a wait for it takes its place.
@@ -142,12 +145,64 @@ defmodule Loopyard.Inference.Reader do
   @output_limit 30_000
 
   @doc "Read one entry of the record."
-  def read(%__MODULE__{} = r, %{"k" => "out", "m" => %{} = m} = entry),
+  def read(%__MODULE__{} = r, entry) do
+    {r, ops} = entry(r, entry)
+    {%{r | trouble: stopped_by(entry, r.trouble)}, ops}
+  end
+
+  # What an error stopped the agent with, once `entry` is read. Only an error
+  # it cannot go on from by itself: one it worked past, and a limit it waits
+  # out, are lines in the conversation and no more. Any next step ends it.
+  defp stopped_by(%{"k" => "note", "e" => e} = entry, was) do
+    case e do
+      "start_failed" ->
+        if entry["wait"], do: nil, else: "Couldn't start"
+
+      "exited" ->
+        cond do
+          # The line that follows says it.
+          entry["why"] == "handled" -> was
+          entry["why"] in ["stop", "move"] -> nil
+          elem(unexpected(entry), 0) == :error -> "Stopped on an error"
+          true -> nil
+        end
+
+      "error" ->
+        if sign_in(entry) == %{}, do: entry["stops"] || was, else: "Can't sign in"
+
+      "harness" ->
+        entry["stops"] || was
+
+      e when e in ["starting", "installing", "moved", "gone"] ->
+        nil
+
+      _ ->
+        was
+    end
+  end
+
+  defp stopped_by(%{"k" => "out", "m" => %{"type" => "result"} = m}, _was) do
+    aborted? =
+      is_binary(m["terminal_reason"]) and String.starts_with?(m["terminal_reason"], "aborted")
+
+    if m["is_error"] == true and not aborted? and not Usage.limit?(m),
+      do: "Stopped on an error"
+  end
+
+  defp stopped_by(%{"k" => "out", "m" => %{"type" => "assistant"} = m}, was),
+    do: if(m["parent_tool_use_id"] || m["error"], do: was)
+
+  defp stopped_by(%{"k" => "in", "m" => %{"type" => "user"}, "d" => false}, was), do: was
+  defp stopped_by(%{"k" => "in", "m" => %{"type" => "user"}}, _was), do: nil
+  defp stopped_by(%{"k" => k}, _was) when k in ["sent", "rewind"], do: nil
+  defp stopped_by(_entry, was), do: was
+
+  defp entry(%__MODULE__{} = r, %{"k" => "out", "m" => %{} = m} = entry),
     do: out(%{r | at: entry["t"]} |> up() |> Usage.spend(m, entry["t"]) |> last_said(m), m)
 
   # The person took back message `of` and all after it. The conversation goes
   # back to before it; the session to the point recorded with it.
-  def read(%__MODULE__{} = r, %{"k" => "rewind", "of" => n} = entry) do
+  defp entry(%__MODULE__{} = r, %{"k" => "rewind", "of" => n} = entry) do
     {%{
        r
        | last_uuid: entry["at"],
@@ -162,12 +217,12 @@ defmodule Loopyard.Inference.Reader do
      }, [{:rewind, "u:#{n}", note_item("rewind:#{n}", :info, nil, nil, entry)}]}
   end
 
-  def read(%__MODULE__{} = r, %{"k" => "raw"}), do: {up(r), []}
-  def read(%__MODULE__{} = r, %{"k" => "in", "m" => %{} = m} = entry), do: sent(r, m, entry)
+  defp entry(%__MODULE__{} = r, %{"k" => "raw"}), do: {up(r), []}
+  defp entry(%__MODULE__{} = r, %{"k" => "in", "m" => %{} = m} = entry), do: sent(r, m, entry)
 
   # What was waiting is handed over, all of it as one message: `of` is the
   # messages it is made of (one number in logs from before they were batched).
-  def read(%__MODULE__{} = r, %{"k" => "sent", "of" => of} = entry) do
+  defp entry(%__MODULE__{} = r, %{"k" => "sent", "of" => of} = entry) do
     pairs = for n <- List.wrap(of), m = r.pending[n], do: {n, m}
     r = fly(r, entry, pairs, together(Enum.map(pairs, &elem(&1, 1))))
 
@@ -180,17 +235,17 @@ defmodule Loopyard.Inference.Reader do
   end
 
   # A message that was waiting was taken back before it was sent.
-  def read(%__MODULE__{} = r, %{"k" => "drop", "of" => n}),
+  defp entry(%__MODULE__{} = r, %{"k" => "drop", "of" => n}),
     do:
       {%{r | pending: Map.delete(r.pending, n)},
        [{:patch, "u:#{n}", %{waiting: false, gone: true}}]}
 
   # The runner wrote the process's input up to line `x`.
-  def read(%__MODULE__{} = r, %{"k" => "taken", "x" => x}) when is_integer(x),
+  defp entry(%__MODULE__{} = r, %{"k" => "taken", "x" => x}) when is_integer(x),
     do: {%{r | flying: Map.reject(r.flying, fn {n, _} -> n <= x end)}, []}
 
-  def read(%__MODULE__{} = r, %{"k" => "note"} = entry), do: note(%{r | at: entry["t"]}, entry)
-  def read(%__MODULE__{} = r, _entry), do: {r, []}
+  defp entry(%__MODULE__{} = r, %{"k" => "note"} = entry), do: note(%{r | at: entry["t"]}, entry)
+  defp entry(%__MODULE__{} = r, _entry), do: {r, []}
 
   # A line handed to the process that is up stays here until the runner says
   # it wrote it. Lines from before input was numbered carry no number.

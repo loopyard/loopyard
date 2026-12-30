@@ -25,7 +25,8 @@ defmodule Loopyard.Agents.Server do
   use Loopyard.StateVersion,
     # 2: a move's stage says what `placing`, `cancelled`, `failed` and
     # `settled` did (`Loopyard.Moves.Stage`).
-    version: 2,
+    # 3: its reader keeps what an error stopped it with.
+    version: 3,
     keys: [
       :id,
       :stamps,
@@ -562,6 +563,36 @@ defmodule Loopyard.Agents.Server do
         state.phase == :working and :steer not in Session.features(state) -> state
         alive?(state) -> hand_over(state)
         true -> maybe_start(state)
+      end
+
+    {:reply, :ok, publish(state)}
+  end
+
+  # A person said to try again after an error stopped it: with what waits to
+  # be sent, else with what it was doing. One that never answered is started
+  # afresh first.
+  def handle_call(:try_again, _from, state) do
+    state =
+      cond do
+        state.reader.trouble == nil or state.move != nil or state.pause != nil or
+          not state.online or state.phase not in [:idle, :ready] ->
+          state
+
+        state.phase == :ready and is_binary(state.delayed) ->
+          stop_process(state, :manual_restart)
+
+        map_size(state.reader.pending) > 0 ->
+          if alive?(state), do: flush_queue(state), else: maybe_start(state)
+
+        true ->
+          say(
+            state,
+            Protocol.user(
+              "An error stopped you, and the person asked you to try again. Go on with what " <>
+                "you were doing; check what already finished before you do anything twice."
+            ),
+            %{"ly" => "continue"}
+          )
       end
 
     {:reply, :ok, publish(state)}
@@ -1143,7 +1174,7 @@ defmodule Loopyard.Agents.Server do
      state
      |> retire_process()
      |> account_moved()
-     |> record(note("harness", %{"text" => text}))
+     |> record(note("harness", %{"text" => text, "stops" => "Couldn't start"}))
      |> not_up_there("#{name} could not be installed there. #{reason}")
      |> publish()}
   end
@@ -1170,7 +1201,7 @@ defmodule Loopyard.Agents.Server do
     {:noreply,
      state
      |> Map.put(:awaiting, nil)
-     |> record(note("harness", %{"text" => text}))
+     |> record(note("harness", %{"text" => text, "stops" => "Couldn't start"}))
      |> not_up_there("#{name} could not be installed there.#{why}")
      |> publish()}
   end
@@ -1622,10 +1653,13 @@ defmodule Loopyard.Agents.Server do
 
     text =
       "#{name} started but has not answered #{waited}. Nothing was rolled back: " <>
-        "stop the agent and send again, or look at the machine."
+        "try again, or look at the machine."
 
     {:noreply,
-     state |> Map.put(:delayed, id) |> record(note("error", %{"text" => text})) |> publish(true)}
+     state
+     |> Map.put(:delayed, id)
+     |> record(note("error", %{"text" => text, "stops" => "Not answering"}))
+     |> publish(true)}
   end
 
   def handle_info({:hello_late, _proc, _id}, state), do: {:noreply, state}
@@ -2681,11 +2715,11 @@ defmodule Loopyard.Agents.Server do
 
       :error ->
         text =
-          "This agent's account has no token. Add the account again, or move the agent to another."
+          "This agent's account has no sign-in. Sign in to it again, or move the agent to another."
 
         state
         |> account_moved()
-        |> record(note("error", %{"text" => text}))
+        |> not_signed_in(text, nil, false)
         |> not_up_there("Its account has no token.")
     end
   end
@@ -2838,7 +2872,9 @@ defmodule Loopyard.Agents.Server do
 
         state
         |> record(note("exited", %{"why" => "handled", "status" => status}))
-        |> record(note("harness", %{"text" => text, "detail" => tail}))
+        |> record(
+          note("harness", %{"text" => text, "detail" => tail, "stops" => "Couldn't start"})
+        )
 
       :version ->
         roll_back(state, tried, named, status, tail, how_working)
@@ -4701,6 +4737,8 @@ defmodule Loopyard.Agents.Server do
       proposals: map_size(state.proposals),
       # Refused for a plan's limit and not past its reset.
       limited: limited(state.reader.limited),
+      # What an error stopped it with, in a few words, until it goes on.
+      trouble: state.reader.trouble,
       # Its account's provider refuses the sign-in, for every agent on it.
       signed_out: Accounts.refused?(Accounts.get(state.agent.account_id)),
       # Waiting for the limit to reset, then going on: whole minutes left.

@@ -570,6 +570,9 @@ defmodule LoopyardWeb.AgentLive do
     {:noreply, assign(socket, files_note: left_out(pictures, files), files_note_sent: false)}
   end
 
+  def handle_event("try_again", _params, socket),
+    do: act(socket, Agents.try_again(socket.assigns.id))
+
   def handle_event("stop_and_send", %{"n" => n, "since" => since}, socket) do
     with {n, ""} <- Integer.parse(n),
          {since, ""} <- Integer.parse(since) do
@@ -1310,7 +1313,8 @@ defmodule LoopyardWeb.AgentLive do
       </.conversation>
       <.waiting
         :if={
-          @queued != [] or @status.phase == :working or @going != [] or @status[:signed_out] or
+          @queued != [] or @status.phase == :working or @going != [] or
+            elem(status_words(@status), 1) == :bad or
             Enum.any?(@status[:activity] || [], &(&1 > 0))
         }
         status={@status}
@@ -1324,6 +1328,7 @@ defmodule LoopyardWeb.AgentLive do
         activity={@status[:activity] || []}
         going={@going}
         account={(a = @agent && account(@accounts, @agent.account_id)) && a.name}
+        machine_id={@agent && @agent.machine_id}
         reconnect={
           @status[:signed_out] && @agent &&
             reconnect_path(account(@accounts, @agent.account_id), @id)
@@ -1942,6 +1947,8 @@ defmodule LoopyardWeb.AgentLive do
   attr :going, :list, default: [], doc: "sub-agents and background commands running now"
   attr :account, :string, default: nil, doc: "the account the turn is paid from"
 
+  attr :machine_id, :string, default: nil
+
   attr :reconnect, :any,
     default: nil,
     doc: "where its account is signed in again, when it must be"
@@ -1960,32 +1967,56 @@ defmodule LoopyardWeb.AgentLive do
       aria-label="Waiting to send"
     >
       <% busy = @working or @going != [] %>
+      <% trouble = with({word, :bad} <- status_words(@status), do: word, else: (_ -> nil)) %>
       <div
-        :if={@status[:signed_out] && !busy}
-        id="signed-out"
+        :if={trouble}
+        id="trouble"
         role="status"
         class="flex items-center gap-mid md:py-minor"
       >
         <LoopyardWeb.UI.Rail.agent_mark tone={:bad} />
         <div class="min-w-0 flex-1">
-          <p class={["text-body font-medium", tone_class(:bad)]}>Can't sign in</p>
+          <p class={["text-body font-medium", tone_class(:bad)]}>{trouble}</p>
           <p class={["text-meta", quiet_class()]}>
-            {@account || "Its account"} is signed out on every machine.
+            <%= cond do %>
+              <% @status[:online] == false -> %>
+                It goes on when the machine is connected again.
+              <% @status[:signed_out] -> %>
+                {@account || "Its account"} is signed out on every machine.
+              <% true -> %>
+                It can't go on by itself.
+            <% end %>
           </p>
         </div>
-        <.link
-          :if={@reconnect}
-          id="reconnect"
-          navigate={@reconnect}
-          data-shell="push"
-          class={[button_class(:primary), "flex-none"]}
-        >
-          Reconnect
-        </.link>
+        <%= cond do %>
+          <% @status[:online] == false -> %>
+            <.link
+              id="see-machine"
+              navigate={~p"/machines/#{@machine_id}"}
+              data-shell="push"
+              class={[button_class(), "flex-none"]}
+            >
+              See machine
+            </.link>
+          <% @status[:signed_out] -> %>
+            <.link
+              :if={@reconnect}
+              id="reconnect"
+              navigate={@reconnect}
+              data-shell="push"
+              class={[button_class(:primary), "flex-none"]}
+            >
+              Reconnect
+            </.link>
+          <% true -> %>
+            <.button id="try-again" kind={:primary} phx-click="try_again" class="flex-none">
+              Try again
+            </.button>
+        <% end %>
       </div>
       <div
         :if={
-          !(@status[:signed_out] && !busy) and
+          !trouble and
             (busy or @queued != [] or Enum.any?(@activity, &(&1 > 0)))
         }
         id="working"
@@ -2104,7 +2135,7 @@ defmodule LoopyardWeb.AgentLive do
       <div
         :if={
           @queued != [] and not Enum.any?(@queued, & &1[:sending]) and is_nil(@status[:moving]) and
-            is_nil(@status[:update]) and @status[:signed_out] != true and
+            is_nil(@status[:update]) and is_nil(trouble) and
             (not @working or @status[:steering] == true or
                (next_turn and @status[:online] == true and is_integer(@since)))
         }
