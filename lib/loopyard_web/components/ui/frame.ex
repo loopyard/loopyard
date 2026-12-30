@@ -149,6 +149,29 @@ defmodule LoopyardWeb.UI.Frame do
           <main class={[
             "min-w-0 px-mid pb-apart pt-major md:px-major xl:flex-1 xl:overflow-y-auto"
           ]}>
+            <%!-- Over the page's own width: the places are in the same spot on
+            every page, however narrow what follows is. --%>
+            <%!-- What can be done sits in the tabs' line only on the places
+            themselves, whose titles the tabs stand for; a page within one
+            keeps its title, and its action beside it, once. --%>
+            <.place_tabs :if={@tabs or @within} active={@active} me={@me}>
+              <%= if @tabs do %>
+                {render_slot(@action)}
+                <%!-- The place's add, one way everywhere: the app's
+                toolbar has it as its +, a phone's bar as its + (`bar_add`),
+                and a wide browser here, at the end of the tabs, in words.
+                `in-toolbar` hides this one in the app. --%>
+                <.link
+                  :if={@add}
+                  id="place-add"
+                  navigate={@add}
+                  data-shell={add_shell(@add)}
+                  class={[LoopyardWeb.UI.button_class(:primary), "in-toolbar"]}
+                >
+                  {@add_label}
+                </.link>
+              <% end %>
+            </.place_tabs>
             <div class={[
               @narrow && !@centered &&
                 if(@present == "sheet", do: "mx-auto max-w-lg", else: "max-w-2xl"),
@@ -170,27 +193,6 @@ defmodule LoopyardWeb.UI.Frame do
               <%!-- No link back drawn in the page: it named one place, and was
               wrong whenever the reader had come from another. The browser's
               back and the app's own ‹ go where the reader really was. --%>
-              <%!-- What can be done sits in the tabs' line only on the places
-              themselves, whose titles the tabs stand for; a page within one
-              keeps its title, and its action beside it, once. --%>
-              <.place_tabs :if={@tabs or @within} active={@active} me={@me}>
-                <%= if @tabs do %>
-                  {render_slot(@action)}
-                  <%!-- The place's add, one way everywhere: the app's
-                  toolbar has it as its +, a phone's bar as its + (`bar_add`),
-                  and a wide browser here, at the end of the tabs, in words.
-                  `in-toolbar` hides this one in the app. --%>
-                  <.link
-                    :if={@add}
-                    id="place-add"
-                    navigate={@add}
-                    data-shell={add_shell(@add)}
-                    class={[LoopyardWeb.UI.button_class(:primary), "in-toolbar"]}
-                  >
-                    {@add_label}
-                  </.link>
-                <% end %>
-              </.place_tabs>
               <header
                 :if={@title}
                 class={[
@@ -278,7 +280,9 @@ defmodule LoopyardWeb.UI.Frame do
   Home's tabs, from a tablet's width up: the agents at a glance, the fleet,
   the machines and the ports are one place seen four ways, so they are
   tabs across its top and the tab in force is the page's title. A phone
-  has the settings for this. Drawn as `segmented` is.
+  has the settings for this. They are words to read at the page's own
+  size, the one in force in a soft capsule, with no rule under them: small
+  words over a hairline are what heads a list, and these read as that.
 
   A tab switches the place, it does not go anywhere: it takes the page's
   entry in the history (`replace`) rather than adding one, so back from a
@@ -289,21 +293,21 @@ defmodule LoopyardWeb.UI.Frame do
     ~H"""
     <nav
       aria-label="Home"
-      class="mx-mid mb-major hidden min-h-12 flex-wrap items-end gap-x-mid gap-y-near md:flex"
+      class="mb-major hidden min-h-11 flex-wrap items-center gap-x-mid gap-y-near px-minor md:flex lg:px-0"
     >
-      <div class="flex min-h-12 flex-auto flex-wrap items-end justify-between gap-x-near border-b border-black/10 lg:flex-none lg:gap-x-major dark:border-white/10">
+      <div class="flex flex-wrap items-center gap-minor">
         <.link
           :for={{key, label, to, _} <- places()}
           navigate={to}
           replace
           aria-current={to_string(@active) == key && "page"}
           class={[
-            "focus-ring -mb-px inline-flex min-h-9 items-center border-b-2 text-meta font-semibold",
+            "focus-ring inline-flex min-h-9 items-center rounded-full px-near text-body font-medium lg:px-mid",
             if(to_string(@active) == key,
-              do: "border-neutral-900 dark:border-neutral-100",
+              do: inset_class(),
               else: [
-                "border-transparent",
                 quiet_class(),
+                hover_class(),
                 "hover:text-neutral-900 dark:hover:text-neutral-100"
               ]
             )
@@ -312,7 +316,7 @@ defmodule LoopyardWeb.UI.Frame do
           {label}
         </.link>
       </div>
-      <span class="ml-auto flex items-center gap-mid self-end">
+      <span class="ml-auto flex items-center gap-mid pr-near lg:pr-mid">
         {render_slot(@inner_block)}
       </span>
     </nav>
@@ -348,6 +352,7 @@ defmodule LoopyardWeb.UI.Frame do
     {"accounts", "Inference", "/inference", :usage},
     {"fleet", "Agents", "/activity", :agent},
     {"machines", "Machines", "/machines", :laptop},
+    {"software", "Software", "/software", :package},
     {"ports", "Ports", "/ports", :plug},
     {"devices", "Devices", "/devices", :tablet},
     {"people", "People", "/people", :person}

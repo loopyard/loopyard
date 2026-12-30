@@ -81,6 +81,39 @@ defmodule LoopyardWeb.KernelPagesTest do
     end
   end
 
+  test "Software is a place of its own: each machine, and which of each layer it runs", ctx do
+    said(ctx, @bundle, :good, [])
+    {:ok, all, _} = live(ctx.conn, ~p"/software")
+    assert has_element?(all, ~s|nav[aria-label="Home"] a[aria-current="page"]|, "Software")
+    row = "#software-machine-#{ctx.id}"
+    assert has_element?(all, ~s|#{row} a[href="/machines/#{ctx.id}"]|)
+    assert has_element?(all, ~s|#{row} a[href="/machines/#{ctx.id}/software"]|)
+    assert has_element?(all, row, "01234567")
+    # Not this server's stack: the one name the machine has for the two.
+    assert has_element?(all, row, "a1a1a1a1")
+
+    {:ok, one, _} = live(ctx.conn, ~p"/machines/#{ctx.id}")
+    assert has_element?(one, "#to-machine-software", "Kernel 01234567 · Runner a1a1a1a1")
+
+    # Where it was leads there.
+    assert {:error, {_, %{to: "/software"}}} = live(ctx.conn, "/machines/software")
+  end
+
+  test "this server's own layers are each told apart", ctx do
+    bundle = %{hash: @bundle, layers: [%{hash: @before}, %{hash: String.duplicate("c3", 32)}]}
+    m = %{attached: true, facts: %{}}
+    kernel = %{about: @about, running: @bundle}
+
+    assert ["01234567", "b2b2b2b2", "c3c3c3c3"] =
+             LoopyardWeb.Layers.of(m, kernel, bundle, ctx.id) |> Enum.map(& &1.version)
+
+    # A runner that is its whole program, with no kernel: its build.
+    m = %{attached: true, facts: %{"build" => "20261229-225627-c766beaf"}}
+
+    assert [nil, nil, "c766beaf"] =
+             LoopyardWeb.Layers.of(m, nil, bundle, ctx.id) |> Enum.map(& &1.version)
+  end
+
   test "the line follows the kernel live, and says when it is not heard from", ctx do
     said(ctx, nil, :first_boot, [])
     {:ok, page, _} = live(ctx.conn, ~p"/machines/#{ctx.id}/software")

@@ -298,6 +298,7 @@ defmodule LoopyardWeb.UI.Display do
   attr :figure, :string, default: nil, doc: "how it is now, at the end of the row"
   attr :used, :any, default: nil, doc: "how full, 0 to 1, as a bar beside the figure"
   attr :line, :string, default: nil, doc: "how it is now, in words under the label"
+  attr :detail, :string, default: nil, doc: "one more quiet line under that"
   attr :tone, :atom, default: nil
 
   @doc """
@@ -320,6 +321,9 @@ defmodule LoopyardWeb.UI.Display do
         ]}
       >
         {@line}
+      </span>
+      <span :if={@detail} class={["block whitespace-normal text-meta", quiet_class()]}>
+        {@detail}
       </span>
       <:trail>
         <span class="flex items-center gap-mid">
@@ -1532,10 +1536,6 @@ defmodule LoopyardWeb.UI.Display do
   defp line(:cross), do: "M6 6l12 12M18 6 6 18"
   # A clock's hands, for a disc that is its face.
   defp line(:hands), do: "M12 5v7.5l5 3"
-
-  defp line(:more),
-    do:
-      "M5.5 12a.5.5 0 1 1-1 0 .5.5 0 0 1 1 0ZM12.5 12a.5.5 0 1 1-1 0 .5.5 0 0 1 1 0ZM19.5 12a.5.5 0 1 1-1 0 .5.5 0 0 1 1 0Z"
 
   defp line(:plus), do: "M12 4.5v15M4.5 12h15"
 

@@ -3,10 +3,11 @@ defmodule LoopyardWeb.PortsLive do
   The dev servers agents registered, each at a port of Loopyard's own that
   opens it from wherever this page was opened (`Loopyard.Ports`). A row each
   in the one list every set of things is drawn as (`LoopyardWeb.UI.Listing`):
-  its name, which opens it, over its address and what serves it; how busy it
-  was in the last hour (`Ports.visits/0`, real requests only); its agent and
-  its machine. Everything else is in its menu (`UI.PortMenu`) or on its own
-  page. It keeps itself current.
+  its name, which leads to its page, over its address, which opens it, and
+  what serves it; how busy it was in the last hour (`Ports.visits/0`, real
+  requests only); its agent and its machine; then Open in browser and Copy
+  link, in plain sight and one under the other down the page. It keeps
+  itself current.
 
   An owner also sees the machines' screens that can be opened
   (`Loopyard.Screens`), each opening its Screen page. One whose Screen
@@ -108,8 +109,28 @@ defmodule LoopyardWeb.PortsLive do
 
   def handle_info(_changed, socket), do: {:noreply, load(socket)}
 
+  # The way into each port that can be reached, for a browser of the
+  # person's own and to copy.
+  defp links(%{ports: ports, machines: machines} = assigns) do
+    for port <- ports,
+        match?(%{attached: true}, machines[port.machine_id]),
+        links =
+          browser_links(
+            assigns.host,
+            port.listen,
+            assigns.person.id,
+            assigns.tick,
+            port[:public_until]
+          ),
+        links.open,
+        into: %{},
+        do: {port.listen, links}
+  end
+
   @impl true
   def render(assigns) do
+    assigns = assign(assigns, links: links(assigns))
+
     ~H"""
     <.shell
       panes={assigns[:panes] == true}
@@ -142,7 +163,7 @@ defmodule LoopyardWeb.PortsLive do
         id="ports"
         lead="Port"
         cols={["Last hour", "Agent"] ++ if(@of, do: [], else: ["Machine"])}
-        acts
+        acts="14rem"
       >
         <.port_row
           :for={port <- @ports}
@@ -155,10 +176,18 @@ defmodule LoopyardWeb.PortsLive do
           m={@machines[port.machine_id]}
           person={@person.id}
           tick={@tick}
+          links={@links[port.listen]}
           of?={@of != nil}
         />
         <.screen_row :for={machine <- @screens} machine={machine} of?={@of != nil} />
       </.listing>
+      <%!-- Said once, of them all. --%>
+      <.note :if={@links != %{}} id="ports-note" class="px-mid pt-mid" small quiet>
+        A copied link opens it once, in any browser, for a few minutes.
+        <span :if={Enum.any?(@links, fn {_, l} -> l.cert == :own_key end)}>
+          Your browser will warn about this address: its certificate is this server's own.
+        </span>
+      </.note>
     </.shell>
     """
   end
@@ -202,9 +231,7 @@ defmodule LoopyardWeb.PortsLive do
   # A row's name, where pressing it opens the thing itself in a window.
   defp opens(assigns) do
     ~H"""
-    <a target="_blank" rel="noopener" class="focus-ring rounded hover:underline" {@rest}>
-      {render_slot(@inner_block)}
-    </a>
+    <a target="_blank" rel="noopener" class="focus-ring rounded hover:underline" {@rest} phx-no-format>{render_slot(@inner_block)}</a>
     """
   end
 
@@ -217,6 +244,7 @@ defmodule LoopyardWeb.PortsLive do
   attr :m, :map, default: nil
   attr :person, :string, required: true
   attr :tick, :integer, required: true
+  attr :links, :map, default: nil, doc: "`UI.browser_links/5`, or nil when it cannot be opened"
   attr :of?, :boolean, required: true, doc: "on its machine's own page of ports"
 
   # A port in the list of them. Only what keeps it from being reached has
@@ -232,7 +260,6 @@ defmodule LoopyardWeb.PortsLive do
         word: word,
         tone: exceptional(tone),
         away: away,
-        menu: "port-#{listen}-pop",
         open: if(at && !away, do: Ports.open_link(host, listen, assigns.person, assigns.tick)),
         # Read through the relay: the app opens it there only if the relay
         # carries its number; else only this server's network does.
@@ -254,30 +281,44 @@ defmodule LoopyardWeb.PortsLive do
         />
       </:mark>
       <:title>
-        <.opens :if={@open} id={"port-#{@port.listen}-open"} href={@open}>
-          {@port.name || "Port #{@port.port}"}
-        </.opens>
-        <.listing_link :if={!@open} navigate={~p"/ports/#{@port.listen}"}>
+        <.listing_link navigate={~p"/ports/#{@port.listen}"}>
           {@port.name || "Port #{@port.port}"}
         </.listing_link>
       </:title>
       <:sub>
-        <span :if={@away} class={tone_class(:bad)}>Unreachable · </span><span
-          :if={@where}
+        <span :if={@away} class={tone_class(:bad)}>Unreachable · </span><.opens
+          :if={@open}
+          id={"port-#{@port.listen}-open"}
+          href={@open}
+        >
+          <span class="literal">{@where}</span>
+        </.opens><span
+          :if={@where && !@open}
           class="literal"
         >{@where}</span><span :if={!@where}>{@elsewhere}</span><span :if={@port.command}> · {@port.command}</span>
       </:sub>
-      <:act>
-        <span style={"anchor-name: --#{@menu}"} class="block">
-          <.icon_button
-            id={@menu <> "-button"}
-            label={"More for #{@port.name || "port #{@port.port}"}"}
-            icon={:more}
-            popovertarget={@menu}
-            aria-haspopup="menu"
-          />
-        </span>
-        <.port_menu id={@menu} port={@port} host={@host} person={@person} tick={@tick} />
+      <:act :if={@links}>
+        <a
+          :if={@links.open}
+          id={"port-#{@port.listen}-browser"}
+          href={@links.open}
+          target="_blank"
+          rel="noopener noreferrer"
+          data-shell="external"
+          class={[button_class(), small_button_class()]}
+        >
+          Open in browser
+        </a>
+        <button
+          :if={@links.copy}
+          id={"port-#{@port.listen}-copy"}
+          type="button"
+          phx-hook="Copy"
+          data-text={@links.copy}
+          class={[button_class(), small_button_class()]}
+        >
+          Copy link
+        </button>
       </:act>
       <:cell label="Last hour">
         <.busy visits={@visits} busiest={@busiest} />

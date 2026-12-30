@@ -81,9 +81,9 @@ defmodule LoopyardWeb.RollbackOnMachineTest do
     row = machine |> element("#coding-agent-claude") |> render()
     assert row =~ "Claude Code 1.1.0 did not work, so every machine went back to 1.0.0"
     # The versions are every machine's: looked for on the one page for them.
-    assert has_element?(machine, ~s|a#to-software[href="/machines/software"]|)
+    assert has_element?(machine, ~s|a#to-software[href="/software"]|)
 
-    {:ok, index, _} = live(conn, ~p"/machines/software")
+    {:ok, index, _} = live(conn, ~p"/software")
     harness = index |> element("#harness-claude") |> render()
     assert harness =~ "1.0.0"
     assert harness =~ "1.1.0 did not start on a machine, so every machine went back to 1.0.0"
@@ -125,7 +125,7 @@ defmodule LoopyardWeb.RollbackOnMachineTest do
 
     on_exit(fn -> Application.delete_env(:loopyard, :harness_releases) end)
 
-    {:ok, index, _} = live(conn, ~p"/machines/software")
+    {:ok, index, _} = live(conn, ~p"/software")
     index |> element("#check-harnesses") |> render_click()
     assert_receive :looked, 2_000
 
@@ -169,7 +169,7 @@ defmodule LoopyardWeb.RollbackOnMachineTest do
     fleet = AgentVersions.fleet("claude")
     assert fleet in Loopyard.Installs.versions(Machines.facts(ctx.machine.id), "claude")
 
-    {:ok, index, _} = live(conn, ~p"/machines/software")
+    {:ok, index, _} = live(conn, ~p"/software")
     refute has_element?(index, "#harness-claude [data-short]")
 
     # Its runner asked the version's own command, and it did not answer.
@@ -213,7 +213,7 @@ defmodule LoopyardWeb.RollbackOnMachineTest do
     {:ok, machine, _} = live(conn, ~p"/machines/#{ctx.machine.id}/software")
     assert render(machine) =~ "Could not fetch 1.3.0: Claude Code 1.3.0 could not be fetched"
 
-    {:ok, index, _} = live(conn, ~p"/machines/software")
+    {:ok, index, _} = live(conn, ~p"/software")
     assert index |> element("#harness-claude") |> render() =~ "could not fetch it"
   end
 end

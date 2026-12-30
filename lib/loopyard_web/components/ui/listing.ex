@@ -48,7 +48,10 @@ defmodule LoopyardWeb.UI.Listing do
     default: [],
     doc: "the headings of facts set at the end of their column (figures to add up by eye)"
 
-  attr :acts, :boolean, default: false, doc: "its rows have an `act`: room is kept for it"
+  attr :acts, :string,
+    default: nil,
+    doc: "how wide a column its rows' `act`s take at the end on a wide screen (\"14rem\")"
+
   attr :class, :any, default: nil
   slot :inner_block, required: true, doc: "`listing_row`s"
 
@@ -58,7 +61,7 @@ defmodule LoopyardWeb.UI.Listing do
     <ul
       id={@id}
       class={["listing px-mid", @acts && "listing-acts", @class]}
-      style={"--listing-cols: #{length(@cols)}"}
+      style={"--listing-cols: #{length(@cols)};" <> if(@acts, do: " --listing-acts: #{@acts}", else: "")}
     >
       <li
         class={["listing-head pb-near text-meta font-medium", quiet_class()]}
@@ -66,6 +69,7 @@ defmodule LoopyardWeb.UI.Listing do
       >
         <span>{@lead}</span>
         <span :for={col <- @cols} class={col in @ends && "text-right"}>{col}</span>
+        <span :if={@acts}></span>
       </li>
       {render_slot(@inner_block)}
     </ul>
@@ -89,7 +93,8 @@ defmodule LoopyardWeb.UI.Listing do
   slot :aside, doc: "one more line under that, of its own: what a part of it is doing"
 
   slot :act,
-    doc: "one small button at the row's end, level with its name, for what else can be done"
+    doc:
+      "what can be done with it, in plain sight: buttons side by side, in a column of their own at the row's end, on a phone a line of their own under its facts"
 
   slot :cell, doc: "a fact about it: as many, in the same order, as the list has `cols`" do
     attr :label, :string, doc: "the fact's name, said over it on a phone"
@@ -147,7 +152,9 @@ defmodule LoopyardWeb.UI.Listing do
         </span>
         {render_slot(cell)}
       </div>
-      <div :if={@act != []} class="listing-act absolute right-0">{render_slot(@act)}</div>
+      <div :if={@act != []} class="listing-act col-span-full flex items-center gap-near">
+        {render_slot(@act)}
+      </div>
     </li>
     """
   end
