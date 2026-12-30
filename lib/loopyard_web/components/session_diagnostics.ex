@@ -1,12 +1,11 @@
 defmodule LoopyardWeb.SessionDiagnostics do
-  @moduledoc "Connection state and the capabilities of the agent’s current process."
+  @moduledoc """
+  What needs saying about the agent's current process, under the column's
+  own rows for its harness and tools (`harness/1`).
+  """
   use LoopyardWeb, :html
 
   attr :session, :map, required: true
-
-  attr :compact, :boolean,
-    default: false,
-    doc: "in the column, under its own rows for the harness and its tools: only what needs saying"
 
   def diagnostics(assigns) do
     assigns = assign(assigns, :report, assigns.session.diagnostics)
@@ -15,15 +14,8 @@ defmodule LoopyardWeb.SessionDiagnostics do
     <div
       :if={@report.phase != :idle}
       id="session-diagnostics"
-      class={["space-y-near", if(@compact, do: "empty:hidden", else: "mt-mid")]}
+      class="space-y-near empty:hidden"
     >
-      <p
-        :if={!@compact}
-        role="status"
-        class={["text-body", @report.tools == :down && tone_class(:bad)]}
-      >
-        {@report.cli}{@report.version && " " <> @report.version} · {connection(@report.tools)}
-      </p>
       <p :if={@report.delayed} class={["text-meta", tone_class(:warn)]}>
         Waiting for the agent to confirm a request. Restarting ends active work.
       </p>
@@ -43,21 +35,6 @@ defmodule LoopyardWeb.SessionDiagnostics do
       </p>
       <p :if={@report.restart_hint} class={["text-meta", quiet_class()]}>
         No session controls or commands reported. After a runner update, restart this agent to load them.
-      </p>
-      <p
-        :if={
-          !@compact and !@session.draining and @report.online and @report.phase in [:ready, :working]
-        }
-        class={["text-meta", quiet_class()]}
-      >
-        {if :steer in @session.features,
-          do: "Messages can steer active work",
-          else: "Messages wait for the current turn"}
-        <span :if={:tasks in @session.features}> · Tasks</span>
-        <span :if={:plans in @session.features}> · Plans</span>
-        <span :if={:questions in @session.features}> · Questions</span>
-        <span :if={:agent_messages in @session.features}> · Agent messages</span>
-        <span :if={@session.command_count > 0}> · {@session.command_count} commands and skills</span>
       </p>
     </div>
     """

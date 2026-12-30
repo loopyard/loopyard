@@ -36,4 +36,8 @@ defmodule LoopyardWeb.AppController do
 
     redirect(conn, to: LoopyardWeb.Local.path(params["to"]) || ~p"/")
   end
+
+  @doc "An agent's settings are the column beside it, at its Machine view."
+  def agent_settings(conn, %{"id" => id}),
+    do: redirect(conn, to: ~p"/agents/#{id}/details?view=machine")
 end

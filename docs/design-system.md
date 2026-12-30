@@ -12,8 +12,7 @@ LiveView. Give the shared component the content and state it needs to render.
 | Related content | UI.section and group_label for a labelled group, ruled for a divider. |
 | Short navigation list | UI.Display.rows and row with an icon slot, label and optional secondary text. Let the detail wrap below the label on narrow screens. |
 | Comparable records | UI.Listing.listing with listing_row. Supply cells in heading order. Use listing_note, listing_meter and listing_link inside cells. |
-| Agent inspector | UI.Panel.panel_group, panel_fact and panel_stat share a grid for labels, charts and figures. |
-| Agent settings | UI.Panel.settings_group contains settings_field or a form. The group owns the heading and vertical spacing. |
+| An agent's details and settings | One column (`AgentLive.about`), beside the agent on a wide screen and a sheet on a phone. UI.Panel.panel_group, panel_fact and panel_stat share a grid for labels, charts and figures. There is no separate settings page. |
 | Actions and forms | UI.button, icon_button, icon_link, field, input and choice. Preserve the distinction between navigation and submitting an event. Give icon-only controls an accessible label. |
 | Status and usage | UI.Look supplies semantic tones and surfaces. UI.Display supplies line_icon and account_use. UI.Graph draws the bars and rings. |
 

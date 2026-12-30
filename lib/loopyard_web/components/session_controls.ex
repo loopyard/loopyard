@@ -1,7 +1,9 @@
 defmodule LoopyardWeb.SessionControls do
   @moduledoc """
-  One set of session controls for the browser popover, the app sheet and
-  agent settings. Only the expanded field needs rows in the document.
+  One set of session controls: in the model's popover and sheet (`picker`),
+  where only the expanded field has rows in the document, and in the
+  agent's column, where each is a row that opens its menu, as Model and
+  Effort are.
   """
   use Phoenix.LiveComponent
   import LoopyardWeb.UI.Look
@@ -15,7 +17,8 @@ defmodule LoopyardWeb.SessionControls do
         do: socket,
         else: assign(socket, expanded: nil, error: nil)
 
-    {:ok, assign(socket, Map.put_new(assigns, :picker, false))}
+    {:ok,
+     assign(socket, assigns |> Map.put_new(:picker, false) |> Map.put_new(:size, "text-body"))}
   end
 
   @impl true
@@ -60,39 +63,37 @@ defmodule LoopyardWeb.SessionControls do
           />
         </.picker_field>
       <% else %>
-        <.menu_group label="This session">
-          <div :for={field <- @session.controls}>
-            <button
-              type="button"
-              class={[
-                "focus-ring flex min-h-11 w-full items-center justify-between gap-near rounded-md px-mid py-minor text-left",
-                @size
-              ]}
-              phx-target={@myself}
-              phx-click="expand"
-              phx-value-key={field.key}
-              aria-expanded={to_string(field.key == @expanded)}
-            >
-              {field.label}
-              <span class={["min-w-0 truncate", quiet_class()]}>
-                {selection(@session, field)}
-                <span aria-hidden="true">{if field.key == @expanded, do: "⌃", else: "⌄"}</span>
-              </span>
-            </button>
-            <.options
-              :if={field.key == @expanded}
-              field={field}
-              session={@session}
-              size={@size}
-              myself={@myself}
-            />
-          </div>
-        </.menu_group>
+        <.panel_group id={@id <> "-group"} label="This session" class="!pt-apart">
+          <%= for field <- @session.controls do %>
+            <.panel_fact label={field.label} popover={@id <> "-" <> field.key <> "-pop"}>
+              {selection(@session, field)}
+            </.panel_fact>
+          <% end %>
+        </.panel_group>
+        <.panel_popover
+          :for={field <- @session.controls}
+          id={@id <> "-" <> field.key <> "-pop"}
+          role="menu"
+        >
+          <.options
+            field={field}
+            session={@session}
+            size={@size}
+            myself={@myself}
+            popover={@id <> "-" <> field.key <> "-pop"}
+          />
+        </.panel_popover>
       <% end %>
       <p :if={@error} role="alert" class={["px-mid py-near text-meta", tone_class(:bad)]}>{@error}</p>
     </div>
     """
   end
+
+  attr :field, :map, required: true
+  attr :session, :map, required: true
+  attr :size, :string, required: true
+  attr :myself, :any, required: true
+  attr :popover, :string, default: nil, doc: "the menu a choice closes"
 
   defp options(assigns) do
     ~H"""
@@ -108,6 +109,8 @@ defmodule LoopyardWeb.SessionControls do
         phx-value-key={@field.key}
         phx-value-choice={choice.value}
         data-confirm={choice.confirm}
+        popovertarget={@popover}
+        popovertargetaction={@popover && "hide"}
       >
         {choice.name}
       </.menu_choice>

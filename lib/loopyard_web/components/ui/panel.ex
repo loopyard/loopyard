@@ -23,34 +23,6 @@ defmodule LoopyardWeb.UI.Panel do
   import LoopyardWeb.UI.Graph
   import LoopyardWeb.UI.Display, only: [line_icon: 1, account_use: 1]
 
-  attr :title, :string, required: true
-  attr :class, :any, default: nil, doc: "placement in the parent grid"
-  slot :inner_block, required: true
-
-  @doc "A titled group of controls on the settings page."
-  def settings_group(assigns) do
-    ~H"""
-    <section class={["min-w-0 space-y-mid", @class]}>
-      <h2 class="text-title font-semibold">{@title}</h2>
-      {render_slot(@inner_block)}
-    </section>
-    """
-  end
-
-  attr :id, :string, required: true
-  attr :label, :string, required: true
-  slot :inner_block, required: true
-
-  @doc "One labelled setting. The control keeps its own form and events."
-  def settings_field(assigns) do
-    ~H"""
-    <div id={@id}>
-      <h3 class={["pb-near text-meta font-medium", quiet_class()]}>{@label}</h3>
-      {render_slot(@inner_block)}
-    </div>
-    """
-  end
-
   # word | picture | figure
   @grid "grid grid-cols-[4.5rem_minmax(0,1fr)_4.75rem] items-center gap-x-mid"
 
@@ -173,13 +145,14 @@ defmodule LoopyardWeb.UI.Panel do
       style={"anchor-name: --#{@popover}"}
       title={@title}
       class={[
-        "focus-ring graph-host col-span-3 -mx-mid grid min-h-7 coarse:min-h-11 grid-cols-subgrid items-center rounded-md px-mid text-left",
+        "focus-ring graph-host col-span-3 -mx-mid flex min-h-7 coarse:min-h-11 items-center justify-between gap-mid rounded-md px-mid text-left",
         hover_class()
       ]}
       {@rest}
     >
-      <span class={["truncate", quiet_class()]}>{@label}</span>
-      <span class="col-span-2 flex min-w-0 items-center justify-end gap-near">
+      <%!-- No picture between them: the row is the word's and the value's. --%>
+      <span class={["flex-none", quiet_class()]}>{@label}</span>
+      <span class="flex min-w-0 items-center justify-end gap-near">
         <span class="min-w-0 truncate text-right">{render_slot(@inner_block)}</span>
         <span aria-hidden="true" class={["flex flex-none items-center", faint_class()]}>
           <LoopyardWeb.UI.Display.line_icon name={:down} class="h-3.5 w-3.5" weight="2" />

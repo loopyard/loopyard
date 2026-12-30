@@ -183,14 +183,14 @@ defmodule LoopyardWeb.PagesTest do
     agent = agent(ctx, %{"name" => "billing"})
     {:ok, view, html} = live(conn, "/agents/#{agent.id}")
     refute html =~ "Stop the process"
-    assert has_element?(view, ~s|header a[data-shell-title][href="/agents/#{agent.id}/settings"]|)
-    {:ok, settings, _} = live(conn, "/agents/#{agent.id}/settings")
+    assert has_element?(view, ~s|header a[data-shell-title][href="/agents/#{agent.id}/details"]|)
+    {:ok, settings, _} = live(conn, "/agents/#{agent.id}/details?view=machine")
     assert has_element?(settings, "#agent-restart[disabled]")
     # The machine it runs on, named under its name, is a link to the machine.
     assert has_element?(settings, ~s|a[href="/machines/#{ctx.machine.id}"][data-shell="push"]|)
     refute has_element?(settings, "#conversation[phx-hook=Scroll]")
     assert has_element?(view, "#conversation[phx-hook=Scroll]")
-    assert has_element?(settings, ~s|#agent-controls a[href="/agents/#{agent.id}/process"]|)
+    assert has_element?(settings, ~s|#agent-process a[href="/agents/#{agent.id}/process"]|)
 
     {:ok, process, html} = live(conn, "/agents/#{agent.id}/process")
     assert html =~ "Stop the process"
@@ -557,10 +557,14 @@ defmodule LoopyardWeb.PagesTest do
     # No plus on an agent: a new agent is made from the agents, one swipe left.
     refute has_element?(view, bar <> ~s| a[data-shell-item="add"]|)
 
-    assert has_element?(view, bar <> ~s| a#settings-open[href="/agents/#{agent.id}/settings"]|)
+    assert has_element?(
+             view,
+             bar <> ~s| a#machine-open[href="/agents/#{agent.id}/details?view=machine"]|
+           )
+
     refute has_element?(view, "#panel[popover]")
     assert has_element?(view, "#conversation")
-    # Not in the bar, which the app does not draw: the app's own gear opens it.
+    # Not in the bar, which the app does not draw: its own button opens it.
     refute has_element?(view, "[data-shell-chrome] #panel")
 
     # The title opens settings and leaves agent switching in the rail.
@@ -677,29 +681,23 @@ defmodule LoopyardWeb.PagesTest do
        %{conn: conn} = ctx do
     agent(ctx, %{"name" => "billing", "group" => "shop"})
     agent = agent(ctx, %{"name" => "loose"})
-    {:ok, view, _} = live(conn, "/agents/#{agent.id}/settings")
-    assert has_element?(view, ~s|#rename-panel select[name="group"] option[value="shop"]|)
-    refute has_element?(view, "#group-new-panel")
+    {:ok, view, _} = live(conn, "/agents/#{agent.id}/details?view=machine")
+    assert has_element?(view, "#agent-group", "No group")
+    refute has_element?(view, "#group-new-form")
+    assert has_element?(view, "#side-group-pop button", "shop")
 
-    view |> form("#rename-panel") |> render_change(%{"name" => "loose", "group" => "shop"})
+    view |> element("#side-group-pop button", "shop") |> render_click()
     assert Agents.get(agent.id).group == "shop"
 
-    # "New group…" puts a box in the menu's place; nothing is filed yet.
-    view
-    |> form("#rename-panel")
-    |> render_change(%{"name" => "loose", "group" => "__new_group__"})
-
+    # "New group…" puts a box in the row's place; nothing is filed yet.
+    view |> element("#side-group-pop button", "New group…") |> render_click()
     assert Agents.get(agent.id).group == "shop"
-    assert has_element?(view, "#rename-panel input#group-new-panel")
-    refute has_element?(view, ~s|#rename-panel select[name="group"]|)
+    refute has_element?(view, "#agent-group")
 
-    view |> form("#rename-panel") |> render_submit(%{"name" => "loose", "group" => "ops"})
+    view |> form("#group-new-form") |> render_submit(%{"group" => "ops"})
     assert Agents.get(agent.id).group == "ops"
     assert Agents.get(agent.id).name == "loose"
-    assert has_element?(view, ~s|#rename-panel select option[value="ops"][selected]|)
-
-    view |> form("#rename-panel") |> render_change(%{"name" => "loose", "group" => ""})
-    assert Agents.get(agent.id).group == nil
+    assert has_element?(view, "#agent-group", "ops")
   end
 
   test "the ports page says how ports get there, then lists one that opens it; so does its agent's page",
@@ -1185,8 +1183,8 @@ defmodule LoopyardWeb.PagesTest do
     assert has_element?(view, ~s(nav[aria-label=Agents] a[aria-current=page]), name)
     refute has_element?(view, "#items [data-step-head]")
     refute Agents.get(id).every_step
-    {:ok, settings, _} = live(conn, path <> "/settings")
-    settings |> form("#open-tools-panel", %{open: "true"}) |> render_change()
+    {:ok, settings, _} = live(conn, path <> "/details")
+    settings |> element("#side-steps-pop button", "Every step") |> render_click()
     assert Agents.get(id).every_step
     assert Loopyard.Settings.get("open_tools") == nil
     refute Enum.any?(Agents.list(), &(&1.id != id and &1.every_step))
@@ -1200,31 +1198,35 @@ defmodule LoopyardWeb.PagesTest do
     shows(view, "50%")
   end
 
-  test "in the app an agent's settings are a page the app opens its own way",
+  test "an agent's machine button opens the column at its Machine view, on a phone as on a desk",
        %{conn: conn} = ctx do
     {agent, browser, _html} = open_agent(conn, ctx)
 
-    assert has_element?(browser, ~s|#settings-open[href="/agents/#{agent.id}/settings"]|)
-    refute has_element?(browser, "#panel[popover]")
-    refute has_element?(browser, "#settings-window")
+    assert has_element?(
+             browser,
+             ~s|#machine-open[href="/agents/#{agent.id}/details?view=machine"]|
+           )
 
-    # The app's gear follows a link to their own page, a window on a Mac and
-    # a sheet on a phone, and no card of the web's imitates one.
+    refute has_element?(browser, "#panel[popover]")
+    refute has_element?(browser, "#machine-sheet")
+
+    # The app's laptop follows a link to the column as a sheet, and no card
+    # of the web's imitates one.
     app = put_req_header(conn, "user-agent", "Mozilla/5.0 LoopyardShell/126")
     {:ok, view, _html} = live(app, "/agents/#{agent.id}")
 
     assert has_element?(
              view,
-             ~s|a#settings-window[hidden][data-shell="window"][data-shell-item="action"][href="/agents/#{agent.id}/settings"]|
+             ~s|a#machine-sheet[hidden][data-shell="sheet"][data-shell-item="action"][data-shell-icon="laptopcomputer"][href="/agents/#{agent.id}/details?view=machine"]|
            )
 
     refute has_element?(view, "#panel[popover]")
-    refute has_element?(view, "#settings-open")
+    refute has_element?(view, "#machine-open")
 
     # A wide window has the column's views in its toolbar instead (Hyperkit's
-    # inspector views), each a page of the column; the gear and the model's
-    # popover are a phone's alone.
-    assert has_element?(view, ~s|a#settings-window[data-shell-toolbar="compact"]|)
+    # inspector views), each a page of the column; the same two in the bar
+    # are a phone's alone.
+    assert has_element?(view, ~s|a#machine-sheet[data-shell-toolbar="compact"]|)
     assert has_element?(view, ~s|#using[data-shell-toolbar="compact"]|)
 
     # Two: the agent, named by its model (what matters most), then its machine.
@@ -1244,25 +1246,31 @@ defmodule LoopyardWeb.PagesTest do
 
     refute has_element?(browser, ~s|[data-shell-item="inspector"][data-shell-pane]|)
 
-    # The page itself: the settings, no conversation, every page of it a sheet.
-    {:ok, page, html} = live(app, "/agents/#{agent.id}/settings")
+    # The sheet itself: the machine's view, no conversation, and what the
+    # conversation shows set in the other view.
+    {:ok, page, html} = live(app, "/agents/#{agent.id}/details?view=machine")
     assert html =~ ~s(data-shell-present="sheet")
-    assert has_element?(page, "#setting-tools-panel")
-    assert has_element?(page, "#archive-panel", "Archive agent")
+    assert has_element?(page, "#machine-head")
+    assert has_element?(page, "#archive-side", "Archive agent")
+    # No window to set beside this one on a phone.
+    refute has_element?(page, "#chat-only")
     refute has_element?(page, "#items")
     refute has_element?(page, "form#box")
 
-    # A choice made there is the agent's, and the conversation hears of it.
-    refute has_element?(page, "#panel [phx-click=edit]")
-    page |> form("#open-tools-panel", %{open: "true"}) |> render_change()
+    page |> element("#details-sheet [phx-value-view=inference]") |> render_click()
+    page |> element("#side-steps-pop button", "Every step") |> render_click()
     assert Agents.get(agent.id).every_step
+
+    # The settings' own page is gone; its address still leads somewhere.
+    assert redirected_to(get(app, "/agents/#{agent.id}/settings")) ==
+             "/agents/#{agent.id}/details?view=machine"
   end
 
   test "an agent is archived from the end of its own settings", %{conn: conn} = ctx do
     agent = agent(ctx)
-    {:ok, view, _} = live(conn, "/agents/#{agent.id}/settings")
-    assert has_element?(view, "#archive-panel[data-confirm]", "Archive agent")
-    view |> element("#archive-panel") |> render_click()
+    {:ok, view, _} = live(conn, "/agents/#{agent.id}/details?view=machine")
+    assert has_element?(view, "#archive-side[data-confirm]", "Archive agent")
+    view |> element("#archive-side") |> render_click()
     assert_push_event(view, "shell-close", %{to: "/"})
     assert Agents.get(agent.id).archived
   end
@@ -1272,13 +1280,11 @@ defmodule LoopyardWeb.PagesTest do
     {agent, browser, _html} = open_agent(conn, ctx)
     app = put_req_header(conn, "user-agent", "Mozilla/5.0 LoopyardShell/133")
     {:ok, chat, _html} = live(app, "/agents/#{agent.id}")
-    {:ok, settings, html} = live(app, "/agents/#{agent.id}/settings")
+    {:ok, settings, html} = live(app, "/agents/#{agent.id}/details?view=machine")
 
-    # The window's page: its name and its flow.
-    assert html =~ ~s(<meta name="shell:title" content="#{agent.name} settings")
     assert html =~ ~s(data-shell-present="sheet")
 
-    settings |> element("#archive-panel") |> render_click()
+    settings |> element("#archive-side") |> render_click()
     assert Agents.get(agent.id).archived
 
     # The settings' window closes, and so does what holds the conversation:
@@ -1444,14 +1450,14 @@ defmodule LoopyardWeb.PagesTest do
     assert has_element?(window, ~s(#p-#{sha} a[data-slide-browser][data-shell="external"]))
 
     # The app's wide window: its toolbar shows and hides the two columns and
-    # opens the agent's settings, by clicking what the page marks for it. A
+    # opens the agent's machine, by clicking what the page marks for it. A
     # new agent is the column's plus; home is the column's top.
     newer = put_req_header(app, "user-agent", "Mozilla/5.0 LoopyardShell/25")
     {:ok, wide, _html} = live(newer, agent_page)
 
     assert has_element?(wide, ~s(button[hidden][data-shell-item="sidebar"]))
     assert has_element?(wide, ~s(button[hidden][data-shell-item="inspector"]))
-    assert has_element?(wide, ~s(a[hidden][data-shell-item="action"][data-shell="window"]))
+    assert has_element?(wide, ~s(a[hidden][data-shell-item="action"][data-shell="sheet"]))
     refute has_element?(wide, ~s([data-shell-item="home"]))
     assert has_element?(wide, ~s(aside[data-side]))
 
@@ -1584,14 +1590,10 @@ defmodule LoopyardWeb.PagesTest do
     refute has_element?(side, "#composer")
     refute html =~ "hello"
     assert has_element?(side, "#side-account") or html =~ "Inference"
-    # No gear of its own: the app's toolbar has the agent's settings.
-    refute has_element?(side, "#column-settings")
-
     # A browser switches the column's two views from the top right,
     # Keynote's way: the agent, named in its button by its model (the part
     # that matters most), then its machine. The model view is all about the
     # model; the process, the group, sharing and archiving are the machine's.
-    refute has_element?(view, "#column-settings")
     assert has_element?(view, ~s(#view-inference[data-inspect="inference"][aria-pressed="true"]))
     refute has_element?(view, "#view-agent")
 
@@ -1609,7 +1611,7 @@ defmodule LoopyardWeb.PagesTest do
     refute has_element?(view, "#agent-group")
     refute has_element?(view, "#agent-name")
     refute has_element?(view, "#archive-side")
-    refute has_element?(view, "#agent-view-inference #setting-account-panel")
+    refute has_element?(view, "#agent-view-inference #inference-side-pop")
     # The Machine view is headed by the machine; the agent's process, its
     # group (a row with a menu; the name is changed in the head), who may
     # watch, and archiving it come after the machine's own rows.
@@ -1835,11 +1837,11 @@ defmodule LoopyardWeb.PagesTest do
     say(view, "slow build")
     shows(view, "A long build")
 
-    {:ok, settings, _} = live(conn, "/agents/#{agent.id}/settings")
+    {:ok, settings, _} = live(conn, "/agents/#{agent.id}/details?view=inference")
 
     assert has_element?(
              settings,
-             "#setting-account-panel",
+             "#inference-side-pop",
              "Switching accounts can interrupt this turn."
            )
 
@@ -1853,16 +1855,16 @@ defmodule LoopyardWeb.PagesTest do
     # bar; the one in use ticked, another a tap that moves it.
     assert has_element?(
              settings,
-             ~s|#panel [data-account-choice="#{ctx.a.id}"][aria-checked=true]|
+             ~s|#inference-side-pop [data-account-choice="#{ctx.a.id}"][aria-checked=true]|
            )
 
     assert has_element?(
              settings,
-             ~s|#panel [data-account-choice="#{ctx.b.id}"] [data-account-use]|
+             ~s|#inference-side-pop [data-account-choice="#{ctx.b.id}"] [data-account-use]|
            )
 
     settings
-    |> element(~s|#panel [data-account-choice="#{ctx.b.id}"][phx-value-mode=drain]|)
+    |> element(~s|#inference-side-pop [data-account-choice="#{ctx.b.id}"][phx-value-mode=drain]|)
     |> render_click()
 
     shows(view, "Moved from #{ctx.a.name} to #{ctx.b.name}.")
@@ -1874,7 +1876,10 @@ defmodule LoopyardWeb.PagesTest do
     assert Agents.get(agent.id).account_id == ctx.b.id
 
     eventually(fn ->
-      has_element?(settings, ~s|#panel [data-account-choice="#{ctx.b.id}"][aria-checked=true]|)
+      has_element?(
+        settings,
+        ~s|#inference-side-pop [data-account-choice="#{ctx.b.id}"][aria-checked=true]|
+      )
     end)
   end
 
@@ -2786,7 +2791,7 @@ defmodule LoopyardWeb.PagesTest do
   test "a watch link is given at the Loopyard Link when browsers can open it there",
        %{conn: conn} = ctx do
     agent = agent(ctx)
-    {:ok, settings, _} = live(conn, "/agents/#{agent.id}/settings")
+    {:ok, settings, _} = live(conn, "/agents/#{agent.id}/details?view=machine")
 
     on_exit(fn ->
       for key <- [:host, :browsers], do: :persistent_term.erase({Loopyard.Remote, key})
@@ -2850,11 +2855,11 @@ defmodule LoopyardWeb.PagesTest do
        %{conn: conn} = ctx do
     {agent, page, _html} = open_agent(conn, ctx, %{"name" => "torn"})
 
-    {:ok, settings, _} = live(conn, "/agents/#{agent.id}/settings")
+    {:ok, settings, _} = live(conn, "/agents/#{agent.id}/side?view=machine")
 
     assert has_element?(
              settings,
-             ~s|a#setting-window-panel[href="/agents/#{agent.id}/chat"][target="_blank"]|
+             ~s|a#chat-only[href="/agents/#{agent.id}/chat"][target="_blank"]|
            )
 
     ana = Loopyard.TestSession.conn(build_conn(), "Ana", "member")
@@ -2876,18 +2881,15 @@ defmodule LoopyardWeb.PagesTest do
       "the viewer counted as on the agent"
     )
 
-    assert has_element?(chat, "header #settings-open[href]")
-    {:ok, settings, _} = live(ana, "/agents/#{agent.id}/settings")
-    assert has_element?(settings, ~s(#panel #rename-panel select[name="group"]))
-    assert has_element?(settings, "#panel #rename-panel input[name=name]")
-    refute has_element?(settings, "#panel #rename-panel button")
+    assert has_element?(chat, "header #machine-open[href]")
+    {:ok, settings, _} = live(ana, "/agents/#{agent.id}/details")
 
     # Kept as it is typed, so a sheet closed with the field still in focus
     # keeps the new name; emptied on the way, the old one stays.
-    assert has_element?(settings, ~s(#rename-panel input[name=name][phx-debounce="500"]))
-    settings |> form("#rename-panel", %{name: ""}) |> render_change()
+    assert has_element?(settings, ~s(#title-rename-side input[name=name][phx-debounce="500"]))
+    settings |> form("#title-rename-side", %{name: ""}) |> render_change()
     refute Agents.get(agent.id).name == ""
-    settings |> form("#rename-panel", %{name: "Typed over"}) |> render_change()
+    settings |> form("#title-rename-side", %{name: "Typed over"}) |> render_change()
     eventually(fn -> Agents.get(agent.id).name == "Typed over" end, "the name kept as typed")
 
     say(chat, "sent from the window")
@@ -3064,7 +3066,7 @@ defmodule LoopyardWeb.PagesTest do
     shows(owner, "it runs in the background")
 
     # The owner makes a link in the agent's panel. It is shown once.
-    {:ok, settings, _} = live(conn, "/agents/#{agent.id}/settings")
+    {:ok, settings, _} = live(conn, "/agents/#{agent.id}/details?view=machine")
     render_click(settings, "watch_link")
     [url] = Regex.run(~r"http://[^\"]+/watch/[A-Za-z0-9_-]{43}", render(settings))
     path = URI.parse(url).path

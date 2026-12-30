@@ -123,7 +123,7 @@ defmodule LoopyardWeb.CodexPagesTest do
     %{id: id} = agent(ctx, %{"account_id" => codex.id})
     {:ok, sheet, _} = live(conn, "/agents/#{id}/model")
     {:ok, chat, _} = live(conn, "/agents/#{id}")
-    {:ok, settings, _} = live(conn, "/agents/#{id}/settings")
+    {:ok, settings, _} = live(conn, "/agents/#{id}/details?view=inference")
     sheet |> element("button", "GPT-6.3 Astra") |> render_click()
     request = %{"kind" => "do", "action" => "effort", "value" => "persistent"}
 
@@ -135,7 +135,7 @@ defmodule LoopyardWeb.CodexPagesTest do
     assert has_element?(sheet, "[aria-checked=true]", "Persistent")
 
     eventually(fn ->
-      has_element?(settings, "#setting-effort-panel input[value=persistent][checked]")
+      has_element?(settings, "#effort-side-pop [aria-checked=true]", "Persistent")
     end)
 
     assert Agents.get(id).effort == "persistent"
@@ -148,7 +148,7 @@ defmodule LoopyardWeb.CodexPagesTest do
     :ok = Agents.move(id, ctx.a.id)
     eventually(fn -> has_element?(sheet, "[aria-label='Claude model']") end)
     refute has_element?(chat, "#using-menu", "Persistent")
-    refute has_element?(settings, "#setting-effort-panel", "Persistent")
+    refute has_element?(settings, "#effort-side-pop", "Persistent")
   end
 
   test "an agent can move to a Codex API key and back to Claude", ctx do
@@ -393,7 +393,7 @@ defmodule LoopyardWeb.CodexPagesTest do
     eventually(fn -> phase(id) == :ready end)
     before = Agents.get(id)
     assert before.session_id
-    {:ok, settings, _} = live(conn, ~p"/agents/#{id}/settings")
+    {:ok, settings, _} = live(conn, ~p"/agents/#{id}/details?view=machine")
     settings |> element("#agent-restart") |> render_click()
 
     eventually(fn ->
@@ -435,8 +435,7 @@ defmodule LoopyardWeb.CodexPagesTest do
     {:ok, page, _} = live(conn, ~p"/accounts/#{codex.id}")
     assert has_element?(page, "#account-figures", "610k tokens")
     assert has_element?(page, "#account-figures", "≈$1.40")
-    {:ok, _, settings} = live(conn, ~p"/agents/#{id}/settings")
-    assert settings =~ "API estimate"
+    {:ok, _, settings} = live(conn, ~p"/agents/#{id}/details?view=inference")
     assert settings =~ "≈$1.40"
   end
 
@@ -748,12 +747,12 @@ defmodule LoopyardWeb.CodexPagesTest do
   test "the model sheet, chat menu and settings follow the same live options across a move",
        ctx do
     id = live_session(ctx)
-    {:ok, settings, _} = live(ctx.conn, "/agents/#{id}/settings")
+    {:ok, settings, _} = live(ctx.conn, "/agents/#{id}/details?view=machine")
+    {:ok, column, _} = live(ctx.conn, "/agents/#{id}/details?view=inference")
     {:ok, chat, _} = live(ctx.conn, "/agents/#{id}")
     {:ok, sheet, _} = live(ctx.conn, "/agents/#{id}/model")
-    assert has_element?(settings, "#session-diagnostics", "Codex 2.16.1")
-    assert has_element?(settings, "#session-diagnostics", "7 commands")
-    assert has_element?(settings, "#session-diagnostics", "steer active work")
+    assert has_element?(settings, "#agent-process", "Codex 2.16.1")
+    assert Agents.summary(id).session.command_count == 7
     assert has_element?(chat, "#using-menu-controls", "Collaboration")
 
     assert has_element?(
@@ -771,14 +770,13 @@ defmodule LoopyardWeb.CodexPagesTest do
     sheet |> element("#model-sheet-controls [phx-value-key=collaboration_mode]") |> render_click()
     sheet |> element("#model-sheet-controls [phx-value-choice=plan]") |> render_click()
     eventually(fn -> has_element?(chat, "#using-menu-controls", "Plan") end)
-    eventually(fn -> has_element?(settings, "#setting-session-panel", "Plan") end)
+    eventually(fn -> has_element?(column, "#session-side", "Plan") end)
     assert {:error, _} = Agents.change_control(id, generation, "mode", "read-only")
 
-    settings |> element("#setting-session-panel [phx-value-key=fast-mode]") |> render_click()
-    assert has_element?(settings, "[phx-value-choice=fast][data-confirm]")
-    settings |> element("#setting-session-panel [phx-value-choice=fast]") |> render_click()
+    assert has_element?(column, "[phx-value-choice=fast][data-confirm]")
+    column |> element("#session-side [phx-value-choice=fast]") |> render_click()
     eventually(fn -> has_element?(chat, "#conversation", "declined the setting") end)
-    assert has_element?(settings, "#setting-session-panel", "Standard")
+    assert has_element?(column, "#session-side", "Standard")
     refute render(chat) =~ "Private error"
     current = Agents.summary(id).session.token
     :ok = Agents.move(id, ctx.a.id)
@@ -787,7 +785,7 @@ defmodule LoopyardWeb.CodexPagesTest do
     refute has_element?(sheet, "#model-sheet-controls")
     assert {:error, _} = Agents.change_control(id, current, "mode", "agent-full-access")
     assert {:error, _} = Agents.send_command(id, current, "/status", "person", "old")
-    refute has_element?(settings, "#session-diagnostics", "Codex")
+    refute has_element?(settings, "#agent-process", "Codex")
   end
 
   test "the app's bar names the model in use at each stage of a move to another provider", ctx do
@@ -918,26 +916,26 @@ defmodule LoopyardWeb.CodexPagesTest do
     agent = Agents.get(id)
     proc = Agents.proc_id(agent)
     Agents.tools_status(agent.machine_id, proc, true)
-    {:ok, settings, _} = live(ctx.conn, "/agents/#{id}/settings")
+    {:ok, settings, _} = live(ctx.conn, "/agents/#{id}/details?view=machine")
     {:ok, chat, _} = live(ctx.conn, "/agents/#{id}")
-    eventually(fn -> has_element?(settings, "#session-diagnostics", "Tools connected") end)
+    eventually(fn -> has_element?(settings, "#agent-process", "Connected") end)
 
     :ok = Agents.send_message(id, "empty tool failure")
     eventually(fn -> "The request was declined." in said(id) and phase(id) == :ready end)
     assert [%{status: :error, output: ""}] = items(id, :tool)
     refute render(chat) =~ "Approvals may be unavailable"
-    assert has_element?(settings, "#session-diagnostics", "Tools connected")
+    assert has_element?(settings, "#agent-process", "Connected")
     refute render(settings) =~ "Reconnect tools"
 
     Agents.tools_status(agent.machine_id, proc, false)
-    eventually(fn -> has_element?(settings, "#session-diagnostics", "Tools disconnected") end)
+    eventually(fn -> has_element?(settings, "#agent-process", "Disconnected") end)
     assert render(settings) =~ "Reconnect tools"
     eventually(fn -> render(chat) =~ "lost its Loopyard tools" end)
   end
 
   test "a delayed setting warns once, remains unconfirmed and accepts a late refusal", ctx do
     id = live_session(ctx)
-    {:ok, settings, _} = live(ctx.conn, "/agents/#{id}/settings")
+    {:ok, settings, _} = live(ctx.conn, "/agents/#{id}/details?view=machine")
     {:ok, sheet, _} = live(ctx.conn, "/agents/#{id}/model")
 
     :ok =
@@ -988,7 +986,7 @@ defmodule LoopyardWeb.CodexPagesTest do
     id = live_session(ctx)
     agent = Agents.get(id)
     proc = Agents.proc_id(agent)
-    {:ok, page, _} = live(ctx.conn, "/agents/#{id}/settings")
+    {:ok, page, _} = live(ctx.conn, "/agents/#{id}/details?view=machine")
     Agents.tools_status(agent.machine_id, proc, false)
     eventually(fn -> has_element?(page, "#reconnect-tools[data-confirm]") end)
     [{pid, _}] = Registry.lookup(Loopyard.Agents.Registry, id)
@@ -998,7 +996,7 @@ defmodule LoopyardWeb.CodexPagesTest do
     eventually(fn -> "Reconnecting tools" in said(id) end)
     assert Agents.summary(id).session.diagnostics.tools == :repairing
     Agents.tools_status(agent.machine_id, proc, true)
-    eventually(fn -> has_element?(page, "#session-diagnostics", "Tools connected") end)
+    eventually(fn -> has_element?(page, "#agent-process", "Connected") end)
     refute has_element?(page, "#reconnect-tools")
     assert {:error, _} = Agents.reconnect_tools(id, Agents.summary(id).session.token)
   end
@@ -1007,13 +1005,14 @@ defmodule LoopyardWeb.CodexPagesTest do
     %{id: id} = agent(ctx)
     :ok = Agents.send_message(id, "show controls")
     eventually(fn -> phase(id) == :ready end)
-    {:ok, settings, html} = live(ctx.conn, "/agents/#{id}/settings")
+    {:ok, settings, html} = live(ctx.conn, "/agents/#{id}/details?view=machine")
+    {:ok, column, _} = live(ctx.conn, "/agents/#{id}/details?view=inference")
     assert html =~ "Claude Code 2.1.346"
-    assert has_element?(settings, "#setting-session-panel", "Default")
+    assert has_element?(column, "#session-side", "Default")
     session = Agents.summary(id).session
     assert [%{name: "/deploy-test"}] = Agents.commands(id, session.token, "/deploy")
     :ok = Agents.change_control(id, session.token, "permission", "plan")
-    eventually(fn -> has_element?(settings, "#setting-session-panel", "Plan") end)
+    eventually(fn -> has_element?(column, "#session-side", "Plan") end)
     :ok = Agents.send_message(id, "risky delete")
     eventually(fn -> items(id, :permission) != [] end)
     assert [%{status: :open, request_id: request}] = items(id, :permission)
@@ -1036,7 +1035,7 @@ defmodule LoopyardWeb.CodexPagesTest do
 
     assert [%{"serverName" => "loopyard"}] = reconnects
     Agents.tools_status(agent.machine_id, proc, true)
-    eventually(fn -> has_element?(settings, "#session-diagnostics", "Tools connected") end)
+    eventually(fn -> has_element?(settings, "#agent-process", "Connected") end)
   end
 
   test "one checklist for the turn survives refresh and another turn starts a new one", ctx do

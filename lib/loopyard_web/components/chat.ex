@@ -1418,7 +1418,7 @@ defmodule LoopyardWeb.Chat do
     >
       <span class="min-w-0">
         <span class="block">{render_slot(@inner_block)}</span>
-        <span :if={@means != []} class={["block text-meta font-normal", quiet_class()]}>
+        <span :if={@means != []} class={["block text-meta", quiet_class()]}>
           {render_slot(@means)}
         </span>
       </span>

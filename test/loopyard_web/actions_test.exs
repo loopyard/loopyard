@@ -62,7 +62,7 @@ defmodule LoopyardWeb.ActionsTest do
 
   test "manual restart refreshes a ready harness without sending a turn", %{conn: conn} = ctx do
     {agent, _chat} = running(conn, ctx)
-    {:ok, page, _} = live(conn, ~p"/agents/#{agent.id}/settings")
+    {:ok, page, _} = live(conn, ~p"/agents/#{agent.id}/details?view=machine")
     assert has_element?(page, "#agent-restart[data-confirm]:not([disabled])")
     old = Agents.proc_id(agent)
     page |> element("#agent-restart") |> render_click()

@@ -93,7 +93,7 @@ try {
     observer.observe(document.getElementById("inference-side"), {subtree: true, characterData: true, childList: true})
   })
   const models = await open(second, "/model")
-  const settings = await open(second, "/settings")
+  const settings = await open(second, "/details?view=inference")
   const draft = phone.locator("#composer textarea")
   const attachment = phone.locator('[data-drop-name="notes.txt"]')
   const move = async dest => {
@@ -213,7 +213,7 @@ try {
   assert.equal(await phone.locator("#using-menu-session > summary").isVisible(), false)
   await controls(phone).locator("[phx-value-choice=plan]").tap()
   await modelControls.locator("[phx-value-key=collaboration_mode]").filter({hasText: "Plan"}).waitFor()
-  await settings.locator("#setting-session-panel [phx-value-key=collaboration_mode]").filter({hasText: "Plan"}).waitFor()
+  await settings.locator("#session-side button[popovertarget$=collaboration_mode-pop]").filter({hasText: "Plan"}).waitFor()
   await controls(phone).locator("summary[phx-value-key=mode]").first().tap()
   await phone.locator("#using-menu-controls [phx-value-choice=read-only]").waitFor()
   await guard(phone, 402)
@@ -242,13 +242,14 @@ try {
   assert.equal(await controls(phone).locator("details[open]").count(), 0)
   await phone.locator("#using-menu-session > summary").tap()
   await phone.keyboard.press("Escape")
-  await settings.locator("#setting-session-panel [phx-value-key=mode]").filter({hasText: "Read-only"}).waitFor()
+  await settings.locator("#session-side button[popovertarget$="-mode-pop"]").filter({hasText: "Read-only"}).waitFor()
   for (const width of [390, 820, 1440]) {
     await guard(settings, width)
     await guard(models, width)
     await guard(desktop, width)
   }
-  await settings.locator("#session-diagnostics").scrollIntoViewIfNeeded()
+  await settings.locator("#details-sheet [phx-value-view=machine]").click()
+  await settings.locator("#agent-process").scrollIntoViewIfNeeded()
   await shot(settings, "settings")
 
   // The account picker and Inference must use the same registrations as chat.
@@ -391,7 +392,7 @@ try {
   await modelControls.locator("[phx-value-key=permission]").waitFor({state: "attached"})
   assert.equal(await controls(phone).locator("[phx-value-key=mode]").count(), 0)
   assert.equal(await models.getByText("Persistent", {exact: true}).count(), 0)
-  await settings.locator("#session-diagnostics").filter({hasText: "Claude Code"}).waitFor()
+  await settings.locator("#agent-process").filter({hasText: "Claude Code"}).waitFor()
   assert.deepEqual(errors, [])
 } catch (e) {
   if (phone) await shot(phone, "failed").catch(() => {})
