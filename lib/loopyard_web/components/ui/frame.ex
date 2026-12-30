@@ -160,9 +160,10 @@ defmodule LoopyardWeb.UI.Frame do
                 <%!-- The place's add, one way everywhere: the app's
                 toolbar has it as its +, a phone's bar as its + (`bar_add`),
                 and a wide browser here, at the end of the tabs, in words.
-                `in-toolbar` hides this one in the app. --%>
+                `in-toolbar` hides this one in the app. Home's is a new
+                agent, which the column beside it has at its foot. --%>
                 <.link
-                  :if={@add}
+                  :if={@add && @active != :agents}
                   id="place-add"
                   navigate={@add}
                   data-shell={add_shell(@add)}
