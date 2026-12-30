@@ -533,19 +533,19 @@ defmodule LoopyardWeb.UI.Home do
 
   defp weekly_reset(_, _), do: nil
 
-  # Original site icons from https://claude.com/icon.svg and
-  # https://openai.com/favicon.svg. Keep provider identity separate from
-  # the account colours used for tokens and spend.
-  attr :icon, :map, default: nil
+  # Whose it is, as a small solid tile with our own drawing in it. The
+  # makers let nobody use their logos unasked, so none is ever shown. A tile
+  # in ink keeps it apart from a model's line sign and an account's colour.
+  attr :icon, :atom, default: nil
 
   def provider_mark(assigns) do
     ~H"""
-    <span :if={@icon} class="flex size-5 flex-none items-center justify-center">
-      <img
-        src={~p"/icons/providers/#{@icon.file}"}
-        alt=""
-        class={if @icon.compact, do: "size-4", else: "size-5"}
-      />
+    <span
+      :if={@icon}
+      data-provider-mark={@icon}
+      class="flex size-5 flex-none items-center justify-center rounded-md bg-neutral-800 text-white dark:bg-neutral-200 dark:text-neutral-900"
+    >
+      <.line_icon name={@icon} class="size-3.5" weight="2.4" />
     </span>
     """
   end

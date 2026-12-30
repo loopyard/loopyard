@@ -20,7 +20,7 @@ defmodule Loopyard.Gemini.Harness do
         wire: Loopyard.Inference.StreamJSON,
         name: "Gemini",
         cli: "Antigravity",
-        icon: %{file: "gemini.svg", compact: false},
+        icon: :twins,
         maker: "Google",
         launch: Loopyard.Gemini,
         install: "gemini",

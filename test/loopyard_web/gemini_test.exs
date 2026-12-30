@@ -60,7 +60,6 @@ defmodule LoopyardWeb.GeminiTest do
     google(200)
     {:ok, new, _} = live(conn, ~p"/accounts/new")
     assert has_element?(new, ~s|#provider-gemini[href="/accounts/new/gemini"]|)
-    assert get(conn, "/icons/providers/gemini.svg").status == 200
 
     {:ok, page, html} = live(conn, ~p"/accounts/new/gemini/key")
     assert has_element?(page, ~s|#gemini-keys-open[href="https://aistudio.google.com/api-keys"]|)

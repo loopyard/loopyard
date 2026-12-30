@@ -664,7 +664,7 @@ defmodule LoopyardWeb.MachinesLive do
       %{
         name: name,
         title: title,
-        icon: provider[:icon],
+        icon: {:provider, provider[:icon]},
         have: have || (tool.fact && is_binary(m.facts[tool.fact]) && :unread),
         phase: install && install.phase,
         line: install && List.last(install.lines),
@@ -711,7 +711,10 @@ defmodule LoopyardWeb.MachinesLive do
         name = provider.kind
         info = Loopyard.AgentVersions.info(name)
         rows = for m <- machines, m.attached, do: {m, harness_standing(m, name, info.fleet)}
-        name |> harness_row(provider.cli, info, rows) |> Map.put(:icon, provider[:icon])
+
+        name
+        |> harness_row(provider.cli, info, rows)
+        |> Map.put(:icon, {:provider, provider[:icon]})
       end
 
     node = Loopyard.AgentVersions.info("node")
@@ -2608,7 +2611,7 @@ defmodule LoopyardWeb.MachinesLive do
   defp software_mark(assigns) do
     ~H"""
     <.line_icon :if={is_atom(@icon)} name={@icon} class={["size-7", quiet_class()]} weight="1.5" />
-    <LoopyardWeb.UI.Home.provider_mark :if={is_map(@icon)} icon={@icon} />
+    <LoopyardWeb.UI.Home.provider_mark :if={is_tuple(@icon)} icon={elem(@icon, 1)} />
     """
   end
 

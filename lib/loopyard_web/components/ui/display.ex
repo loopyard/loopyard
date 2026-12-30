@@ -1467,7 +1467,10 @@ defmodule LoopyardWeb.UI.Display do
       :package,
       :sort,
       :person,
-      :branch
+      :branch,
+      :bubble,
+      :brackets,
+      :twins
     ]
 
   attr :class, :any, default: "h-6 w-6"
@@ -1511,6 +1514,15 @@ defmodule LoopyardWeb.UI.Display do
   defp line(:sun),
     do:
       "M17 12a5 5 0 1 1-10 0 5 5 0 1 1 10 0ZM12 2v2M12 20v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"
+
+  # Whose an agent is, each our own drawing and never the maker's logo
+  # (`UI.Home.provider_mark`): one that talks, one that codes, and twins.
+  defp line(:bubble),
+    do:
+      "M6.5 4h11A3.5 3.5 0 0 1 21 7.5v5.5a3.5 3.5 0 0 1-3.5 3.5H12L7 21v-4.5h-.5A3.5 3.5 0 0 1 3 13V7.5A3.5 3.5 0 0 1 6.5 4Z"
+
+  defp line(:brackets), do: "M8.5 5 2.5 12l6 7M15.5 5l6 7-6 7"
+  defp line(:twins), do: "M4 3.5q8 4 16 0M4 20.5q8-4 16 0M8.5 5v14M15.5 5v14"
 
   defp line(:waves),
     do:

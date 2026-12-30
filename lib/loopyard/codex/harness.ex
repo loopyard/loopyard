@@ -20,7 +20,7 @@ defmodule Loopyard.Codex.Harness do
         wire: Loopyard.Inference.StreamJSON,
         name: "Codex",
         cli: "Codex",
-        icon: %{file: "openai.svg", compact: false},
+        icon: :brackets,
         maker: "OpenAI",
         launch: Loopyard.Codex,
         # The runner's tool that installs and updates its CLI on a machine.

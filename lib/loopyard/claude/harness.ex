@@ -20,7 +20,7 @@ defmodule Loopyard.Claude.Harness do
         wire: Loopyard.Claude.Wire,
         name: "Claude",
         cli: "Claude Code",
-        icon: %{file: "claude.svg", compact: true},
+        icon: :bubble,
         maker: "Anthropic",
         launch: Loopyard.Claude,
         # The runner's tool that installs and updates its CLI on a machine.

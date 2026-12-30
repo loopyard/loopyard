@@ -168,8 +168,8 @@ defmodule LoopyardWeb.AccountsWeekTest do
     assert length(Regex.scan(~r/Week 40%, resets/, list)) == 5
     assert length(Regex.scan(~r/data-account-key/, list)) == 5
 
-    for {maker, icon} <- [{"Anthropic", "claude"}, {"OpenAI", "openai"}] do
-      selector = ~s|[data-provider="#{maker}"] h3 img[src="/icons/providers/#{icon}.svg"]|
+    for {maker, icon} <- [{"Anthropic", "bubble"}, {"OpenAI", "brackets"}] do
+      selector = ~s|[data-provider="#{maker}"] h3 [data-provider-mark="#{icon}"]|
       assert Enum.count(LazyHTML.query(LazyHTML.from_fragment(list), selector)) == 1
     end
 
