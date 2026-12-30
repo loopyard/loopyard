@@ -452,7 +452,16 @@ defmodule Loopyard.UpdatesTest do
       name = start(ctx, %{"a" => Map.merge(behind, %{drained: false})})
       :ok = Updates.update(name, "a", "Ana")
       assert_receive {:drain, "a", :hand}
-      Fake.set("a", %{behind: ["Loopyard 3"], drained: true})
+      # Seen to be behind on the newer one before its agents are drained: a
+      # look taken just before both would switch it to the older.
+      Fake.set("a", %{behind: ["Loopyard 3"]})
+
+      until(
+        fn -> Updates.view(name).machines["a"].look.behind == ["Loopyard 3"] end,
+        "the newer one seen"
+      )
+
+      Fake.set("a", %{drained: true})
       until(fn -> pass(name).state == :done end, "the pass being done")
 
       # It is behind on Loopyard 3 still, so another pass may have begun

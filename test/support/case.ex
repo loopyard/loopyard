@@ -149,10 +149,15 @@ defmodule Loopyard.Case do
   def eventually(fun, what \\ "the condition", tries \\ 200) do
     cond do
       value = fun.() -> value
-      tries == 0 -> ExUnit.Assertions.flunk("#{what} never became true")
+      tries == 0 -> ExUnit.Assertions.flunk("#{said_of(what)} never became true")
       true -> Process.sleep(25) && eventually(fun, what, tries - 1)
     end
   end
+
+  # What was waited for, or a function that says it and how things stand
+  # instead, asked only once it did not come.
+  defp said_of(what) when is_function(what, 0), do: what.()
+  defp said_of(what), do: what
 
   @doc """
   `module` loaded again, as a deploy that changed it does; nothing may hold

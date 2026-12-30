@@ -96,23 +96,20 @@ defmodule Loopyard.RelayClientTest do
       alpn_target: fn _protocols -> nil end
     })
 
-    turned_away =
-      Stream.repeatedly(fn ->
+    # Every one is either turned away or dialled back for, in any order: a
+    # pause between two of them is not the end of them.
+    answers =
+      for _ <- 1..@visitors do
         receive do
-          {:told, %{"no" => id}} -> id
+          {:told, %{"no" => id}} -> {:no, id}
+          {:dialled, id} -> {:dialled, id}
         after
-          3_000 -> nil
+          30_000 -> flunk("a visitor was neither turned away nor dialled back for")
         end
-      end)
-      |> Enum.take_while(& &1)
-
-    # Every one not turned away is dialled back for.
-    dialled =
-      for _ <- 1..(@visitors - length(turned_away)) do
-        assert_receive {:dialled, id}, 10_000
-        id
       end
 
+    turned_away = for {:no, id} <- answers, do: id
+    dialled = for {:dialled, id} <- answers, do: id
     refute_receive {:dialled, _}, 500
     assert length(turned_away) == @visitors - 32
     assert length(dialled) == 32

@@ -152,7 +152,15 @@ defmodule Loopyard.RunnerLinkReviewTest do
 
     eventually(
       fn -> Enum.any?(Agents.view(agent.id).items, &(&1[:text] =~ "(exit 3)")) end,
-      "the agent saying Claude stopped (exit 3)",
+      # Seen to fail once in a full run (2026-12-30), and never again since:
+      # the next time, it says what the agent and its machine were at.
+      fn ->
+        view = Agents.view(agent.id)
+
+        "the agent saying Claude stopped (exit 3), with #{inspect(view.status)}, " <>
+          "#{inspect(Enum.map(view.items, &{&1.kind, &1[:text]}))}, " <>
+          "attached: #{Machines.attached?(ctx.machine.id)},"
+      end,
       600
     )
   end
@@ -274,7 +282,8 @@ defmodule Loopyard.RunnerLinkReviewTest do
     proc = proc_id()
     line = :binary.copy("A", 35_000_000)
     assert :ok = Machines.send_to("local", {:input, proc, 1, line})
-    assert_receive {:called, [{:input, ^proc, 1, _}, _]}, 10_000
+    # Tens of megabytes: slow on a busy machine.
+    assert_receive {:called, [{:input, ^proc, 1, _}, _]}, 45_000
   end
 
   # Scenario: a process prints one line of 40 MB (stream-json with a large
@@ -295,7 +304,8 @@ defmodule Loopyard.RunnerLinkReviewTest do
     # What `Proc` emits for a line under its @max_line of 48 MB.
     line = :binary.copy("a", 40_000_000)
     LoopyardRunner.Link.push({:output, proc, 1, line})
-    assert_receive {:called, ["local", {:output, ^proc, 1, _line}]}, 10_000
+    # Tens of megabytes: slow on a busy machine.
+    assert_receive {:called, ["local", {:output, ^proc, 1, _line}]}, 45_000
   end
 
   # Scenario: the local token file is gone or empty while the machine

@@ -672,10 +672,10 @@ defmodule Loopyard.AgentsTest do
   test "a line the server cannot read is set aside, said so, and not sent again", ctx do
     agent = agent(ctx)
     :ok = Agents.send_message(agent.id, "hello")
+    eventually(fn -> answers(agent.id, "echo:") != [] end, "the first answer")
     ready(agent.id)
 
     [{pid, _}] = Registry.lookup(Loopyard.Agents.Registry, agent.id)
-    %{proc: proc, seq: seq} = :sys.get_state(pid)
 
     # A picture that cannot be kept: a file stands where its folder should.
     dir = Loopyard.path(["agents", agent.id, "artifacts"])
@@ -685,8 +685,13 @@ defmodule Loopyard.AgentsTest do
     picture =
       ~s({"type":"user","message":{"content":[{"type":"image","source":{"type":"base64","media_type":"image/png","data":"iVBORw0KGgo="}}]}})
 
-    GenServer.cast(pid, {:runner, {:output, proc, seq + 1, picture}})
-    eventually(fn -> :sys.get_state(pid).seq == seq + 1 end, "the line taken")
+    # Taken as its next line, whatever that is by now: numbered from out
+    # here, a line of the process's own could come first under that number.
+    :sys.replace_state(pid, fn %{proc: proc, seq: seq} = state ->
+      line = {:runner, {:output, proc, seq + 1, picture}}
+      {:noreply, state} = Loopyard.Agents.Server.handle_cast(line, state)
+      state
+    end)
 
     # The same server, still up, past that line: nothing left to be sent again.
     assert [{^pid, _}] = Registry.lookup(Loopyard.Agents.Registry, agent.id)

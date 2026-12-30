@@ -87,7 +87,13 @@ defmodule LoopyardWeb.Chat.Window do
         socket |> assign(open: open) |> tail(items)
 
       true ->
-        {from, to} = bounds(socket, said(items))
+        said = said(items)
+        {from, to} = bounds(socket, said)
+        # A page on the conversation's end stays on it: what was said since
+        # it was drawn, and is still on its way here, is the end now. Kept
+        # to where it was, the page stopped short of that and held back
+        # everything after it.
+        to = if socket.assigns.later == 0, do: length(said), else: to
         socket |> assign(open: open) |> tail(items, from, to)
     end
   end
