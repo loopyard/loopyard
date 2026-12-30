@@ -76,11 +76,13 @@ defmodule LoopyardWeb.Endpoint do
 
   plug Plug.RequestId
 
+  # Read before anyone is asked who they are, so a small limit. Files come
+  # over a page's own connection (`allow_upload`), never as a form.
   plug Plug.Parsers,
-    parsers: [:urlencoded, :multipart, :json],
+    parsers: [:urlencoded, :json],
     pass: ["*/*"],
     json_decoder: Jason,
-    length: 60_000_000
+    length: 1_000_000
 
   plug Plug.MethodOverride
   plug Plug.Head

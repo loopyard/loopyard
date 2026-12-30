@@ -14,7 +14,7 @@ config :loopyard, claude_cmd: "claude", local_runner: true
 config :hyperkit, product: "LoopyardShell"
 
 config :esbuild,
-  version: "0.17.11",
+  version: "0.28.2",
   loopyard: [
     # terminal.js is its own file, loaded only by a Terminal page (the
     # `Terminal` hook), so xterm.js never weighs on the app's own JS. Its
@@ -33,7 +33,7 @@ config :esbuild,
   ]
 
 config :tailwind,
-  version: "3.4.3",
+  version: "3.4.19",
   loopyard: [
     args:
       ~w(--config=tailwind.config.js --input=css/app.css --output=../priv/static/assets/app.css),

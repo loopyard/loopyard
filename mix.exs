@@ -40,7 +40,9 @@ defmodule Loopyard.MixProject do
       # The connect link as a QR code, for a phone's camera: on a page and in
       # the terminal at start-up. Pure Elixir, no dependencies of its own.
       {:eqrcode, "~> 0.2"},
-      {:mdex, "~> 0.11"},
+      {:mdex, "~> 0.16"},
+      # The parser mdex calls; without one all Markdown shows as plain text.
+      {:mdex_native, "~> 0.5"},
       # Code in colour (a block in what Claude writes, a file it wrote or
       # changed): Lumis on its own, with a parser for each language it is to
       # know. MDEx's own build with Lumis inside is 150 MB; this is 12, and
