@@ -9,6 +9,7 @@ import {dictate, dictating, draftsChanged, filesWait} from "./dictation"
 import {keepListening, sharesMicrophone} from "hyperkit/elixir/priv/static/dictation.js"
 import {settle, fromServer, onMessage} from "hyperkit/elixir/priv/static/shell.js"
 import {outbox, newStamp, beforeJoined} from "./outbox"
+import {Uploaders, dropUpload, howFar, hurry, words} from "./uploads"
 import * as purchases from "hyperkit/elixir/priv/static/purchases.js"
 
 const Hooks = {}
@@ -928,6 +929,7 @@ Hooks.Composer = {
       const by = this.held.findIndex(f => f._phxRef === ref)
       const i = by >= 0 ? by : this.held.findIndex(f => f.name === button.dataset.dropName)
       const [off] = i >= 0 ? this.held.splice(i, 1) : []
+      if (off) dropUpload(off)
       if (off && this.sending) this.sending.files = this.sending.files.filter(f => f !== off)
       keep()
       // The file a message stopped on: taken off, the message goes without it.
@@ -1134,7 +1136,7 @@ Hooks.Composer = {
     }
     this.stall = (stamp, refs, pictures) => {
       if (!this.sending || this.sending.stamp !== stamp || !refs.length) return
-      this.stalled = {stamp, refs, pictures}
+      this.stalled = {stamp, refs, pictures, at: howFar(this.sending.files)?.at}
       stalledCard(stamp, this.stalled)
     }
     this.handleEvent("send_stalled", ({stamp, refs, pictures}) => this.stall(stamp, refs || [], pictures))
@@ -1144,10 +1146,26 @@ Hooks.Composer = {
     const stallMs = Number(form.dataset.uploadStall) || 30000
     let moved = {at: 0, seen: ""}
     this.watch = setInterval(() => {
-      if (!this.sending || this.stalled) { moved = {at: 0, seen: ""}; return }
+      if (!this.sending) {
+        moved = {at: 0, seen: ""}
+        // Its files go on by themselves while the page waits for its link.
+        const next = this.out[0], far = !ready() && next?.files.length && howFar(next.files)
+        const line = far && echoes.get(next.stamp)?.querySelector("[data-send-state]")
+        if (line) line.textContent = `Waiting for connection, ${Math.min(99, Math.floor(far.at / far.size * 100))}% sent`
+        return
+      }
+      const far = howFar(this.sending.files)
+      const line = far && echoes.get(this.sending.stamp)?.querySelector("[data-send-state]")
+      if (line) line.textContent = "Sending, " + words(far)
+      if (this.stalled) {
+        // On its way again by itself.
+        if (far && far.at > this.stalled.at) this.unstall()
+        moved = {at: 0, seen: ""}
+        return
+      }
       const coming = [...form.querySelectorAll("[data-upload-entry]")]
         .filter(t => !t.hidden && t.offsetParent !== null && Number(t.dataset.progress) < 100)
-      const seen = coming.map(t => t.dataset.ref + ":" + t.dataset.progress).join()
+      const seen = coming.map(t => t.dataset.ref + ":" + t.dataset.progress).join() + ":" + far?.at
       const now = Date.now()
       if (!coming.length || seen !== moved.seen || !moved.at) { moved = {at: now, seen}; return }
       if (now - moved.at >= stallMs)
@@ -1162,6 +1180,9 @@ Hooks.Composer = {
       this.stalled = null
       stalledCard(stalled.stamp, null)
       const stuck = this.held.filter(f => stalled.refs.includes(f._phxRef))
+      // What came is kept: it goes on from there.
+      if (!without && howFar(stuck)) return hurry(stuck)
+      stuck.forEach(dropUpload)
       const mine = this.sending?.files.some(f => stuck.includes(f))
       this.held = this.held.filter(f => !stuck.includes(f))
       if (mine) this.sending.files = this.sending.files.filter(f => !stuck.includes(f))
@@ -1944,8 +1965,9 @@ const liveSocket = new LiveSocket(location.protocol === "https:" ? "/live/secure
   // The app draws the page's columns as panes of their own (Hyperkit's
   // split, whose pages talk over `shellBus`): the server leaves its copies
   // empty (LoopyardWeb.Me).
-  params: {_csrf_token: csrfToken, panes: !!window.shellBus, localPreview: typeof window.shellPreview === "function"},
+  params: {_csrf_token: csrfToken, panes: !!window.shellBus, localPreview: typeof window.shellPreview === "function", resumes: true},
   hooks: Hooks,
+  uploaders: Uploaders,
   dom: {onBeforeElUpdated: (from, to) => { keepListening(from, to); return true }},
   longPollFallbackMs: opened ? undefined : 15000
 })

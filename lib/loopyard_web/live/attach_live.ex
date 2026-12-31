@@ -10,6 +10,7 @@ defmodule LoopyardWeb.AttachLive do
   use LoopyardWeb, :live_view
 
   alias Loopyard.{Agents, Attached}
+  alias LoopyardWeb.Uploads
 
   @impl true
   def mount(%{"id" => id}, _session, socket) do
@@ -18,14 +19,14 @@ defmodule LoopyardWeb.AttachLive do
         {:ok,
          socket
          |> assign(id: id, agent: agent, page_title: "Attach")
-         |> allow_upload(:files,
+         |> Uploads.allow(:files,
            accept: :any,
            max_entries: 10,
            max_file_size: 80_000_000,
            auto_upload: true,
            progress: &progress/3
          )
-         |> allow_upload(:camera,
+         |> Uploads.allow(:camera,
            accept: ~w(image/* video/*),
            max_entries: 1,
            max_file_size: 80_000_000,
@@ -42,15 +43,20 @@ defmodule LoopyardWeb.AttachLive do
   # is, the sheet goes.
   defp progress(name, entry, socket) do
     if entry.done? do
-      consume_uploaded_entry(socket, entry, fn %{path: path} ->
-        {:ok,
-         Attached.put(
-           socket.assigns.id,
-           attaching(socket),
-           path,
-           entry.client_name,
-           entry.client_type
-         )}
+      consume_uploaded_entry(socket, entry, fn meta ->
+        with {:ok, path} <- Uploads.path(socket, entry, meta) do
+          Attached.put(
+            socket.assigns.id,
+            attaching(socket),
+            path,
+            entry.client_name,
+            entry.client_type
+          )
+
+          Uploads.forget(socket, meta)
+        end
+
+        {:ok, nil}
       end)
 
       left = Enum.reject(socket.assigns.uploads[name].entries, &(&1.ref == entry.ref))
@@ -79,11 +85,14 @@ defmodule LoopyardWeb.AttachLive do
         <.upload_option icon={:camera} label="Camera" upload={@uploads.camera} capture="environment" />
       </form>
       <div
-        :for={entry <- @uploads.files.entries ++ @uploads.camera.entries}
-        class="flex items-center gap-mid px-mid pt-mid text-meta"
+        :for={upload <- [@uploads.files, @uploads.camera]}
+        :if={upload.entries != []}
+        class="space-y-near px-mid pt-mid text-meta"
       >
-        <span class="min-w-0 flex-1 truncate">{entry.client_name}</span>
-        <span class={quiet_class()}>{entry.progress}%</span>
+        <div :for={entry <- upload.entries}>
+          <p class="truncate">{entry.client_name}</p>
+          <.upload_progress upload={upload} entry={entry} />
+        </div>
       </div>
       <p class={["px-mid pt-mid text-meta", quiet_class()]}>
         They go with your next message. You can also paste them into the message box.

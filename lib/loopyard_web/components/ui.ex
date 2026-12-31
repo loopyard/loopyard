@@ -214,6 +214,35 @@ defmodule LoopyardWeb.UI do
       inset_class()
     ]
 
+  attr :upload, :map, required: true
+  attr :entry, :map, required: true
+  attr :short, :boolean, default: false, doc: "under a small picture: the percent alone"
+
+  @doc """
+  How far a file on its way up has come. Drawn by the page itself
+  (assets/js/uploads.js), byte by byte, also while the link is down.
+  """
+  def upload_progress(assigns) do
+    ~H"""
+    <div
+      id={"up-#{@upload.ref}-#{@entry.ref}"}
+      phx-update="ignore"
+      data-up={"#{@upload.ref}:#{@entry.ref}"}
+      hidden
+      class="pt-minor"
+    >
+      <span class="block h-1 w-full overflow-hidden rounded-full bg-black/10 dark:bg-white/15">
+        <span data-up-bar class="block h-full rounded-full bg-brand-iris" style="width: 0%"></span>
+      </span>
+      <p
+        data-up-words={if @short, do: "short", else: "whole"}
+        class={["pt-minor text-meta tabular-nums", quiet_class()]}
+      >
+      </p>
+    </div>
+    """
+  end
+
   attr :class, :any, default: "h-4 w-4"
 
   @doc "The sign for a file that is not a picture."

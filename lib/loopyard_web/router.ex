@@ -188,6 +188,8 @@ defmodule LoopyardWeb.Router do
     end
 
     get "/agents/:id/attached/:ref", ArtifactController, :attached
+    get "/agents/:id/arriving/:key", ArrivingController, :show, log: false
+    put "/agents/:id/arriving/:key", ArrivingController, :update, log: false
     get "/agents/:id/artifacts/:sha", ArtifactController, :show
     get "/agents/:id/items/:item/raw", ItemController, :raw
     # The port at `listen` in a browser of the person's own: a redirect to
