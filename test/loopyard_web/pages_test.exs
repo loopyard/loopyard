@@ -1382,6 +1382,8 @@ defmodule LoopyardWeb.PagesTest do
            )
 
     assert has_element?(view, ~s|#about a[href="/agents/#{agent.id}"]|)
+    # The caret goes to the message box with it, to type the reply at once.
+    assert has_element?(view, ~s|#about[phx-mounted*="focus"][phx-mounted*="#composer textarea"]|)
 
     # With nothing written, nothing goes: the picture is not a message.
     before = length(Agents.conversation(agent.id).items)

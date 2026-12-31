@@ -996,8 +996,10 @@ defmodule LoopyardWeb.AgentLive do
     else
       # What is sent is seen arrive: a page that stops short of the end is
       # drawn on it first.
+      # A reply to a picture is written from wherever the reader is in the
+      # conversation, looking at things: their place is kept.
       socket =
-        if socket.assigns.later > 0,
+        if socket.assigns.later > 0 and about == [],
           do: tail(socket, Agents.conversation(socket.assigns.id).items),
           else: socket
 
@@ -1954,7 +1956,14 @@ defmodule LoopyardWeb.AgentLive do
       )
 
     ~H"""
-    <div id="about" data-about={@sha} class="px-near pb-minor pt-near">
+    <%!-- The caret is in the box once the picture is: the reply is typed
+    at once (opened at this address too, where no press came before). --%>
+    <div
+      id="about"
+      data-about={@sha}
+      phx-mounted={JS.focus(to: "#composer textarea")}
+      class="px-near pb-minor pt-near"
+    >
       <p class={["pb-near text-meta", quiet_class()]}>Replying to this picture</p>
       <div class="relative w-fit max-w-full">
         <.about_img :if={@app} file={@file} size={@size} srcset={@srcset} />
@@ -3368,7 +3377,15 @@ defmodule LoopyardWeb.AgentLive do
         label="Open in a new window"
         icon={:window}
       />
-      <.link :if={@reply} patch={@reply} data-look-reply class={button_class(:primary)}>
+      <%!-- The press puts the caret in the message box (a phone's keyboard
+      comes only for a field focused in the press itself). --%>
+      <.link
+        :if={@reply}
+        patch={@reply}
+        phx-click={JS.focus(to: "#composer textarea")}
+        data-look-reply
+        class={button_class(:primary)}
+      >
         Reply
       </.link>
     </div>

@@ -1103,12 +1103,16 @@ defmodule LoopyardWeb.Chat do
     </div>
     <%!-- What the app's viewer can do with a picture while it is looked at
     (Hyperkit, `data-shell-actions`): Reply, which the viewer draws and
-    presses here. Never seen in the page, and nothing is drawn on a picture. --%>
+    presses here. Never seen in the page, and nothing is drawn on a picture.
+    The press itself puts the caret in the message box, so a phone brings
+    its keyboard up: a field focused later, when the server has answered,
+    gets none there. --%>
     <div :if={@shell == "preview-reply" and @images != []} id={@id <> "-actions"} hidden>
       <.link
         :for={image <- @images}
         id={"#{@id}-#{image.sha}-reply"}
         patch={"#{@base}/pictures/#{image.sha}/reply"}
+        phx-click={Phoenix.LiveView.JS.focus(to: "#composer textarea")}
         data-shell-icon="arrowshape.turn.up.left"
       >
         Reply
