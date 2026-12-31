@@ -1920,20 +1920,27 @@ defmodule LoopyardWeb.AgentLive do
   # way with an image); the ✕ on its corner is the way back to the
   # conversation without it.
   defp about_picture(assigns) do
-    assigns = assign(assigns, :file, ~p"/agents/#{assigns.id}/artifacts/#{assigns.sha}")
+    file = ~p"/agents/#{assigns.id}/artifacts/#{assigns.sha}"
+    size = Loopyard.Artifacts.dimensions(assigns.id, assigns.sha)
+
+    # Drawn from a copy the size the box needs, as the conversation's own
+    # pictures are: the original, decoded as the page changed under the
+    # app's viewer going away, made a phone stutter. The app's viewer still
+    # takes the file itself (the widest candidate).
+    assigns =
+      assign(assigns,
+        file: file,
+        size: size,
+        srcset: Loopyard.ImageDelivery.srcset(file, size, assigns.app)
+      )
 
     ~H"""
     <div id="about" data-about={@sha} class="px-near pb-minor pt-near">
       <p class={["pb-near text-meta", quiet_class()]}>Replying to this picture</p>
       <div class="relative w-fit max-w-full">
-        <img
-          :if={@app}
-          src={@file}
-          alt="The picture this message is about"
-          class={about_class()}
-        />
+        <.about_img :if={@app} file={@file} size={@size} srcset={@srcset} />
         <a :if={!@app} href={@file} class="focus-ring block rounded-xl">
-          <img src={@file} alt="The picture this message is about" class={about_class()} />
+          <.about_img file={@file} size={@size} srcset={@srcset} />
         </a>
         <.link
           patch={~p"/agents/#{@id}"}
@@ -1948,9 +1955,28 @@ defmodule LoopyardWeb.AgentLive do
     """
   end
 
+  attr :file, :string, required: true
+  attr :size, :any, default: nil
+  attr :srcset, :string, required: true
+
+  defp about_img(assigns) do
+    ~H"""
+    <img
+      src={@file <> "?w=960"}
+      srcset={@srcset}
+      sizes="(min-width: 48rem) 36rem, 100vw"
+      width={@size && elem(@size, 0)}
+      height={@size && elem(@size, 1)}
+      decoding="async"
+      alt="The picture this message is about"
+      class={about_class()}
+    />
+    """
+  end
+
   defp about_class,
     do:
-      "block max-h-[40dvh] w-auto max-w-full rounded-xl object-contain ring-1 ring-black/10 dark:ring-white/15"
+      "block h-auto max-h-[40dvh] w-auto max-w-full rounded-xl object-contain ring-1 ring-black/10 dark:ring-white/15"
 
   attr :event, :string, required: true
   attr :ref, :string, required: true

@@ -1375,6 +1375,12 @@ defmodule LoopyardWeb.PagesTest do
            )
 
     assert has_element?(view, ~s|#about a[href="/agents/#{agent.id}/artifacts/#{sha}"] img|)
+    # Drawn from a copy the size the box needs, never the original.
+    assert has_element?(
+             view,
+             ~s|#about img[src="/agents/#{agent.id}/artifacts/#{sha}?w=960"][srcset]|
+           )
+
     assert has_element?(view, ~s|#about a[href="/agents/#{agent.id}"]|)
 
     # With nothing written, nothing goes: the picture is not a message.
