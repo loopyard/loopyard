@@ -1334,6 +1334,87 @@ defmodule LoopyardWeb.PagesTest do
     assert_push_event(browser, "shell-close", %{to: "/"})
   end
 
+  test "a picture of the conversation is replied to in the message box", %{conn: conn} = ctx do
+    {agent, view, _html} = open_agent(conn, ctx)
+    say(view, "shot please")
+    shows(view, "here is the screenshot")
+
+    [_, sha] = Regex.run(~r|/agents/#{agent.id}/artifacts/([0-9a-f]{64})|, render(view))
+    reply = ~p"/agents/#{agent.id}/pictures/#{sha}/reply"
+
+    # In a browser the picture leads to the conversation with it in the
+    # message box. Nothing is about a picture until one is opened.
+    refute has_element?(view, "#about")
+    view |> element(~s|#items a[href="#{reply}"]|) |> render_click()
+    assert_patch(view, reply)
+
+    # The conversation is still there; the picture is over what is typed,
+    # with the way to the file and the way back out.
+    assert has_element?(view, "#items [data-kind=user]", "shot please")
+
+    assert has_element?(
+             view,
+             ~s|#composer [data-dropbox][data-about] #about[data-about="#{sha}"]|
+           )
+
+    assert has_element?(view, ~s|#about a[href="/agents/#{agent.id}/artifacts/#{sha}"] img|)
+    assert has_element?(view, ~s|#about a[href="/agents/#{agent.id}"]|)
+
+    # With nothing written, nothing goes: the picture is not a message.
+    before = length(Agents.conversation(agent.id).items)
+    say(view, "  ")
+    assert length(Agents.conversation(agent.id).items) == before
+
+    # What is written goes with the picture, and the agent is told it is one
+    # it showed. The page has the words and the picture, not that line.
+    say(view, "make this one darker")
+    shows(view, "make this one darker")
+
+    item = Enum.find(Agents.conversation(agent.id).items, &(&1[:text] == "make this one darker"))
+    assert [%{sha: ^sha, about: true}] = item.images
+
+    assert has_element?(
+             view,
+             ~s|#items [data-about] img[src^="/agents/#{agent.id}/artifacts/#{sha}"]|
+           )
+
+    refute render(view) =~ "the person is looking at"
+
+    assert Loopyard.Agents.Log.read(agent.id)
+           |> Enum.any?(fn entry ->
+             match?(%{"k" => "in", "m" => %{"message" => %{"content" => [_ | _]}}}, entry) and
+               Enum.any?(
+                 entry["m"]["message"]["content"],
+                 &Loopyard.Inference.About.note?(&1["text"])
+               )
+           end)
+
+    # Still at the picture, to go on about it; the ✕ is back to the plain
+    # conversation, where a message is about nothing.
+    assert has_element?(view, "#about")
+    view |> element(~s|#about a[href="/agents/#{agent.id}"]|) |> render_click()
+    assert_patch(view, ~p"/agents/#{agent.id}")
+    refute has_element?(view, "#about")
+
+    # A picture the conversation does not have is no picture to reply to.
+    {:ok, other, _html} =
+      live(conn, ~p"/agents/#{agent.id}/pictures/#{String.duplicate("0", 64)}/reply")
+
+    refute has_element?(other, "#about")
+    assert has_element?(other, "#composer")
+
+    # The app's own viewer has the press on a picture, so the way to reply
+    # is a link of its own beside it.
+    app =
+      build_conn()
+      |> Loopyard.TestSession.conn()
+      |> put_req_header("user-agent", "Mozilla/5.0 LoopyardShell/25")
+
+    {:ok, in_app, _html} = live(app, ~p"/agents/#{agent.id}")
+    assert has_element?(in_app, ~s|#items a[data-picture-reply][href="#{reply}"]|)
+    assert has_element?(in_app, ~s|#items [id$="-pictures"] img[id$="-#{sha}"]|)
+  end
+
   test "a run of steps is one line that opens the turn it is in", %{conn: conn} = ctx do
     {agent, view, _html} = open_agent(conn, ctx)
     say(view, "shot please")
@@ -1466,7 +1547,8 @@ defmodule LoopyardWeb.PagesTest do
     # A picture alone, not a link: Hyperkit opens it, at the largest size
     # it offers.
     refute has_element?(looks, ~s|#items a[href="#{picture}"]|)
-    assert has_element?(looks, ~s|#items [data-pictures] > img[id$="-#{sha}"][srcset]|)
+    assert has_element?(looks, ~s|#items [data-pictures] > div > img[id$="-#{sha}"][srcset]|)
+    refute has_element?(looks, ~s|#items [data-pictures] a img|)
 
     for item <- ["share", "browser"] do
       assert has_element?(

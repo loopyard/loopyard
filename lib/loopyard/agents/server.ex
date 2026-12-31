@@ -2366,7 +2366,11 @@ defmodule Loopyard.Agents.Server do
     images =
       if dir, do: images, else: Enum.reject(images, &Loopyard.Attachments.saved_only?/1)
 
-    saved = Uploads.keep(state.id, dir, images)
+    # A picture the message is about is the conversation's already: it is
+    # not kept again as a file given.
+    saved =
+      Uploads.keep(state.id, dir, Enum.reject(images, &Loopyard.Inference.About.about?/1))
+
     message = Protocol.user(text, images, saved)
     state = %{state | at: Loopyard.now()}
 

@@ -258,9 +258,25 @@ defmodule LoopyardWeb.Chat do
   attr :at, :string, default: nil, doc: "link to the original when the chat shows a preview"
 
   def turn_content(assigns) do
-    assigns = assign(assigns, :excerpt, assigns.at && excerpt(assigns.item.text))
+    assigns =
+      assigns
+      |> assign(:excerpt, assigns.at && excerpt(assigns.item.text))
+      |> assign(:about, Enum.filter(assigns.item.images, &(&1[:about] == true)))
 
     ~H"""
+    <%!-- Written at a picture of the conversation: the picture first, small,
+    as what the words under it are about. --%>
+    <div :if={@about != []} data-about class="pb-near">
+      <p class={["text-meta", quiet_class()]}>About this picture</p>
+      <.images
+        id={dom_id(@item) <> "-about"}
+        images={@about}
+        base={@base}
+        shell={@pictures}
+        thumbs
+        reply={false}
+      />
+    </div>
     <.turn_excerpt
       :if={@excerpt}
       id={dom_id(@item) <> "-excerpt"}
@@ -273,7 +289,12 @@ defmodule LoopyardWeb.Chat do
       class="whitespace-pre-wrap break-words text-body"
       phx-no-format
     >{@item.text}</p>
-    <.images id={dom_id(@item) <> "-pictures"} images={@item.images} base={@base} shell={@pictures} />
+    <.images
+      id={dom_id(@item) <> "-pictures"}
+      images={Enum.reject(@item.images, &(&1[:about] == true))}
+      base={@base}
+      shell={@pictures}
+    />
     <.files files={@item[:files] || []} base={@base} preview={@pictures == "preview"} />
     """
   end
@@ -985,6 +1006,7 @@ defmodule LoopyardWeb.Chat do
   attr :base, :string, required: true
   attr :shell, :string, default: "window"
   attr :thumbs, :boolean, default: false, doc: "squares even for one picture"
+  attr :reply, :boolean, default: true, doc: "the app's pictures have a way to reply to them"
 
   # A picture is drawn from a copy the size the screen needs (`srcset`: the
   # browser asks, `ArtifactController` makes it once), never the original,
@@ -1034,15 +1056,36 @@ defmodule LoopyardWeb.Chat do
       (`window`). In a browser it is a link to the picture file: the
       browser shows an image as it shows any, and Back is back. No viewer
       of our own. --%>
-      <.picture
+      <%!-- In the app a press on the picture is the viewer's, so the way to
+      reply to it is its own: Reply, on its corner once it is pointed at. --%>
+      <div
         :for={image <- @images}
         :if={@shell == "preview"}
+        id={"#{@id}-#{image.sha}-cell"}
+        class={["group relative", if(@grid, do: "aspect-square", else: "w-fit max-w-full")]}
+      >
+        <.picture id={"#{@id}-#{image.sha}"} image={image} base={@base} grid={@grid} full />
+        <.link
+          :if={@reply}
+          patch={"#{@base}/pictures/#{image.sha}/reply"}
+          data-picture-reply
+          class="focus-ring tap-target absolute right-1 top-1 rounded-full bg-neutral-800/90 px-near text-meta font-medium text-white opacity-0 focus-visible:opacity-100 group-hover:opacity-100 dark:bg-neutral-200/90 dark:text-neutral-900"
+        >
+          Reply<span class="sr-only"> to this picture</span>
+        </.link>
+      </div>
+      <%!-- On the agent's own page in a browser a picture leads to the
+      conversation with it in the message box (`reply`): seen large there,
+      and what is written is about it. The file itself is a press further. --%>
+      <.link
+        :for={image <- @images}
+        :if={@shell == "reply"}
         id={"#{@id}-#{image.sha}"}
-        image={image}
-        base={@base}
-        grid={@grid}
-        full
-      />
+        patch={"#{@base}/pictures/#{image.sha}/reply"}
+        class={["focus-ring block rounded-lg", @grid && "aspect-square", !@grid && "w-fit max-w-full"]}
+      >
+        <.picture image={image} base={@base} grid={@grid} />
+      </.link>
       <.link
         :for={image <- @images}
         :if={@shell == "window"}

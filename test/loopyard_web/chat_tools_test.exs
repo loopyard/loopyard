@@ -152,9 +152,21 @@ defmodule LoopyardWeb.ChatToolsTest do
 
     grid = html |> LazyHTML.from_fragment() |> LazyHTML.query("[data-pictures='2']")
 
-    assert grid |> LazyHTML.query("[data-pictures] *") |> LazyHTML.attribute("id") == [
+    assert grid |> LazyHTML.query("[data-pictures] img") |> LazyHTML.attribute("id") == [
              "i-t-tool_1-pictures-first",
              "i-t-tool_1-pictures-second"
+           ]
+
+    # Each stands in a cell of its own, keyed as it is, with the way to
+    # reply to it: the press on the picture itself is the viewer's.
+    assert grid |> LazyHTML.query("[data-pictures] > div") |> LazyHTML.attribute("id") == [
+             "i-t-tool_1-pictures-first-cell",
+             "i-t-tool_1-pictures-second-cell"
+           ]
+
+    assert grid |> LazyHTML.query("a[data-picture-reply]") |> LazyHTML.attribute("href") == [
+             "/agents/a1/pictures/first/reply",
+             "/agents/a1/pictures/second/reply"
            ]
 
     assert grid

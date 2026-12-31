@@ -562,8 +562,8 @@ html.shell-pane-sidebar main { display: none !important; }
 }
 
 /* With files in the box, what is typed sits close under them. */
-[data-dropbox][data-files] #composer-box { margin-top: 0; }
-[data-dropbox][data-files] #composer-box textarea { padding-top: var(--space-near); }
+[data-dropbox]:is([data-files], [data-about]) #composer-box { margin-top: 0; }
+[data-dropbox]:is([data-files], [data-about]) #composer-box textarea { padding-top: var(--space-near); }
 
 /* A file in the box, seen whole: the web's popover, in the middle of the
  * window over a dimmed page, gone on a click outside or Escape. */
