@@ -3305,6 +3305,18 @@ defmodule LoopyardWeb.AgentLive do
         label="Open in browser"
         icon={:browser}
       />
+      <%!-- Torn out: the same page in a window (a tab) of its own, as a
+      turn opens. --%>
+      <.icon_link
+        :if={@close}
+        id={@id <> "-window"}
+        data-look-window
+        href={@url}
+        target="_blank"
+        rel="noopener"
+        label="Open in a new window"
+        icon={:window}
+      />
       <.link :if={@reply} patch={@reply} data-look-reply class={button_class(:primary)}>
         Reply
       </.link>

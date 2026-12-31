@@ -1351,6 +1351,12 @@ defmodule LoopyardWeb.PagesTest do
     assert_patch(view, picture)
     assert has_element?(view, ~s|#detail #look img[src="/agents/#{agent.id}/artifacts/#{sha}"]|)
     assert has_element?(view, ~s|#detail a[data-look-close][href="/agents/#{agent.id}"]|)
+    # Torn out: the same address in a window of its own.
+    assert has_element?(
+             view,
+             ~s|#detail a[data-look-window][target="_blank"][href$="#{picture}"]|
+           )
+
     assert has_element?(view, "#composer")
     refute has_element?(view, "#about")
 
