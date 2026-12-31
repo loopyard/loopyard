@@ -1057,7 +1057,8 @@ defmodule LoopyardWeb.Chat do
       browser shows an image as it shows any, and Back is back. No viewer
       of our own. --%>
       <%!-- In the app a press on the picture is the viewer's, so the way to
-      reply to it is its own: Reply, on its corner once it is pointed at. --%>
+      reply to it is its own: Reply, on its corner once it is pointed at,
+      and always there where nothing points (a phone, an iPad). --%>
       <div
         :for={image <- @images}
         :if={@shell == "preview"}
@@ -1069,7 +1070,7 @@ defmodule LoopyardWeb.Chat do
           :if={@reply}
           patch={"#{@base}/pictures/#{image.sha}/reply"}
           data-picture-reply
-          class="focus-ring tap-target absolute right-1 top-1 rounded-full bg-neutral-800/90 px-near text-meta font-medium text-white opacity-0 focus-visible:opacity-100 group-hover:opacity-100 dark:bg-neutral-200/90 dark:text-neutral-900"
+          class="focus-ring tap-target absolute right-1 top-1 rounded-full bg-neutral-800/90 px-near text-meta font-medium text-white opacity-0 focus-visible:opacity-100 group-hover:opacity-100 [@media(hover:none)]:opacity-100 dark:bg-neutral-200/90 dark:text-neutral-900"
         >
           Reply<span class="sr-only"> to this picture</span>
         </.link>
