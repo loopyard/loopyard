@@ -1414,8 +1414,18 @@ defmodule LoopyardWeb.PagesTest do
                )
            end)
 
-    # Still at the picture, to go on about it; the ✕ is back to the plain
-    # conversation, where a message is about nothing.
+    # Said once: the picture left the box with the message, and the next
+    # message is about nothing.
+    assert_patch(view, ~p"/agents/#{agent.id}")
+    refute has_element?(view, "#about")
+    say(view, "and thanks")
+    shows(view, "and thanks")
+    item = Enum.find(Agents.conversation(agent.id).items, &(&1[:text] == "and thanks"))
+    assert item[:images] in [nil, []]
+
+    # The ✕ takes it out unsent, back to the plain conversation.
+    view |> element(~s|#items a[id$="-about-#{sha}"]|) |> render_click()
+    view |> element("[data-look-reply]") |> render_click()
     assert has_element?(view, "#about")
     view |> element(~s|#about a[href="/agents/#{agent.id}"]|) |> render_click()
     assert_patch(view, ~p"/agents/#{agent.id}")

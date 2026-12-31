@@ -1008,7 +1008,13 @@ defmodule LoopyardWeb.AgentLive do
           do: socket.assigns.stamp
 
       Agents.send_message(socket.assigns.id, text, files ++ about, person_id(socket), stamp)
-      {:noreply, push_event(socket, "sent", %{files: names, refs: refs})}
+      socket = push_event(socket, "sent", %{files: names, refs: refs})
+
+      # Said once: the picture leaves the box with the message, and the next
+      # one is about nothing until Reply is pressed again.
+      if about == [],
+        do: {:noreply, socket},
+        else: {:noreply, push_patch(socket, to: ~p"/agents/#{socket.assigns.id}", replace: true)}
     end
   end
 
