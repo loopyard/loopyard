@@ -16,6 +16,7 @@ defmodule LoopyardWeb.AgentLive do
   alias Loopyard.{Accounts, Agents, People, Ports}
   alias Loopyard.Inference.SubAgents
   alias LoopyardWeb.Chat.Window
+  alias LoopyardWeb.Uploads
   import LoopyardWeb.Models
 
   # What the right column shows, switched from the top right: what the agent
@@ -109,7 +110,7 @@ defmodule LoopyardWeb.AgentLive do
               if(alone, do: length(view.items), else: opening(view.items, at(params)))
             )
           end)
-          |> allow_upload(:files,
+          |> Uploads.allow(:files,
             # Any file. What Claude can take of it is settled when it is
             # sent (`Loopyard.Attachments`): a picture, a PDF, or text in
             # the message; anything else only saved on the agent's machine.
@@ -836,16 +837,23 @@ defmodule LoopyardWeb.AgentLive do
          upload_errors(socket.assigns.uploads.files, entry) == [] and
          not Map.has_key?(socket.assigns.upload_previews, entry.ref) do
       ref =
-        consume_uploaded_entry(socket, entry, fn %{path: path} ->
-          {:postpone,
-           Loopyard.Attached.register_preview(
-             socket.assigns.id,
-             attaching(socket),
-             Map.put(file, :path, path)
-           )}
+        consume_uploaded_entry(socket, entry, fn meta ->
+          case Uploads.path(socket, entry, meta) do
+            {:ok, path} ->
+              {:postpone,
+               Loopyard.Attached.register_preview(
+                 socket.assigns.id,
+                 attaching(socket),
+                 Map.put(file, :path, path)
+               )}
+
+            _ ->
+              {:postpone, nil}
+          end
         end)
 
-      {:noreply, update(socket, :upload_previews, &Map.put(&1, entry.ref, ref))}
+      {:noreply,
+       if(ref, do: update(socket, :upload_previews, &Map.put(&1, entry.ref, ref)), else: socket)}
     else
       {:noreply, socket}
     end
@@ -903,10 +911,13 @@ defmodule LoopyardWeb.AgentLive do
     {taken, fitted} =
       done
       |> Enum.map(fn entry ->
-        consume_uploaded_entry(socket, entry, fn %{path: path} ->
-          {:ok,
-           {{entry.ref, entry.client_name},
-            Loopyard.Attachments.fit(path, entry.client_type, entry.client_name)}}
+        consume_uploaded_entry(socket, entry, fn meta ->
+          fitted =
+            with {:ok, path} <- Uploads.path(socket, entry, meta),
+                 do: Loopyard.Attachments.fit(path, entry.client_type, entry.client_name)
+
+          Uploads.forget(socket, meta)
+          {:ok, {{entry.ref, entry.client_name}, fitted}}
         end)
       end)
       |> Enum.unzip()
@@ -1435,6 +1446,11 @@ defmodule LoopyardWeb.AgentLive do
                       name={entry.client_name}
                     />
                   </.dynamic_tag>
+                  <.upload_progress
+                    upload={@uploads.files}
+                    entry={entry}
+                    short={String.starts_with?(entry.client_type || "", "image/")}
+                  />
                   <div id={"see-" <> entry.ref} popover class="file-look">
                     <.live_img_preview
                       :if={String.starts_with?(entry.client_type || "", "image/")}

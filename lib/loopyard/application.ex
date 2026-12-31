@@ -443,6 +443,7 @@ defmodule Loopyard.Application do
        max_restarts: 1_000,
        max_seconds: 5},
       {Registry, keys: :unique, name: Loopyard.Attached.Previews},
+      {Registry, keys: :unique, name: Loopyard.Arriving.Writers},
       Loopyard.Ports.Grants,
       Loopyard.Ports,
       # Shells on machines (`Loopyard.Terminals`), and `loopyard shell`'s

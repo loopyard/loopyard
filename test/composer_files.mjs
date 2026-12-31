@@ -42,6 +42,14 @@ const brokenFiles = () => {
     if (isStall(b)) return
     return read.call(this, b)
   }
+  const put = XMLHttpRequest.prototype.send
+  XMLHttpRequest.prototype.send = function (b) {
+    if (b instanceof Blob && isStall(b)) {
+      this.abort = () => this.dispatchEvent(new ProgressEvent("loadend"))
+      return
+    }
+    return put.call(this, b)
+  }
   // A copy of a file is as broken as the file. Still a File, which the
   // tray (IndexedDB) can keep.
   window.File = new Proxy(File, {
