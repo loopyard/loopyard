@@ -45,9 +45,15 @@ defmodule Loopyard.Alerts do
 
   def start_link(opts), do: GenServer.start_link(__MODULE__, opts, name: __MODULE__)
 
-  @doc "`person` is using `agent`'s page now: they need no telling."
+  @doc """
+  `person` is using `agent`'s page now, the process that calls: they need no
+  telling, until it ends or they are away from it (`left/0`).
+  """
   def seen(person, agent) when is_binary(person) and is_binary(agent),
-    do: GenServer.cast(__MODULE__, {:seen, person, agent})
+    do: GenServer.cast(__MODULE__, {:seen, self(), person, agent})
+
+  @doc "The page that calls is out of sight: a phone locked, another tab in front."
+  def left, do: GenServer.cast(__MODULE__, {:left, self()})
 
   @doc "The ids of what `person` has been told and is not over: what a phone may go on showing."
   def told(person), do: GenServer.call(__MODULE__, {:told, person})
@@ -67,6 +73,7 @@ defmodule Loopyard.Alerts do
      %{
        ledger: load(),
        runs: %{},
+       # Pages in use: page => {{person, agent}, when last, its monitor}.
        seen: %{},
        # A look is on its way: what changes meanwhile is in it.
        soon: true,
@@ -84,8 +91,17 @@ defmodule Loopyard.Alerts do
   end
 
   @impl true
-  def handle_cast({:seen, person, agent}, state),
-    do: {:noreply, put_in(state.seen[{person, agent}], Loopyard.now())}
+  def handle_cast({:seen, page, person, agent}, state) do
+    ref =
+      case state.seen do
+        %{^page => {_, _, ref}} -> ref
+        _ -> Process.monitor(page)
+      end
+
+    {:noreply, put_in(state.seen[page], {{person, agent}, Loopyard.now(), ref})}
+  end
+
+  def handle_cast({:left, page}, state), do: {:noreply, left(state, page)}
 
   @impl true
   def handle_info(:look, state) do
@@ -105,11 +121,21 @@ defmodule Loopyard.Alerts do
   def handle_info({:DOWN, ref, :process, _pid, _why}, state) when is_map_key(state.sending, ref),
     do: {:noreply, sent(state, ref, :later)}
 
+  # A page closed.
+  def handle_info({:DOWN, _ref, :process, page, _why}, state) when is_map_key(state.seen, page),
+    do: {:noreply, left(state, page)}
+
   def handle_info({:again, ids}, state) do
     {:noreply, save(%{state | ledger: Enum.reduce(ids, state.ledger, &Ledger.untold(&2, &1))})}
   end
 
   def handle_info(_changed, state), do: {:noreply, soon(state, @look_ms)}
+
+  defp left(state, page) do
+    {was, seen} = Map.pop(state.seen, page)
+    with {_, _, ref} <- was, do: Process.demonitor(ref, [:flush])
+    soon(%{state | seen: seen}, @look_ms)
+  end
 
   defp soon(%{soon: true} = state, _ms), do: state
 
@@ -129,11 +155,16 @@ defmodule Loopyard.Alerts do
       entry.kind not in failed and (entry.agents == [] or Enum.any?(entry.agents, known?))
     end
 
-    decide = &Policy.decide(&1, &2, &3, world.now, state.seen)
+    seen =
+      for {_page, {who, at, _}} <- state.seen, reduce: %{} do
+        seen -> Map.update(seen, who, at, &max(&1, at))
+      end
+
+    decide = &Policy.decide(&1, &2, &3, world.now, seen)
 
     {ledger, out} = Ledger.step(state.ledger, alerts, world.now, decide, over?)
 
-    save(deliver(%{state | ledger: ledger, runs: world.runs, seen: recent(state.seen)}, out))
+    save(deliver(%{state | ledger: ledger, runs: world.runs}, out))
   rescue
     # Alerts are the least of what this server does: a mistake here is a
     # line in the log and another look later, never the end of the server.
@@ -154,11 +185,6 @@ defmodule Loopyard.Alerts do
           {alerts, [rule.kind() | failed]}
       end
     end)
-  end
-
-  defp recent(seen) do
-    now = Loopyard.now()
-    Map.reject(seen, fn {_, at} -> now - at > 3_600_000 end)
   end
 
   defp deliver(state, []), do: state

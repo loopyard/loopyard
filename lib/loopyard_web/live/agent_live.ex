@@ -507,6 +507,11 @@ defmodule LoopyardWeb.AgentLive do
   # after them to their phone.
   def handle_event("seen", _params, socket), do: {:noreply, seen(socket, socket.assigns.id)}
 
+  def handle_event("left", _params, socket) do
+    Loopyard.Alerts.left()
+    {:noreply, socket}
+  end
+
   # Whether this agent's conversation shows every step or each run of steps
   # as one line. The agent's own, so it is kept with it; every page open on
   # the agent hears of it and draws its conversation again (`steps/1`).

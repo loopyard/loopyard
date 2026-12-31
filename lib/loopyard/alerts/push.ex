@@ -26,7 +26,7 @@ defmodule Loopyard.Alerts.Push do
   @behaviour Loopyard.Alerts.Delivery
   require Logger
 
-  alias Loopyard.{Device, People, Remote, ServerKey, Store}
+  alias Loopyard.{Device, People, Remote, ServerKey, Settings, Store}
 
   @doc """
   A device's address from what its app said, checked: `{:ok, map}` or
@@ -59,11 +59,44 @@ defmodule Loopyard.Alerts.Push do
         :ok
 
       {sender, parcels} ->
-        parcels |> Enum.chunk_every(50) |> Enum.map(&post(sender, &1)) |> worst()
+        parcels |> Enum.chunk_every(20) |> Enum.map(&post(sender, &1)) |> worst()
     end
   end
 
+  # Refused is dealt with: nothing changes by asking again.
   defp worst(results), do: if(:later in results, do: :later, else: :ok)
+
+  @doc """
+  One alert to one device now, to see that they arrive: `:ok` or
+  `{:error, sentence}`.
+  """
+  def try_out(%Device{push: %{"token" => _} = push}) do
+    id = Loopyard.new_id()
+
+    words = %{
+      id: id,
+      title: Loopyard.name(),
+      body: "Alerts reach this device.",
+      # Not the page it is sent from: an app shows nothing about the page
+      # the person is looking at.
+      path: "/",
+      server: ServerKey.pin()
+    }
+
+    case sender() && post(sender(), [parcel(push, id, seal(words, push["key"], id))]) do
+      nil -> {:error, "This server has nobody to send alerts through."}
+      :ok -> :ok
+      :refused -> {:error, "Remote access is off for this server, and alerts go with it."}
+      :later -> {:error, "Alerts can't be sent right now. Try again in a minute."}
+    end
+  end
+
+  def try_out(_device), do: {:error, "Alerts are not on for this device."}
+
+  @doc "Whether the sender's last answer was that this server's place does not cover alerts."
+  def refused?, do: Settings.get("alerts_refused", false)
+
+  defp refused(now), do: if(refused?() != now, do: Settings.put("alerts_refused", now))
 
   defp parcels({:send, id, alert, people}) do
     for %{push: push} <- devices(people) do
@@ -144,6 +177,7 @@ defmodule Loopyard.Alerts.Push do
          ) do
       {:ok, {{_, 200, _}, _, answer}} ->
         with {:ok, %{"gone" => gone}} when is_list(gone) <- Jason.decode(answer), do: forget(gone)
+        refused(false)
         :ok
 
       {:ok, {{_, status, _}, _, _}} when status == 429 or status >= 500 ->
@@ -152,7 +186,8 @@ defmodule Loopyard.Alerts.Push do
 
       {:ok, {{_, status, _}, _, _}} ->
         Logger.info("alerts: not sent (#{status})")
-        :ok
+        if status == 402, do: refused(true)
+        :refused
 
       {:error, why} ->
         Logger.warning("alerts: the sender could not be reached (#{inspect(why)})")

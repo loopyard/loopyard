@@ -1923,6 +1923,36 @@ numbered line every half second.
 Ten seconds of each are the trial. On this Mac at a load over 300 a hot
 one took up to 30 s.
 
+### Alerts (2026-12-30)
+
+An agent that has stopped, and that a person can get going again, is said on
+their phone. Nothing else is: a limit with nowhere to move, a short
+disconnection and an update put themselves right.
+
+`Loopyard.Alerts` looks at how everything stands (`Alerts.World`) as it
+changes. Four parts know nothing of each other's work:
+
+- **Rules** (`Alerts.Rules.*`), one small module for each kind: what is so
+  now, from a map. A question or an approval, an account signed out, an error,
+  a limit another account could take over, a machine offline, a disk nearly
+  full, something long finished. A new kind is one more module in
+  `Alerts.rules/0`.
+- **The policy** (`Alerts.Policy`): who, and whether now. Every switch is
+  there: `choices/3` lists the choices that apply, the narrowest first, and
+  the first that says yes or no decides. A person's by kind today
+  (`Person.alerts`); one for an agent is one more line. It goes to whoever
+  last spoke to the agent (`Agent.spoke`), after a wait, and not while they
+  are using its page (`Alerts.seen/2`: used, not only left open).
+- **The ledger** (`Alerts.Ledger`, `alerts.json`): each problem told once,
+  and withdrawn when over. An agent not heard from yet after a restart is not
+  one that was answered.
+- **The delivery** (`Alerts.Delivery`): `Alerts.Push` seals the words with a
+  key the phone made and gave to this server alone, signs the request with
+  the server's key, and hands it to a sender, which has Apple show it. Neither
+  can read it. The sender is not in this repository.
+
+A mistake in a rule is a line in the log: alerts never end the server.
+
 ### Not built yet
 
 The relay path has run only in tests, against the relayed listener, not

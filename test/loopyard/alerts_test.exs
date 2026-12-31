@@ -33,13 +33,15 @@ defmodule Loopyard.AlertsTest do
     send(Alerts, :tick)
   end
 
-  defp about(agent) do
+  # What is told of `agent`, or with an id, that it is withdrawn: another
+  # test's agent may only now be going.
+  defp about(agent, id \\ nil) do
     receive do
       {:alerts, out} ->
         Enum.find(out, fn
           {:send, _, %{agents: agents}, _} -> agent.id in agents
-          {:withdraw, _, _} -> true
-        end) || about(agent)
+          {:withdraw, withdrawn, _} -> withdrawn == id
+        end) || about(agent, id)
     after
       5_000 -> flunk("nothing was told")
     end
@@ -62,7 +64,7 @@ defmodule Loopyard.AlertsTest do
 
     [%{id: ask}] = Agents.status(agent).asks
     :ok = Agents.answer(agent.id, ask, {:answers, %{"Which color?" => "Red"}})
-    assert {:withdraw, ^id, [^ana]} = about(agent)
+    assert {:withdraw, ^id, [^ana]} = about(agent, id)
     assert Alerts.told(ana) == []
   end
 
@@ -70,17 +72,34 @@ defmodule Loopyard.AlertsTest do
     Loopyard.subscribe("test-alerts")
     agent = agent(ctx)
     :ok = Agents.send_message(agent.id, "ask me", [], ctx.ana.id)
-    Alerts.seen(ctx.ana.id, agent.id)
+    phone = page(ctx.ana.id, agent.id)
+    desk = page(ctx.ana.id, agent.id)
     waited(agent)
     refute_receive {:alerts, _}, 1_500
 
-    :sys.replace_state(
-      Alerts,
-      &%{&1 | seen: Map.new(&1.seen, fn {k, at} -> {k, at - 180_000} end)}
-    )
+    # Closed on one, still in use on the other.
+    Process.exit(desk, :kill)
+    refute_receive {:alerts, _}, 1_500
 
-    send(Alerts, :tick)
+    send(phone, :left)
     assert {:send, _, _, [_]} = about(agent)
+  end
+
+  # A page of the agent, in use.
+  defp page(person, agent) do
+    test = self()
+
+    page =
+      spawn(fn ->
+        Alerts.seen(person, agent)
+        send(test, :open)
+        receive do: (:left -> Alerts.left())
+        Process.sleep(:infinity)
+      end)
+
+    on_exit(fn -> Process.exit(page, :kill) end)
+    assert_receive :open
+    page
   end
 
   test "not taken: it is tried again while it stands", ctx do

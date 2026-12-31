@@ -683,10 +683,20 @@ Hooks.Seen = {
     }
     this.kinds = ["pointerdown", "keydown", "wheel", "touchstart"]
     for (const kind of this.kinds) addEventListener(kind, this.used, {passive: true, capture: true})
+    // A phone locked or put away, another tab in front: not here now.
+    this.turned = () => {
+      this.at = 0
+      if (document.visibilityState === "visible") this.used()
+      else this.pushEvent("left", {})
+    }
+    document.addEventListener("visibilitychange", this.turned)
   },
   // A stop of the server forgets who was here.
   reconnected() { this.at = 0 },
-  destroyed() { for (const kind of this.kinds) removeEventListener(kind, this.used, {capture: true}) }
+  destroyed() {
+    for (const kind of this.kinds) removeEventListener(kind, this.used, {capture: true})
+    document.removeEventListener("visibilitychange", this.turned)
+  }
 }
 // The other way: how long something is still waited for (data-until, ms).
 Hooks.Countdown = {...Hooks.Elapsed, ms() { return Number(this.el.dataset.until) - Date.now() }}
@@ -1610,6 +1620,66 @@ Hooks.Subscribe = {
   // A new page process knows nothing yet: asked again.
   reconnected() { this.ask && this.ask() },
   destroyed() { this.stop && this.stop() },
+}
+
+// ALERTS. Where alerts to this device go is said again each time the app
+// comes to the front (a token changes; a server may have lost it), and what
+// is over is taken off the lock screen. Each address the app reaches this
+// server at has a key of its own: one not asked yet is asked for quietly,
+// since the person already said yes here.
+const notices = {
+  shell: () => window.shellNotifications,
+  async say(body) {
+    const reply = await fetch("/alerts/device", {
+      method: "POST",
+      headers: {"content-type": "application/json", "x-csrf-token": document.querySelector("meta[name=csrf-token]").content},
+      body: JSON.stringify(body)
+    })
+    if (!reply.ok) throw new Error(reply.status)
+    return reply.json()
+  },
+  async sync() {
+    if (!this.shell() || document.visibilityState !== "visible") return
+    // Several panes are several pages of one app: one of them is enough.
+    const last = Number(localStorage.getItem("loopyard:notices") || 0)
+    if (Date.now() - last < 30_000) return
+    localStorage.setItem("loopyard:notices", Date.now())
+    let now = await this.shell().status()
+    let said = await this.say(now.address ? {address: now.address} : {})
+    if (now.status === "off" && said.wanted) {
+      now = await this.shell().enable()
+      if (now.address) said = await this.say({address: now.address})
+    }
+    if (now.status !== "failed") await this.shell().keep(said.keep, {server: said.server})
+  }
+}
+if (notices.shell()) {
+  const sync = () => notices.sync().catch(() => {})
+  document.addEventListener("visibilitychange", sync)
+  sync()
+}
+Hooks.Notices = {
+  mounted() {
+    if (!notices.shell()) return this.pushEvent("standing", {status: "none"})
+    this.look = () => notices.shell().status().then(({status, reason}) => this.pushEvent("standing", {status, reason}))
+    this.look()
+    // Back from the system's settings, where it may have been changed.
+    this.seen = () => { if (document.visibilityState === "visible") this.look() }
+    document.addEventListener("visibilitychange", this.seen)
+    this.handleEvent("alerts-on", async () => {
+      const now = await notices.shell().enable()
+      if (now.address) await notices.say({address: now.address}).catch(() => { now.status = "failed" })
+      this.pushEvent("standing", {status: now.status, reason: now.reason})
+    })
+    this.handleEvent("alerts-off", async () => {
+      await notices.say({off: true}).catch(() => {})
+      const now = await notices.shell().disable()
+      this.pushEvent("standing", {status: now.status})
+    })
+    this.handleEvent("alerts-settings", () => notices.shell().settings())
+  },
+  reconnected() { this.look && this.look() },
+  destroyed() { this.seen && document.removeEventListener("visibilitychange", this.seen) }
 }
 
 // VIEWS. The right column's view buttons (`[data-inspect]`, Keynote's way):
