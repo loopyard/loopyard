@@ -26,7 +26,8 @@ defmodule Loopyard.Agents.Server do
     # 2: a move's stage says what `placing`, `cancelled`, `failed` and
     # `settled` did (`Loopyard.Moves.Stage`).
     # 3: its reader keeps what an error stopped it with.
-    version: 3,
+    # 4: its agent keeps who last spoke to it.
+    version: 4,
     keys: [
       :id,
       :stamps,
@@ -2372,7 +2373,7 @@ defmodule Loopyard.Agents.Server do
       Uploads.keep(state.id, dir, Enum.reject(images, &Loopyard.Inference.About.about?/1))
 
     message = Protocol.user(text, images, saved)
-    state = %{state | at: Loopyard.now()}
+    state = spoken(%{state | at: Loopyard.now()}, extra["by"])
 
     # Only a steering-capable session can take another message mid-turn.
     # Keep the rest in the durable queue until this turn or handoff ends.
@@ -2408,6 +2409,38 @@ defmodule Loopyard.Agents.Server do
 
   # A message for Claude that must not be lost: recorded first, sent now if a
   # process is up, otherwise kept and sent as soon as one is.
+  defp spoken(%{agent: %{spoke: by}} = state, by), do: state
+
+  defp spoken(state, by) when is_binary(by), do: save(state, %{state.agent | spoke: by})
+  defp spoken(state, _by), do: state
+
+  # What it waits on a person for, oldest first, each with an id of its own
+  # and what it asks in a line or two (`Loopyard.Alerts`).
+  defp asking(state) do
+    asks =
+      for id <- state.reader.asks,
+          %{} = item <- [Transcript.get(state.transcript, "ask:" <> id)],
+          do: {item[:at] || 0, %{id: id, text: ask_words(item)}}
+
+    proposals =
+      for {ref, %{plan: plan, generation: generation}} <- state.proposals,
+          do: {plan[:at] || 0, %{id: "#{ref}.#{generation}", text: plan.title}}
+
+    (asks ++ proposals)
+    |> Enum.sort_by(fn {at, ask} -> {at, ask.id} end)
+    |> Enum.map(&elem(&1, 1))
+  end
+
+  defp ask_words(%{kind: :question, questions: [%{"question" => text} | _]}) when is_binary(text),
+    do: String.slice(text, 0, 300)
+
+  defp ask_words(%{kind: :permission, tool: tool, input: input} = item) do
+    what = item[:description] || step_words(tool, input) || "Use #{tool}"
+    "Allow this? " <> String.slice(what, 0, 300)
+  end
+
+  defp ask_words(_item), do: "It has a question for you."
+
   # The question Claude is waiting on, if any: its request and what it asks.
   defp open_question(state) do
     Enum.find_value(state.reader.asks, fn request_id ->
@@ -4846,6 +4879,7 @@ defmodule Loopyard.Agents.Server do
       installing: state.installing && Session.integrations(state.kind).cli,
       steering: :steer in Session.features(state),
       waiting: MapSet.size(state.reader.asks) > 0 or state.proposals != %{},
+      asks: asking(state),
       # How many of those are approvals its runner holds (`Loopyard.Actions`).
       proposals: map_size(state.proposals),
       # Refused for a plan's limit and not past its reset.

@@ -420,6 +420,7 @@ defmodule Loopyard.Application do
     # Several agents moved to one machine, one after another; and every
     # machine brought up to date, one at a time. Last: they need everything
     # above, and nothing is started again with them.
+    # Telling people who are elsewhere (`Loopyard.Alerts`).
     [
       {Single, path: at.single, name: Loopyard.Single},
       {Phoenix.PubSub, name: Loopyard.PubSub},
@@ -479,7 +480,8 @@ defmodule Loopyard.Application do
         else: []
       ) ++
       if(at.local?, do: [Loopyard.RunnerLink, Loopyard.LocalRunner], else: []) ++
-      [Loopyard.Moves.Turns, Loopyard.Moves.Queue, Loopyard.Moves.Sources, Loopyard.Updates]
+      [Loopyard.Moves.Turns, Loopyard.Moves.Queue, Loopyard.Moves.Sources, Loopyard.Updates] ++
+      [{Task.Supervisor, name: Loopyard.Alerts.Tasks}, Loopyard.Alerts]
   end
 
   @doc "A server with every part, for `children/1` when there is none running."

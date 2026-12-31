@@ -672,6 +672,22 @@ Hooks.Elapsed = {
     this.el.textContent = s < 60 ? `${s}s` : h > 0 ? `${h}:${pad(m)}:${pad(s % 60)}` : `${m}:${pad(s % 60)}`
   }
 }
+// This agent's page is being used, said now and then while it is: a page
+// only left open is not (`Loopyard.Alerts.seen/2`).
+Hooks.Seen = {
+  mounted() {
+    this.used = () => {
+      if (Date.now() - (this.at || 0) < 20_000) return
+      this.at = Date.now()
+      this.pushEvent("seen", {})
+    }
+    this.kinds = ["pointerdown", "keydown", "wheel", "touchstart"]
+    for (const kind of this.kinds) addEventListener(kind, this.used, {passive: true, capture: true})
+  },
+  // A stop of the server forgets who was here.
+  reconnected() { this.at = 0 },
+  destroyed() { for (const kind of this.kinds) removeEventListener(kind, this.used, {capture: true}) }
+}
 // The other way: how long something is still waited for (data-until, ms).
 Hooks.Countdown = {...Hooks.Elapsed, ms() { return Number(this.el.dataset.until) - Date.now() }}
 
