@@ -8,6 +8,7 @@ import {LiveSocket} from "phoenix_live_view"
 import {dictate, dictating, draftsChanged, filesWait} from "./dictation"
 import {keepListening, sharesMicrophone} from "hyperkit/elixir/priv/static/dictation.js"
 import {settle, fromServer, onMessage} from "hyperkit/elixir/priv/static/shell.js"
+import {outbox, newStamp, beforeJoined} from "./outbox"
 import * as purchases from "hyperkit/elixir/priv/static/purchases.js"
 
 const Hooks = {}
@@ -66,6 +67,24 @@ function previewDraft(card, text) {
     turnText.set(details, text)
     details.hidden = false
   }
+}
+
+// A message this page has and the transcript does not yet: its card, from
+// the page's own template, and what it is waiting for.
+const outgoingCard = ({stamp, text, files}, state) => {
+  const outgoing = document.getElementById("outgoing")
+  const template = outgoing?.querySelector("template")
+  if (!template) return null
+  const count = Array.isArray(files) ? files.length : files || 0
+  const card = template.content.firstElementChild.cloneNode(true)
+  card.dataset.outgoing = stamp
+  previewDraft(card, text.trim())
+  const line = card.querySelector("[data-send-files]")
+  line.textContent = count === 1 ? "1 attachment" : count + " attachments"
+  line.hidden = !count
+  if (state) card.querySelector("[data-send-state]").textContent = state
+  outgoing.append(card)
+  return card
 }
 
 // iOS exposes a summary and its text as two buttons unless the summary
@@ -750,7 +769,10 @@ Hooks.Composer = {
   mounted() {
     const form = this.el
     const box = form.querySelector("textarea")
-    const key = "draft:" + form.dataset.agent
+    const agent = form.dataset.agent
+    const key = "draft:" + agent
+    // From here this hook has the box; before, `beforeJoined` (outbox.js).
+    form.joined = true
     this.commands = commandPicker(this, form, box)
     // Those the app's Attach sheet gave the server are marked too.
     this.attached = () => filesWait(form.dataset.agent, !!form.querySelector('[id^="attached-"]'), "attached")
@@ -775,7 +797,8 @@ Hooks.Composer = {
       if (box.clientWidth !== width) { width = box.clientWidth; size() }
     })
     if (!fits) this.boxSized.observe(box)
-    try { box.value = localStorage.getItem(key) || "" } catch (_) {}
+    // What was typed while the page was still being joined stays.
+    try { box.value ||= localStorage.getItem(key) || "" } catch (_) {}
     this.commands.updated()
     size()
 
@@ -805,10 +828,32 @@ Hooks.Composer = {
     this.held = []
     let line = Promise.resolve()
     const queue = f => (line = line.then(f).catch(e => console.error(e)))
-    const keep = () => queue(() => tray.put(form.dataset.agent, this.held))
+    // Messages waiting to go (outbox.js), oldest first, each with its files.
+    // Those of the one going are in `held` with the box's own, but stay in
+    // their own tray until it has gone.
+    this.out = outbox.all(agent).map(item => ({...item, files: []}))
+    const waiting = item => agent + "#" + item.stamp
+    const boxFiles = () => this.held.filter(f => !this.flying?.files.includes(f))
+    const keep = () => queue(() => tray.put(agent, boxFiles()))
     queue(async () => {
-      const kept = await tray.get(form.dataset.agent)
+      const kept = await tray.get(agent)
       this.held = [...kept, ...this.held.filter(f => !kept.includes(f))]
+      for (const item of outbox.all(agent)) {
+        const mine = item.files && this.out.find(i => i.stamp === item.stamp)
+        if (mine) mine.files = await tray.get(waiting(mine))
+      }
+      // One that was on its way when the page went (a reload, a crash). It
+      // may have gone: sent again with its stamp, and the server sends a
+      // stamp once.
+      let was = null
+      try { was = JSON.parse(localStorage.getItem("sending:" + agent) || "null") } catch (_) {}
+      if (was?.stamp && !this.sending && !this.out.some(i => i.stamp === was.stamp)) {
+        const item = {...was, files: this.held, attached: [], left: true, all: true}
+        this.held = []
+        await this.wait(item, true)
+        keep()
+      }
+      try { if (!this.sending) localStorage.removeItem("sending:" + agent) } catch (_) {}
     })
     // Up to the server only once its page process is ready (`fresh`), which
     // gives it every file held: given sooner, while the page was still being
@@ -822,9 +867,9 @@ Hooks.Composer = {
     // goes. Sent again then, with its stamp (the server sends a stamp once).
     this.release = () => setTimeout(() => {
       if (this.gone || !this.sending || form.classList.contains("phx-submit-loading")) return
-      this.retry = this.sending
+      const item = this.sending
       this.sending = null
-      form.requestSubmit()
+      go(item)
     }, 500)
     // A file that cannot be read is left out, and the box says so in a
     // line: never a tile that waits for good.
@@ -840,7 +885,7 @@ Hooks.Composer = {
       const added = good.filter(f => !this.held.includes(f))
       if (!added.length) return
       this.held.push(...added)
-      await tray.put(form.dataset.agent, this.held)
+      await tray.put(agent, boxFiles())
       if (this.joined) try { this.upload("files", added) } catch (e) { console.error(e) }
     })
     // Picked with the +: LiveView has them already. One that cannot be read
@@ -851,7 +896,7 @@ Hooks.Composer = {
         const picked = [...input.files]
         queue(() => {
           for (const f of picked) if (!this.held.includes(f)) this.held.push(f)
-          return tray.put(form.dataset.agent, this.held)
+          return tray.put(agent, boxFiles())
         })
         sift(picked).then(([, bad]) => {
           if (!bad.length || this.gone) return
@@ -882,7 +927,8 @@ Hooks.Composer = {
       if (!ref) return
       const by = this.held.findIndex(f => f._phxRef === ref)
       const i = by >= 0 ? by : this.held.findIndex(f => f.name === button.dataset.dropName)
-      if (i >= 0) this.held.splice(i, 1)
+      const [off] = i >= 0 ? this.held.splice(i, 1) : []
+      if (off && this.sending) this.sending.files = this.sending.files.filter(f => f !== off)
       keep()
       // The file a message stopped on: taken off, the message goes without it.
       if (this.stalled) {
@@ -899,6 +945,7 @@ Hooks.Composer = {
     // Nothing is lost: the words are the draft, the files are in the tray,
     // and a message on its way is kept with its stamp (below).
     this.handleEvent("fresh", async ({build}) => {
+      this.linkLost()
       const mine = document.querySelector("script[phx-track-static]")?.getAttribute("src")
       if (build && mine && build !== mine) { location.reload(); return }
       await queue(async () => {
@@ -907,9 +954,9 @@ Hooks.Composer = {
         const [, bad, copies] = await sift(this.held)
         if (this.gone) return
         this.held = copies
-        this.joined = true
+        this.joined = this.wasUp = true
         // Written either way: a tray that held only files that cannot be read is emptied.
-        await tray.put(form.dataset.agent, this.held)
+        await tray.put(agent, boxFiles())
         if (this.held.length) {
           try { this.upload("files", this.held) } catch (e) { console.error(e) }
         }
@@ -917,16 +964,119 @@ Hooks.Composer = {
       })
       if (this.gone) return
       this.arrived()
-      // A message that was on its way when the page or the link went: sent
-      // again with its stamp. If it went, the server says so and that is all.
-      let pending = null
-      try { pending = JSON.parse(localStorage.getItem("sending:" + form.dataset.agent) || "null") } catch (_) {}
-      if (pending?.stamp && !this.sending && !this.retry) this.retry = pending
-      if (this.retry) this.unstall()
-      if (this.retry || this.owed) setTimeout(() => {
-        if (!this.gone && (this.retry || this.owed)) form.requestSubmit()
-      }, 300)
+      this.offline(false)
+      setTimeout(pump, 300)
     })
+
+    // Up, and the server's page process has said it is ready.
+    const ready = () => this.joined && window.liveSocket.isConnected()
+    // The one submit that is the page's own, not a press on Send.
+    const go = item => {
+      this.going = item
+      try { form.requestSubmit() } finally { this.going = null }
+    }
+    // The oldest message waiting goes, once nothing else is on its way: its
+    // files first, then its words. The next goes when it is answered for.
+    const pump = () => queue(async () => {
+      if (this.gone || !ready() || this.sending || this.flying || !this.out.length) return
+      const item = this.flying = this.out[0]
+      label()
+      if (item.files.length) {
+        const [, bad, copies] = await sift(item.files)
+        if (this.gone || this.flying !== item) return
+        this.leftOut(bad)
+        item.files = copies
+        this.held.push(...copies)
+        if (copies.length) {
+          try { this.upload("files", copies) } catch (e) { console.error(e) }
+          for (let i = 0; i < 50 && copies.some(f => f._phxRef == null); i++) await new Promise(r => setTimeout(r, 100))
+        }
+      }
+      if (this.gone || this.flying !== item || !ready()) return
+      item.left = true
+      outbox.put(agent, item)
+      go(item)
+    })
+    // Kept to go later: its card in the conversation, its words and files
+    // where a reload finds them.
+    this.wait = async (item, first = false) => {
+      first ? this.out.unshift(item) : this.out.push(item)
+      const kept = outbox.put(agent, item, first)
+      draftsChanged()
+      if (!echoes.has(item.stamp)) echo(item)
+      label()
+      if (item.files.length) await tray.put(waiting(item), item.files)
+      return kept
+    }
+    // Answered for, or taken back: forgotten here.
+    const done = item => {
+      if (!item) return
+      if (this.flying === item) this.flying = null
+      const at = this.out.indexOf(item)
+      if (at < 0) return
+      this.out.splice(at, 1)
+      outbox.remove(agent, item.stamp)
+      draftsChanged()
+      queue(() => tray.put(waiting(item), []))
+    }
+    // What each waiting card says, and whether it can still be taken back:
+    // one that has left may have arrived.
+    const label = () => {
+      const up = ready()
+      for (const item of this.out) {
+        const card = echoes.get(item.stamp)
+        if (!card) continue
+        const going = item === this.flying
+        card.querySelector("[data-send-state]").textContent = going ? "Sending" :
+          !up ? (item.left || !this.wasUp ? "Waiting for connection" : "Offline. Sends when you're back") : "Sends next"
+        card.querySelector("[data-send-edit]").hidden = going || item.left
+      }
+    }
+    // Back into the box, over anything typed there since.
+    this.takeBack = stamp => {
+      const item = this.out.find(i => i.stamp === stamp)
+      if (!item || item === this.flying || item.left) return
+      done(item)
+      unecho(stamp)
+      box.value = item.text + (box.value.trim() ? "\n\n" + box.value : "")
+      box.dispatchEvent(new Event("input", {bubbles: true}))
+      if (item.files.length) {
+        for (const f of item.files) tile(f._phxRef)?.removeAttribute("hidden")
+        this.give(item.files)
+      }
+      box.focus({preventScroll: true})
+      box.setSelectionRange(item.text.length, item.text.length)
+    }
+    const tile = ref => ref == null ? null : form.querySelector(`[data-ref="${CSS.escape(ref)}"]`)
+    // The link went. One on its way waits again, first in line, with the
+    // files it had; the box's own stay the box's.
+    this.linkLost = () => {
+      this.joined = false
+      this.unstall()
+      const item = this.sending || this.flying
+      this.sending = this.flying = null
+      if (item) {
+        this.held = this.held.filter(f => !item.files.includes(f))
+        if (this.out.includes(item)) outbox.put(agent, item)
+        else {
+          item.left = true
+          item.all = false
+          this.wait(item, true)
+          keep()
+        }
+        try { localStorage.removeItem("sending:" + agent) } catch (_) {}
+      }
+      label()
+    }
+    this.closed = window.liveSocket.socket.onClose(() => { if (!this.gone) this.linkLost() })
+    // Said in the box after a moment: a link that comes straight back is
+    // nothing to tell.
+    this.offline = on => {
+      clearTimeout(this.offlineSoon)
+      const word = form.querySelector("[data-offline]")
+      if (!on) word.hidden = true
+      else this.offlineSoon = setTimeout(() => { word.hidden = false }, 2000)
+    }
 
     // LiveView may serialize the form later, after an upload finishes.
     // Freeze the submitted words and stamp while the next draft is editable.
@@ -935,6 +1085,9 @@ Hooks.Composer = {
       e.formData.set("text", this.sending.text)
       e.formData.set("stamp", this.sending.stamp)
       e.formData.set("command", this.sending.command || "")
+      // One that waited takes its own files, not those in the box by now.
+      e.formData.set("only", this.sending.all ? "" : JSON.stringify(
+        [...this.sending.files.map(f => f._phxRef), ...this.sending.attached.map(ref => "attached:" + ref)]))
     })
 
     // Show the turn immediately. The server acknowledges storage before
@@ -947,6 +1100,9 @@ Hooks.Composer = {
         if (conversation.querySelector(`[data-turn-stamp="${CSS.escape(stamp)}"]`)) {
           card.remove()
           echoes.delete(stamp)
+          // Sent by another page with this agent open.
+          const item = this.out.find(i => i.stamp === stamp)
+          if (item && item !== this.flying) done(item)
         }
       }
       if (!echoes.size) observer.disconnect()
@@ -956,10 +1112,6 @@ Hooks.Composer = {
       observer.disconnect()
       for (const card of echoes.values()) card.remove()
       echoes.clear()
-    }
-    this.waitForConnection = stamp => {
-      const card = echoes.get(stamp)
-      if (card) card.querySelector("[data-send-state]").textContent = "Waiting for connection"
     }
     // Its files stopped coming up: the card says so, with the message kept
     // (here and in `sending:`), to try again or to send without them. The
@@ -1010,11 +1162,14 @@ Hooks.Composer = {
       this.stalled = null
       stalledCard(stalled.stamp, null)
       const stuck = this.held.filter(f => stalled.refs.includes(f._phxRef))
+      const mine = this.sending?.files.some(f => stuck.includes(f))
       this.held = this.held.filter(f => !stuck.includes(f))
+      if (mine) this.sending.files = this.sending.files.filter(f => !stuck.includes(f))
       if (!without) {
         const [, bad, copies] = await sift(stuck)
         if (this.gone) return
         this.held.push(...copies)
+        if (mine) this.sending?.files.push(...copies)
         this.leftOut(bad)
         if (copies.length) {
           try { this.upload("files", copies) } catch (e) { console.error(e) }
@@ -1031,22 +1186,21 @@ Hooks.Composer = {
       this.release()
     }
     this.stalledClick = e => {
-      if (e.target.closest("[data-send-retry]")) this.resume(false)
+      if (e.target.closest("[data-send-edit]")) this.takeBack(e.target.closest("[data-outgoing]").dataset.outgoing)
+      else if (e.target.closest("[data-send-retry]")) this.resume(false)
       else if (e.target.closest("[data-send-without]")) this.resume(true)
     }
     outgoing?.addEventListener("click", this.stalledClick)
-    const echo = ({stamp, text}) => {
-      const template = outgoing?.querySelector("template")
-      if (!template) return
+    const echo = ({stamp, text, files}) => {
       echoes.get(stamp)?.remove()
-      const files = form.querySelectorAll("[data-attachment]")
-      if (!text.trim() && !files.length) return
-      const card = template.content.firstElementChild.cloneNode(true)
-      previewDraft(card, text.trim())
-      if (files.length) card.querySelector("[data-send-state]").textContent =
-        files.length === 1 ? "Sending attachment…" : "Sending attachments…"
+      echoes.delete(stamp)
+      const count = files ? files.length : form.querySelectorAll("[data-attachment]:not([hidden])").length
+      if (!text.trim() && !count) return
+      const card = outgoingCard({stamp, text, files: count})
+      if (!card) return
+      if (count) card.querySelector("[data-send-state]").textContent =
+        count === 1 ? "Sending attachment…" : "Sending attachments…"
       echoes.set(stamp, card)
-      outgoing.append(card)
       observer.observe(conversation, {childList: true, subtree: true})
       reconcile()
     }
@@ -1054,21 +1208,29 @@ Hooks.Composer = {
       echoes.get(stamp)?.remove()
       echoes.delete(stamp)
     }
-    const newStamp = () => crypto.randomUUID ? crypto.randomUUID() : String(Date.now()) + Math.random()
+    // Those from before this page, or from before it was joined.
+    for (const card of outgoing?.querySelectorAll("[data-outgoing]") || []) card.remove()
+    for (const item of outbox.all(agent)) echo({...item, files: {length: item.files}})
+    label()
     this.handleEvent("command_refused", () => {
       const pending = this.sending
       if (!pending?.command) return
       this.sending = null
-      this.clearEchoes()
+      done(pending)
+      unecho(pending.stamp)
       try { localStorage.removeItem("sending:" + form.dataset.agent) } catch (_) {}
       form.querySelector("[data-stamp]").value = ""
       this.commands.refused(pending.text, pending.command)
+      setTimeout(pump)
     })
     this.handleEvent("send_empty", () => {
+      const item = this.sending
       this.sending = null
       this.stalled = null
-      this.clearEchoes()
+      done(item)
+      if (item) unecho(item.stamp)
       try { localStorage.removeItem("sending:" + form.dataset.agent) } catch (_) {}
+      setTimeout(pump)
     })
 
     // The acknowledgement frees the stored submission. The textarea
@@ -1076,6 +1238,7 @@ Hooks.Composer = {
     // Only the files the message took are let go: one given while it was
     // on its way, or not yet up when it went, stays for the next.
     this.handleEvent("sent", ({files, refs} = {}) => {
+      done(this.sending)
       this.sending = null
       this.stalled = null
       try { localStorage.removeItem("sending:" + form.dataset.agent) } catch (_) {}
@@ -1092,11 +1255,8 @@ Hooks.Composer = {
         if (i >= 0) this.held.splice(i, 1)
       }
       keep()
-      // One was pressed while this was on its way: once this answer has
-      // been dealt with, it goes.
-      if (this.following) setTimeout(() => {
-        if (!this.gone && this.following) form.requestSubmit()
-      })
+      // The next one waiting, once this answer has been dealt with.
+      setTimeout(pump)
     })
 
     box.addEventListener("paste", (e) => {
@@ -1192,11 +1352,21 @@ Hooks.Composer = {
     // words stayed in the box and nothing said why (Brad, 2026-12-29). A
     // finger that slid off it, or that scrolled (`touchcancel`), does not.
     let pressed = null
-    const send = form.querySelector('[data-box-tools] button[type="submit"]')
-    send?.addEventListener("touchstart", e => { pressed = e.touches.length === 1 ? {} : null }, {passive: true})
-    send?.addEventListener("touchcancel", () => { pressed = null }, {passive: true})
-    send?.addEventListener("click", () => { pressed = null })
-    send?.addEventListener("touchend", e => {
+    // Asked for each time: a page joined again can have a new one.
+    const sender = e => e.target.closest?.('[data-box-tools] button[type="submit"]')
+    // LiveView turns a form's buttons off until its submit is answered. Not
+    // this one: a message sent meanwhile waits behind the one going.
+    this.sendable = new MutationObserver(() => {
+      const send = form.querySelector('[data-box-tools] button[type="submit"]')
+      if (send?.disabled) send.disabled = false
+    })
+    this.sendable.observe(form, {subtree: true, childList: true, attributes: true, attributeFilter: ["disabled"]})
+    form.addEventListener("touchstart", e => { pressed = sender(e) && e.touches.length === 1 ? {} : null }, {passive: true})
+    form.addEventListener("touchcancel", () => { pressed = null }, {passive: true})
+    form.addEventListener("click", e => { if (sender(e)) pressed = null })
+    form.addEventListener("touchend", e => {
+      const send = sender(e)
+      if (!send) return
       const press = pressed, t = e.changedTouches[0], on = send.getBoundingClientRect()
       if (!press || t.clientX < on.left || t.clientX > on.right || t.clientY < on.top || t.clientY > on.bottom) {
         pressed = null
@@ -1210,8 +1380,6 @@ Hooks.Composer = {
       }, 80)
     }, {passive: true})
 
-    // Typing again takes back a send that was waiting for the connection.
-    box.addEventListener("input", () => { this.owe(false); this.follows(false) })
     // A key pressed while the last words are waited for is the next message's.
     box.addEventListener("beforeinput", () => this.settling?.go())
     this.hid = () => { if (document.hidden) this.settling?.go() }
@@ -1235,8 +1403,7 @@ Hooks.Composer = {
         // next one, which has them).
         if (this.gone) return
         size()
-        // Words still coming join a message on its way out. They take back
-        // no send that waits for the connection: only typing does.
+        // Words still coming join a message on its way out.
         if (this.settling) echo({stamp: this.settling.stamp, text: box.value})
         try { localStorage.setItem(key, box.value) } catch (_) {}
         draftsChanged()
@@ -1254,10 +1421,13 @@ Hooks.Composer = {
       // 2026-12-26). Another press, a key, or leaving sends it right then.
       // (That press carries it: a form asked to submit while it submits
       // does nothing.)
-      const settled = this.settling || this.settled
-      this.settling = this.settled = null
-      form.removeAttribute("data-settling")
-      if (!settled && !this.sending && !this.retry && window.liveSocket.isConnected()) {
+      const again = this.going
+      const settled = again ? null : this.settling || this.settled
+      if (!again) {
+        this.settling = this.settled = null
+        form.removeAttribute("data-settling")
+      }
+      if (!again && !settled) {
         const caught = this.dictation?.settle?.(1000)
         if (caught) {
           e.preventDefault()
@@ -1280,43 +1450,63 @@ Hooks.Composer = {
           return
         }
       }
-      // Offline: the text stays where it is and is sent when the page is back.
-      if (!window.liveSocket.isConnected()) {
-        e.preventDefault()
-        e.stopImmediatePropagation()
-        if (settled) unecho(settled.stamp)
-        this.owe(box.value.trim() !== "")
-        return
-      }
-      // One at a time: pressed while the one before is on its way, this one
-      // follows it (`sent`). Ignored, a press on a slow link did nothing.
-      if (this.sending != null) {
-        e.preventDefault()
-        e.stopImmediatePropagation()
-        if (settled) unecho(settled.stamp)
-        this.follows(box.value.trim() !== "")
-        return
-      }
-      this.owe(false)
-      this.follows(false)
-      const retry = this.retry
-      this.retry = null
-      this.sending = retry || {
-        stamp: settled?.stamp || newStamp(),
-        text: box.value,
-        command: this.commands.match()
-      }
-      if (!retry) this.commands.submitted()
-      form.querySelector("[data-stamp]").value = this.sending.stamp
-      echo(this.sending)
-      try { localStorage.setItem("sending:" + form.dataset.agent, JSON.stringify(this.sending)) } catch (_) {}
-      if (!retry) {
+      // No connection, or one before it still going: it waits its turn in
+      // the conversation, and the box is free for the next.
+      const waits = !again && (!ready() || this.sending || this.out.length)
+      const sheet = [...form.querySelectorAll('[id^="attached-"]:not([hidden])')]
+      const attached = sheet.map(t => t.id.slice("attached-".length))
+      const cleared = () => {
+        this.commands.submitted()
         this.dictation?.sent()
         box.value = ""
         size()
         try { localStorage.removeItem(key) } catch (_) {}
         draftsChanged()
       }
+      if (waits) {
+        e.preventDefault()
+        e.stopImmediatePropagation()
+        const item = {
+          stamp: settled?.stamp || newStamp(),
+          text: box.value,
+          command: this.commands.match(),
+          files: boxFiles().filter(f => !this.sending?.files.includes(f)),
+          attached
+        }
+        if (!item.text.trim() && !item.files.length && !item.attached.length) {
+          if (settled) unecho(settled.stamp)
+          return
+        }
+        // Its files leave the box with it, and go up when it goes.
+        this.held = this.held.filter(f => !item.files.includes(f))
+        for (const t of [...sheet, ...item.files.map(f => tile(f._phxRef))]) t?.setAttribute("hidden", "")
+        if (ready()) {
+          for (const f of item.files) if (f._phxRef != null) push("drop_file", {ref: f._phxRef})
+          if (item.files.length) this.release()
+        }
+        if (settled) unecho(settled.stamp)
+        queue(async () => {
+          await stored
+          await tray.put(agent, boxFiles())
+        })
+        const stored = this.wait(item)
+        cleared()
+        pump()
+        return
+      }
+      this.sending = again || {
+        stamp: settled?.stamp || newStamp(),
+        text: box.value,
+        command: this.commands.match(),
+        files: [...this.held],
+        attached,
+        all: true
+      }
+      const {stamp, text, command} = this.sending
+      form.querySelector("[data-stamp]").value = stamp
+      echo({stamp, text, files: again ? again.files : undefined})
+      try { if (!this.out.includes(again)) localStorage.setItem("sending:" + agent, JSON.stringify({stamp, text, command})) } catch (_) {}
+      if (!again) cleared()
     }, true)
   },
   updated() { this.commands.updated(); this.attached() },
@@ -1330,34 +1520,21 @@ Hooks.Composer = {
     removeEventListener("touchmove", this.touchMove)
     document.removeEventListener("visibilitychange", this.hid)
     this.clearEchoes()
+    this.sendable.disconnect()
+    window.liveSocket.socket.off([this.closed])
+    clearTimeout(this.offlineSoon)
     document.getElementById("outgoing")?.removeEventListener("click", this.stalledClick)
     clearInterval(this.watch)
     this.boxSized?.disconnect()
     this.dictation?.destroy()
   },
-  owe(on) {
-    this.owed = on
-    const word = this.el.querySelector("[data-owed]")
-    if (word) word.hidden = !on
-  },
-  follows(on) {
-    this.following = on
-    const word = this.el.querySelector("[data-follows]")
-    if (word) word.hidden = !on
-  },
-  // The link went with a message on its way: it is owed, and sent again on
-  // the way back, with its files given again first.
   disconnected() {
     this.commands.close()
-    this.unstall()
-    if (this.sending) {
-      this.retry = this.sending
-      this.waitForConnection(this.retry.stamp)
-      this.sending = null
-    }
+    this.linkLost()
+    this.offline(true)
   },
   // Back after the link went: the server's new page process says so
-  // (`fresh`, above), and the files and an owed message go then.
+  // (`fresh`, above), and the files and the messages waiting go then.
   reconnected() {}
 }
 
@@ -1751,6 +1928,18 @@ fromServer()
 
 // The socket for the scheme the page came over: each reads the session
 // cookie kept for that scheme (LoopyardWeb.Session).
+//
+// A WebSocket refused outright is given up on for long polling: Safari on a
+// phone refuses one to a certificate nobody signed. One that is only slow is
+// not: over a slow link (a plane) long polling is slower still, and the page
+// stayed on it. So where a WebSocket has opened before, it is a WebSocket,
+// unless the network turns out to block them (below).
+const socketWorks = "websocket-opened"
+let opened = false
+try {
+  opened = !!localStorage.getItem(socketWorks)
+  if (opened) sessionStorage.removeItem("phx:fallback:LongPoll")
+} catch (_) {}
 const liveSocket = new LiveSocket(location.protocol === "https:" ? "/live/secure" : "/live", Socket, {
   // The app draws the page's columns as panes of their own (Hyperkit's
   // split, whose pages talk over `shellBus`): the server leaves its copies
@@ -1758,10 +1947,23 @@ const liveSocket = new LiveSocket(location.protocol === "https:" ? "/live/secure
   params: {_csrf_token: csrfToken, panes: !!window.shellBus, localPreview: typeof window.shellPreview === "function"},
   hooks: Hooks,
   dom: {onBeforeElUpdated: (from, to) => { keepListening(from, to); return true }},
-  // A WebSocket that has not opened in this long is given up on for long
-  // polling: Safari on a phone refuses one to a certificate nobody signed.
-  longPollFallbackMs: 3000
+  longPollFallbackMs: opened ? undefined : 15000
 })
+liveSocket.socket.onOpen(() => {
+  if (liveSocket.socket.transport !== WebSocket) return
+  opened = true
+  liveSocket.socket.longPollFallbackMs = undefined
+  try { localStorage.setItem(socketWorks, "1") } catch (_) {}
+})
+// Blocked, not away: the server answers a plain request, time after time,
+// and still no WebSocket opens.
+let answered = 0
+setInterval(async () => {
+  if (liveSocket.isConnected() || document.hidden) { answered = 0; return }
+  const ok = await fetch("/manifest.webmanifest", {method: "HEAD", cache: "no-store"}).then(r => r.ok, () => false)
+  answered = ok && !liveSocket.isConnected() ? answered + 1 : 0
+  if (answered >= 4) liveSocket.socket.longPollFallbackMs = 15000
+}, 10000)
 
 // A tab left in the background says what its agent is doing ("shop · Needs
 // you"). LiveView puts a changed title on the next animation frame, and a tab
@@ -1772,8 +1974,9 @@ liveSocket.socket.onMessage(({event, payload}) => {
   if (change && typeof change.t === "string" && change.t.trim() !== "") document.title = change.t
 })
 
-liveSocket.connect()
 window.liveSocket = liveSocket
+beforeJoined(outgoingCard, draftsChanged)
+liveSocket.connect()
 
 // The app's window has Share and Open in browser in its toolbar: each clicks
 // the page's own (a picture is shared as the file).

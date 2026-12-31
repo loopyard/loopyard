@@ -439,7 +439,7 @@ defmodule LoopyardWeb.AgentLive do
   def handle_info(:upload_check, %{assigns: %{send_waiting: text}} = socket)
       when is_binary(text) do
     socket = drop_failed(socket)
-    {_done, coming} = uploaded_entries(socket, :files)
+    {_done, coming} = own_entries(socket)
     coming = Enum.reject(coming, & &1.cancelled?)
     idle = System.monotonic_time(:millisecond) - (socket.assigns.upload_moved_at || 0)
 
@@ -518,7 +518,7 @@ defmodule LoopyardWeb.AgentLive do
         else: socket
 
     # A cancelled entry stays listed until the page lets go of it.
-    {_done, coming} = uploaded_entries(socket, :files)
+    {_done, coming} = own_entries(socket)
 
     case {socket.assigns.send_waiting, Enum.reject(coming, & &1.cancelled?)} do
       {text, []} when is_binary(text) ->
@@ -539,7 +539,8 @@ defmodule LoopyardWeb.AgentLive do
   def handle_event("send", %{"text" => text, "command" => token} = params, socket)
       when is_binary(token) and token != "" do
     result =
-      if socket.assigns.attached == [] and uploaded_entries(socket, :files) == {[], []} do
+      if only(params) == [] or
+           (socket.assigns.attached == [] and uploaded_entries(socket, :files) == {[], []}) do
         Agents.send_command(
           socket.assigns.id,
           token,
@@ -564,9 +565,9 @@ defmodule LoopyardWeb.AgentLive do
   # the message waits for it, with its words, and goes when it is up.
   # Consumed half up, the page fell over and took every file with it.
   def handle_event("send", %{"text" => text} = params, socket) do
-    socket = drop_failed(socket) |> assign(stamp: params["stamp"])
+    socket = drop_failed(socket) |> assign(stamp: params["stamp"], only: only(params))
 
-    case uploaded_entries(socket, :files) do
+    case own_entries(socket) do
       {_done, [_ | _]} ->
         check_uploads()
 
@@ -818,7 +819,7 @@ defmodule LoopyardWeb.AgentLive do
   defp progressed(_entry, %{assigns: %{send_waiting: text}} = socket) when is_binary(text) do
     socket = drop_failed(socket)
 
-    case uploaded_entries(socket, :files) do
+    case own_entries(socket) do
       {_done, []} -> send_message(assign(socket, send_waiting: nil), text)
       _ -> {:noreply, socket}
     end
@@ -872,13 +873,32 @@ defmodule LoopyardWeb.AgentLive do
     end)
   end
 
+  # The files a message names as its own (`only`, app.js), or nil for all.
+  defp only(%{"only" => json}) when is_binary(json) and json != "" do
+    case Jason.decode(json) do
+      {:ok, refs} when is_list(refs) -> refs
+      _ -> nil
+    end
+  end
+
+  defp only(_params), do: nil
+
+  defp own_entries(socket) do
+    {done, coming} = uploaded_entries(socket, :files)
+
+    case socket.assigns[:only] do
+      nil -> {done, coming}
+      refs -> {Enum.filter(done, &(&1.ref in refs)), Enum.filter(coming, &(&1.ref in refs))}
+    end
+  end
+
   defp send_message(socket, text) do
     # The box's files this message takes, by the upload's ref (a pasted
     # picture has no name) and by name: the page lets go of those only. A
     # file still coming up stays in the box for the next one.
     # Each file that is up, one by one: one taken off a moment ago is
     # still listed, and taking them all at once refused while it was.
-    {done, _coming} = uploaded_entries(socket, :files)
+    {done, _coming} = own_entries(socket)
 
     {taken, fitted} =
       done
@@ -899,7 +919,11 @@ defmodule LoopyardWeb.AgentLive do
         Loopyard.Attached.take(
           socket.assigns.id,
           attaching(socket),
-          &Loopyard.Attachments.fit/3
+          &Loopyard.Attachments.fit/3,
+          with(
+            refs when is_list(refs) <- socket.assigns[:only],
+            do: for("attached:" <> ref <- refs, do: ref)
+          )
         )
 
     lost = for {:error, why} <- fitted, do: why
@@ -1270,8 +1294,13 @@ defmodule LoopyardWeb.AgentLive do
         <template>
           <div class="pt-mid">
             <.turn_card state="sending">
-              <p data-send-state class={["placard pb-minor", quiet_class()]}>Queued</p>
+              <div class="flex items-center gap-near pb-minor">
+                <p data-send-state class={["placard mr-auto", quiet_class()]}>Queued</p>
+                <%!-- One that waits for the connection, back into the box. --%>
+                <span data-send-edit hidden><.button kind={:quiet}>Edit</.button></span>
+              </div>
               <.turn_excerpt />
+              <p data-send-files hidden class={["text-meta", quiet_class()]}></p>
               <%!-- Its files stopped coming up (app.js, `send_stalled`): the
               message is kept, to try again or to send without them. --%>
               <div data-send-stalled hidden>
@@ -1319,6 +1348,9 @@ defmodule LoopyardWeb.AgentLive do
           the same message goes once. --%>
           <input type="hidden" name="stamp" value="" data-stamp />
           <input type="hidden" name="command" value="" />
+          <%!-- The files of a message that waited its turn (app.js): those
+          and no others. Empty takes all the box has. --%>
+          <input type="hidden" name="only" value="" />
           <div class="chat-column relative">
             <p
               :for={error <- upload_errors(@uploads.files)}
@@ -1444,13 +1476,14 @@ defmodule LoopyardWeb.AgentLive do
                   enterkeyhint="enter"
                   class="block max-h-64 min-h-11 w-full resize-none rounded-t-[1.6rem] border-0 bg-transparent px-near pt-major pb-near text-lead leading-6 outline-none focus:outline-none focus:ring-0"
                 ></textarea>
-                <%!-- Shown by the Composer hook while a send waits for the connection. --%>
-                <p data-owed hidden class={["px-near pb-minor text-meta", tone_class(:warn)]}>
-                  Not connected. This sends itself when the page is back; type to take it back.
-                </p>
-                <%!-- Shown by the hook while a send waits for the one before it. --%>
-                <p data-follows hidden class={["px-near pb-minor text-meta", quiet_class()]}>
-                  Sends as soon as the message before it has gone.
+                <%!-- Shown by the Composer hook while there is no connection. --%>
+                <p
+                  data-offline
+                  hidden
+                  role="status"
+                  class={["px-near pb-minor text-meta", quiet_class()]}
+                >
+                  Offline. What you send goes when you're back.
                 </p>
                 <%!-- What dictation has to say when it cannot hear (Composer hook). --%>
                 <p

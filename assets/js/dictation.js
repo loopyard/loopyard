@@ -22,7 +22,7 @@ let hereRule = null
 // `files:<agent>` (kept in the browser) or `attached:<agent>` (kept by the
 // server). The left column marks them, so a person who talked into one, or
 // dropped a file on it, and moved on can see where they left it.
-const UNSENT = /^(draft|files|attached):(.+)$/s
+const UNSENT = /^(draft|files|attached|outbox):(.+)$/s
 const drafted = () => {
   const ids = new Set()
   try {

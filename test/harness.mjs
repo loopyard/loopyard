@@ -242,7 +242,7 @@ try {
   assert.equal(await controls(phone).locator("details[open]").count(), 0)
   await phone.locator("#using-menu-session > summary").tap()
   await phone.keyboard.press("Escape")
-  await settings.locator("#session-side button[popovertarget$="-mode-pop"]").filter({hasText: "Read-only"}).waitFor()
+  await settings.locator('#session-side button[popovertarget$="-mode-pop"]').filter({hasText: "Read-only"}).waitFor()
   for (const width of [390, 820, 1440]) {
     await guard(settings, width)
     await guard(models, width)

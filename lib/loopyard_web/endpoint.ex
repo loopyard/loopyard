@@ -15,7 +15,7 @@ defmodule LoopyardWeb.Endpoint do
     ]
 
     socket path, Phoenix.LiveView.Socket,
-      websocket: [connect_info: info],
+      websocket: [connect_info: info, compress: true],
       # For a browser that will not open a WebSocket to a certificate nobody
       # signed (Safari on a phone, on a home network): the page falls back to
       # this by itself (`longPollFallbackMs` in app.js).
@@ -30,7 +30,7 @@ defmodule LoopyardWeb.Endpoint do
     info = [session: {LoopyardWeb.Session, :options, [scheme]}]
 
     socket path, LoopyardWeb.TerminalSocket,
-      websocket: [connect_info: info],
+      websocket: [connect_info: info, compress: true],
       longpoll: [connect_info: info]
   end
 
@@ -64,7 +64,7 @@ defmodule LoopyardWeb.Endpoint do
   plug :proxied
   plug LoopyardWeb.Hosts
 
-  plug Plug.Static, at: "/", from: :loopyard, gzip: false, only: LoopyardWeb.static_paths()
+  plug Plug.Static, at: "/", from: :loopyard, gzip: true, only: LoopyardWeb.static_paths()
   # The app's icons are the brand's own, served from where they are kept.
   plug Plug.Static, at: "/icons", from: {:brand, "priv/icons"}, gzip: false
 

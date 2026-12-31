@@ -164,6 +164,10 @@ label.focus-ring:has(input:focus-visible) {
 .phx-submit-loading button[data-drop-name] {
   pointer-events: auto;
 }
+/* The message box is the next message's as soon as Send is pressed: on a slow
+   link the answer is many seconds away. The Composer hook takes the press. */
+#composer.phx-submit-loading { opacity: 1; cursor: auto; }
+#composer.phx-submit-loading :is(textarea, button) { pointer-events: auto; }
 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {

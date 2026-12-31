@@ -5,7 +5,7 @@ defmodule Loopyard.Attached do
   another person may take later): in the native app's Attach sheet (`AttachLive`), a
   page of its own, which a LiveView upload cannot hand to the message box's
   page. They wait here, one folder per agent and person, until that person
-  sends (`take/2`) or takes one back (`drop/3`), and every page of the agent
+  sends (`take/4`) or takes one back (`drop/3`), and every page of the agent
   hears when the list changes (`{:attached, id}` on the agent's topic).
   """
 
@@ -96,10 +96,10 @@ defmodule Loopyard.Attached do
 
   @doc """
   Hand over everything waiting, each as `fun.(path, type, name)` makes it
-  (`Loopyard.Attachments.fit/3`), and forget them.
+  (`Loopyard.Attachments.fit/3`), and forget them. With `refs`, only those.
   """
-  def take(id, by, fun) do
-    waiting = list(id, by)
+  def take(id, by, fun, refs \\ nil) do
+    waiting = for file <- list(id, by), refs == nil or file.ref in refs, do: file
     made = Enum.map(waiting, &fun.(&1.path, &1.type, &1.name))
     Enum.each(waiting, &drop(id, by, &1.ref))
     made
