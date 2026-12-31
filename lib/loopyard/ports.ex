@@ -74,6 +74,15 @@ defmodule Loopyard.Ports do
   @doc "The range Loopyard's own ports are taken from."
   def range, do: Application.get_env(:loopyard, :ports, 4100..4199)
 
+  # Numbers every browser refuses to open, whatever serves them (the Fetch
+  # standard's bad ports, from 1024 up): 4190 is a mail service's, and an
+  # agent's page given it said "Not allowed to use restricted network port"
+  # (Brad, 2026-12-31).
+  @refused [1719, 1720, 1723, 2049, 3659, 4045, 4190, 5060, 5061, 6000, 6566] ++
+             Enum.to_list(6665..6669) ++ [6679, 6697, 10080]
+
+  defp numbers, do: Enum.reject(range(), &(&1 in @refused))
+
   @doc """
   Every registered port, by machine then port: `listen` (Loopyard's port),
   `port` (the agent's, on its machine), `name`, `pid` and `command` of what
@@ -481,9 +490,9 @@ defmodule Loopyard.Ports do
     taken = MapSet.new(state.ports, fn {_key, entry} -> entry.listen end)
     ip = ip()
     kept = kept()
-    # Only from the range Loopyard was started with now (`--ports`): one
-    # kept from a run with another range is dropped, and a new one given.
-    mine = Enum.find([kept[kept_key(machine, agent.id, port)]], &(&1 in range()))
+    # Only from the range Loopyard was started with now (`--ports`), and
+    # only one a browser opens: any other kept is dropped, a new one given.
+    mine = Enum.find([kept[kept_key(machine, agent.id, port)]], &(&1 in numbers()))
     others = MapSet.new(Map.values(kept))
 
     # The number it had before comes first, so an address an agent gave out
@@ -492,7 +501,7 @@ defmodule Loopyard.Ports do
     order =
       Enum.uniq(
         List.wrap(mine) ++
-          Enum.reject(range(), &MapSet.member?(others, &1)) ++ Enum.to_list(range())
+          Enum.reject(numbers(), &MapSet.member?(others, &1)) ++ numbers()
       )
 
     found =
