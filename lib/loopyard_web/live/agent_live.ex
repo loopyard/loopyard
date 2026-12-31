@@ -55,8 +55,14 @@ defmodule LoopyardWeb.AgentLive do
             # The app shows a picture itself (a picture alone, Hyperkit); a
             # browser opens the picture file, as any web page links an image.
             # On this page, in a browser, it opens whole over the conversation
-            # (`look`), where it can be replied to.
-            pictures: if(LoopyardWeb.Shell.app?(socket), do: "preview", else: "look"),
+            # (`look`), where it can be replied to. The app's viewer has
+            # Reply itself, on the agent's own page (`preview-reply`).
+            pictures:
+              cond do
+                not LoopyardWeb.Shell.app?(socket) -> "look"
+                socket.assigns.live_action == :show -> "preview-reply"
+                true -> "preview"
+              end,
             # The app draws the bar and what opens from it.
             app: LoopyardWeb.Shell.app?(socket),
             # The attachment sheet remains opt-in. The model is a toolbar

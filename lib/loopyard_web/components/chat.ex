@@ -297,7 +297,7 @@ defmodule LoopyardWeb.Chat do
     <.files
       files={@item[:files] || []}
       base={@base}
-      preview={@pictures == "preview"}
+      preview={@pictures in ["preview", "preview-reply"]}
     />
     """
   end
@@ -980,7 +980,7 @@ defmodule LoopyardWeb.Chat do
 
     ~H"""
     <.images id={@id} images={@images} base={@base} shell={@pictures} thumbs />
-    <.files files={@others} base={@base} preview={@pictures == "preview"} />
+    <.files files={@others} base={@base} preview={@pictures in ["preview", "preview-reply"]} />
     """
   end
 
@@ -1060,12 +1060,13 @@ defmodule LoopyardWeb.Chat do
       of our own. --%>
       <.picture
         :for={image <- @images}
-        :if={@shell == "preview"}
+        :if={@shell in ["preview", "preview-reply"]}
         id={"#{@id}-#{image.sha}"}
         image={image}
         base={@base}
         grid={@grid}
         full
+        actions={@shell == "preview-reply" && "#{@id}-#{image.sha}-reply"}
       />
       <%!-- On the agent's own page in a browser a picture opens whole over
       the conversation, at its own address (`look`): Reply is there, and
@@ -1100,6 +1101,19 @@ defmodule LoopyardWeb.Chat do
         <.picture image={image} base={@base} grid={@grid} />
       </a>
     </div>
+    <%!-- What the app's viewer can do with a picture while it is looked at
+    (Hyperkit, `data-shell-actions`): Reply, which the viewer draws and
+    presses here. Never seen in the page, and nothing is drawn on a picture. --%>
+    <div :if={@shell == "preview-reply" and @images != []} id={@id <> "-actions"} hidden>
+      <.link
+        :for={image <- @images}
+        id={"#{@id}-#{image.sha}-reply"}
+        patch={"#{@base}/pictures/#{image.sha}/reply"}
+        data-shell-icon="arrowshape.turn.up.left"
+      >
+        Reply
+      </.link>
+    </div>
     """
   end
 
@@ -1108,6 +1122,7 @@ defmodule LoopyardWeb.Chat do
   attr :base, :string, required: true
   attr :grid, :boolean, default: false
   attr :full, :boolean, default: false, doc: "the file itself is the largest size offered"
+  attr :actions, :any, default: false, doc: "ids of what the app's viewer can do with it"
 
   defp picture(assigns) do
     url = "#{assigns.base}/artifacts/#{assigns.image.sha}"
@@ -1118,6 +1133,7 @@ defmodule LoopyardWeb.Chat do
     <img
       src={"#{@url}?w=#{if @grid, do: 480, else: 960}"}
       id={@id}
+      data-shell-actions={@actions}
       srcset={@srcset}
       sizes={picture_sizes(@grid, @image.size)}
       alt="Image from the conversation"

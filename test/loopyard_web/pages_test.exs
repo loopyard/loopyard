@@ -1430,6 +1430,21 @@ defmodule LoopyardWeb.PagesTest do
     {:ok, in_app, _html} = live(app, ~p"/agents/#{agent.id}")
     assert has_element?(in_app, ~s|#items [data-pictures] > img[id$="-#{sha}"][srcset]|)
     refute has_element?(in_app, "#items [data-pictures] a")
+
+    # The viewer has Reply for it: the picture names a link of the page,
+    # never seen there, which the viewer draws and presses. It leads to the
+    # picture in the message box.
+    [_, link] = Regex.run(~r|data-shell-actions="([^"]+-#{sha}-reply)"|, render(in_app))
+
+    assert has_element?(
+             in_app,
+             ~s|#items div[hidden] > a##{link}[href="#{reply}"][data-shell-icon]|,
+             "Reply"
+           )
+
+    in_app |> element("#" <> link) |> render_click()
+    assert_patch(in_app, reply)
+    assert has_element?(in_app, "#about > div > img")
   end
 
   test "a run of steps is one line that opens the turn it is in", %{conn: conn} = ctx do
