@@ -11,9 +11,26 @@ defmodule Loopyard.Inference.Protocol do
   `name`), or a file of text (`%{text:, name:}`). `saved` is where each was
   kept on the agent's machine, in the same order (`Loopyard.Uploads`), said
   to the agent after them. A file that is only saved (`%{file: bytes}`) is in
-  the message by its path alone; it comes after the others.
+  the message by its path alone; it comes after the others. A picture with
+  an `about` is one the message is about (`Loopyard.Inference.About`).
   """
   def user(text, files \\ [], saved \\ []) do
+    # What the message is about (a picture of the conversation the person
+    # opened) comes last, each after the line that says so: past the note,
+    # which names the files before it.
+    {about, files} = Enum.split_with(files, &Loopyard.Inference.About.about?/1)
+
+    about =
+      Enum.flat_map(about, fn %{media_type: type, data: data, about: what} ->
+        [
+          Loopyard.Inference.About.note(what),
+          %{
+            "type" => "image",
+            "source" => %{"type" => "base64", "media_type" => type, "data" => data}
+          }
+        ]
+      end)
+
     blocks =
       for file <- files, not Loopyard.Attachments.saved_only?(file) do
         case file do
@@ -39,8 +56,12 @@ defmodule Loopyard.Inference.Protocol do
         end
       end
 
-    text = if text == "" and blocks != [], do: [], else: [%{"type" => "text", "text" => text}]
-    blocks = blocks ++ Loopyard.Uploads.note(saved)
+    text =
+      if text == "" and blocks ++ about != [],
+        do: [],
+        else: [%{"type" => "text", "text" => text}]
+
+    blocks = blocks ++ Loopyard.Uploads.note(saved) ++ about
 
     %{
       "type" => "user",

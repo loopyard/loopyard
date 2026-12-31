@@ -104,7 +104,8 @@ defmodule LoopyardWeb.Router do
     # Where an agent's settings were a page of their own (until Dec 2026).
     get "/agents/:id/settings", AppController, :agent_settings
 
-    live_session :app, on_mount: [LoopyardWeb.Me, LoopyardWeb.RemoteGate, LoopyardWeb.DemoAccounts] do
+    live_session :app,
+      on_mount: [LoopyardWeb.Me, LoopyardWeb.RemoteGate, LoopyardWeb.DemoAccounts] do
       live "/", AgentsLive, :index
       live "/home", AgentsLive, :home
       live "/agents", RailPageLive, :index
@@ -121,6 +122,9 @@ defmodule LoopyardWeb.Router do
       live "/agents/:id/items/:item", ItemLive, :show
       live "/agents/:id/turns/:item", TurnLive, :show
       live "/agents/:id/pictures/:sha", AgentLive, :picture
+      # The conversation, with one of its pictures in the message box: what
+      # is written there is about it.
+      live "/agents/:id/pictures/:sha/reply", AgentLive, :show
       live "/agents/:id/attach", AttachLive, :show
       live "/agents/:id/model", ModelLive, :show
       live "/agents/:id/account", AgentAccountLive, :show

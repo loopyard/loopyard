@@ -54,7 +54,9 @@ defmodule LoopyardWeb.AgentLive do
             id: id,
             # The app shows a picture itself (a picture alone, Hyperkit); a
             # browser opens the picture file, as any web page links an image.
-            pictures: if(LoopyardWeb.Shell.app?(socket), do: "preview"),
+            # On this page it leads to the conversation with the picture in
+            # the message box, to reply to it (`reply`).
+            pictures: if(LoopyardWeb.Shell.app?(socket), do: "preview", else: "reply"),
             # The app draws the bar and what opens from it.
             app: LoopyardWeb.Shell.app?(socket),
             # The attachment sheet remains opt-in. The model is a toolbar
@@ -150,7 +152,7 @@ defmodule LoopyardWeb.AgentLive do
   def handle_params(
         %{"sha" => sha},
         _uri,
-        %{assigns: %{live_action: :picture, pictures: nil}} = socket
+        %{assigns: %{live_action: :picture, app: false}} = socket
       ),
       do: {:noreply, redirect(socket, to: ~p"/agents/#{socket.assigns.id}/artifacts/#{sha}")}
 
@@ -201,6 +203,20 @@ defmodule LoopyardWeb.AgentLive do
           if(socket.assigns.live_action == :picture,
             do: look(socket.assigns.id, {:picture, params["sha"]})
           )
+      )
+
+    # The conversation at one of its pictures (`/agents/:id/pictures/:sha/reply`):
+    # the picture is in the message box, and what is sent is about it.
+    socket =
+      assign(socket,
+        about:
+          with :show <- socket.assigns.live_action,
+               sha when is_binary(sha) <- params["sha"],
+               %{} <- look(socket.assigns.id, {:picture, sha}) do
+            sha
+          else
+            _ -> nil
+          end
       )
 
     {:noreply, if(at, do: push_event(socket, "at", %{id: at}), else: socket)}
@@ -941,6 +957,17 @@ defmodule LoopyardWeb.AgentLive do
     files = for {:ok, file} <- fitted, do: file
     text = String.trim(text)
 
+    # Written at a picture of the conversation: it goes with the message, as
+    # what the message is about. Never by itself.
+    about =
+      with sha when is_binary(sha) <- socket.assigns[:about],
+           true <- text != "" or files != [],
+           {:ok, picture} <- Loopyard.Inference.About.picture(socket.assigns.id, sha) do
+        [picture]
+      else
+        _ -> []
+      end
+
     socket =
       if socket.assigns.files_note_sent,
         do: assign(socket, files_note: nil, files_note_sent: false),
@@ -963,7 +990,7 @@ defmodule LoopyardWeb.AgentLive do
         if is_binary(socket.assigns[:stamp]) and socket.assigns.stamp != "",
           do: socket.assigns.stamp
 
-      Agents.send_message(socket.assigns.id, text, files, person_id(socket), stamp)
+      Agents.send_message(socket.assigns.id, text, files ++ about, person_id(socket), stamp)
       {:noreply, push_event(socket, "sent", %{files: names, refs: refs})}
     end
   end
@@ -1375,8 +1402,10 @@ defmodule LoopyardWeb.AgentLive do
             <div
               data-dropbox
               data-files={@uploads.files.entries != [] or @attached != []}
+              data-about={@about}
               class="group relative md:mb-near rounded-4xl bg-white p-near shadow-[0_6px_14px_-6px_rgb(0_0_0/0.18)] ring-1 ring-black/10 focus-within:ring-brand-iris/50 dark:bg-brand-ink-raised dark:shadow-[0_6px_14px_-6px_rgb(0_0_0/0.6)] dark:ring-white/10"
             >
+              <.about_picture :if={@about} id={@id} sha={@about} app={@app} />
               <%!-- The files going with this message, inside the box over
               what is typed. A press on one shows it whole (a web popover:
               light-dismissed, no script); × takes it out. --%>
@@ -1881,6 +1910,48 @@ defmodule LoopyardWeb.AgentLive do
 
   defp thumbnail_class,
     do: "h-20 w-20 rounded-lg object-contain ring-1 ring-black/10 dark:ring-white/15"
+
+  attr :id, :string, required: true
+  attr :sha, :string, required: true
+  attr :app, :boolean, default: false
+
+  # The picture a message is about, in the message box over what is typed
+  # and large enough to talk about: one of the conversation's, opened to
+  # reply to. A press shows the file (the app's viewer, or the browser's own
+  # way with an image); the ✕ on its corner is the way back to the
+  # conversation without it.
+  defp about_picture(assigns) do
+    assigns = assign(assigns, :file, ~p"/agents/#{assigns.id}/artifacts/#{assigns.sha}")
+
+    ~H"""
+    <div id="about" data-about={@sha} class="px-near pb-minor pt-near">
+      <p class={["pb-near text-meta", quiet_class()]}>Replying to this picture</p>
+      <div class="relative w-fit max-w-full">
+        <img
+          :if={@app}
+          src={@file}
+          alt="The picture this message is about"
+          class={about_class()}
+        />
+        <a :if={!@app} href={@file} class="focus-ring block rounded-xl">
+          <img src={@file} alt="The picture this message is about" class={about_class()} />
+        </a>
+        <.link
+          patch={~p"/agents/#{@id}"}
+          class="focus-ring tap-target absolute -right-2 -top-2 flex h-6 w-6 items-center justify-center rounded-full bg-neutral-800 text-white shadow ring-2 ring-white dark:bg-neutral-200 dark:text-neutral-900 dark:ring-brand-ink"
+          aria-label="Stop replying to this picture"
+          title="Stop replying to this picture"
+        >
+          <.line_icon name={:cross} class="h-3 w-3" weight="3.6" />
+        </.link>
+      </div>
+    </div>
+    """
+  end
+
+  defp about_class,
+    do:
+      "block max-h-[40dvh] w-auto max-w-full rounded-xl object-contain ring-1 ring-black/10 dark:ring-white/15"
 
   attr :event, :string, required: true
   attr :ref, :string, required: true

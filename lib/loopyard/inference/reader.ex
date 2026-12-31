@@ -1156,7 +1156,10 @@ defmodule Loopyard.Inference.Reader do
     |> Enum.flat_map(fn
       %{"type" => "text", "text" => text} when is_binary(text) ->
         # Where Loopyard kept the attached files is for Claude, not the page.
-        if Loopyard.Uploads.note?(text), do: [], else: [text]
+        # So is the line that says which picture the message is about.
+        if Loopyard.Uploads.note?(text) or Loopyard.Inference.About.note?(text),
+          do: [],
+          else: [text]
 
       _ ->
         []
@@ -1166,15 +1169,31 @@ defmodule Loopyard.Inference.Reader do
 
   defp text(_), do: ""
 
+  # A picture just after the line that says the message is about it
+  # (`Loopyard.Inference.About`) is marked so (`about`): the page shows it as
+  # what was replied to, not as a picture given.
   defp images(content) when is_list(content) do
-    for %{"type" => "image", "source" => %{"type" => "artifact", "sha" => sha} = source} <-
-          content,
-        do: %{
-          sha: sha,
-          media_type: source["media_type"],
-          width: source["width"],
-          height: source["height"]
-        }
+    {found, _about} =
+      Enum.reduce(content, {[], false}, fn
+        %{"type" => "image", "source" => %{"type" => "artifact", "sha" => sha} = source},
+        {found, about} ->
+          image = %{
+            sha: sha,
+            media_type: source["media_type"],
+            width: source["width"],
+            height: source["height"]
+          }
+
+          {[if(about, do: Map.put(image, :about, true), else: image) | found], false}
+
+        %{"type" => "text", "text" => text}, {found, _about} ->
+          {found, Loopyard.Inference.About.note?(text)}
+
+        _other, {found, _about} ->
+          {found, false}
+      end)
+
+    Enum.reverse(found)
   end
 
   defp images(_), do: []
