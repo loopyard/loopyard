@@ -54,9 +54,9 @@ defmodule LoopyardWeb.AgentLive do
             id: id,
             # The app shows a picture itself (a picture alone, Hyperkit); a
             # browser opens the picture file, as any web page links an image.
-            # On this page it leads to the conversation with the picture in
-            # the message box, to reply to it (`reply`).
-            pictures: if(LoopyardWeb.Shell.app?(socket), do: "preview-reply", else: "reply"),
+            # On this page, in a browser, it opens whole over the conversation
+            # (`look`), where it can be replied to.
+            pictures: if(LoopyardWeb.Shell.app?(socket), do: "preview", else: "look"),
             # The app draws the bar and what opens from it.
             app: LoopyardWeb.Shell.app?(socket),
             # The attachment sheet remains opt-in. The model is a toolbar
@@ -147,15 +147,6 @@ defmodule LoopyardWeb.AgentLive do
   # The address this page was opened at, so a link made here works from
   # wherever the person is (this Mac's name, a Tailscale address).
   @impl true
-  # A picture's own address, in a browser: the picture itself, as any web
-  # page shows an image. Only the app has a viewer, its own.
-  def handle_params(
-        %{"sha" => sha},
-        _uri,
-        %{assigns: %{live_action: :picture, app: false}} = socket
-      ),
-      do: {:noreply, redirect(socket, to: ~p"/agents/#{socket.assigns.id}/artifacts/#{sha}")}
-
   def handle_params(params, uri, socket) do
     %URI{scheme: scheme, authority: authority} = URI.parse(uri)
 
@@ -1246,6 +1237,8 @@ defmodule LoopyardWeb.AgentLive do
               url={@origin <> slide_path(@id, slide)}
               app={@alone}
               picture={~p"/agents/#{@id}/artifacts/#{slide.sha}"}
+              close={!@alone && ~p"/agents/#{@id}"}
+              reply={!@alone && ~p"/agents/#{@id}/pictures/#{slide.sha}/reply"}
             />
             <%!-- A picture alone, to look at: pinched larger and dragged about
             (`data-zoom`). Its size is its layout, so moving over it is the
@@ -3271,6 +3264,8 @@ defmodule LoopyardWeb.AgentLive do
   attr :url, :string, required: true
   attr :app, :boolean, default: false
   attr :picture, :any, default: false
+  attr :close, :any, default: false, doc: "in a browser: back to the conversation"
+  attr :reply, :any, default: false, doc: "in a browser: the picture into the message box"
 
   # A picture at its own address: the link, to the system's share sheet,
   # and in the app the way to the browser. In the app these are not
@@ -3278,7 +3273,13 @@ defmodule LoopyardWeb.AgentLive do
   # in view (app.js), and a picture is shared as the file itself.
   defp link_to_share(assigns) do
     ~H"""
-    <div class={["justify-end gap-minor px-mid pb-minor", if(@app, do: "hidden", else: "flex")]}>
+    <div class={[
+      "items-center justify-end gap-near px-mid py-near",
+      if(@app, do: "hidden", else: "flex")
+    ]}>
+      <.link :if={@close} patch={@close} data-look-close class={[button_class(:quiet), "mr-auto"]}>
+        Close
+      </.link>
       <a
         :if={@app && @picture}
         href={@picture}
@@ -3304,6 +3305,9 @@ defmodule LoopyardWeb.AgentLive do
         label="Open in browser"
         icon={:browser}
       />
+      <.link :if={@reply} patch={@reply} data-look-reply class={button_class(:primary)}>
+        Reply
+      </.link>
     </div>
     """
   end

@@ -297,7 +297,7 @@ defmodule LoopyardWeb.Chat do
     <.files
       files={@item[:files] || []}
       base={@base}
-      preview={@pictures in ["preview", "preview-reply"]}
+      preview={@pictures == "preview"}
     />
     """
   end
@@ -980,7 +980,7 @@ defmodule LoopyardWeb.Chat do
 
     ~H"""
     <.images id={@id} images={@images} base={@base} shell={@pictures} thumbs />
-    <.files files={@others} base={@base} preview={@pictures in ["preview", "preview-reply"]} />
+    <.files files={@others} base={@base} preview={@pictures == "preview"} />
     """
   end
 
@@ -1067,15 +1067,14 @@ defmodule LoopyardWeb.Chat do
         grid={@grid}
         full
       />
-      <%!-- On the agent's own page a picture leads to the conversation with
-      it in the message box (`reply`; `preview-reply` in the app): seen
-      large there, and what is written is about it. The file itself (the
-      app's viewer) is a press further. Nothing is drawn on the picture. --%>
+      <%!-- On the agent's own page in a browser a picture opens whole over
+      the conversation, at its own address (`look`): Reply is there, and
+      Back is back. Nothing is drawn on the picture. --%>
       <.link
         :for={image <- @images}
-        :if={@shell in ["reply", "preview-reply"]}
+        :if={@shell == "look"}
         id={"#{@id}-#{image.sha}"}
-        patch={"#{@base}/pictures/#{image.sha}/reply"}
+        patch={"#{@base}/pictures/#{image.sha}"}
         class={["focus-ring block rounded-lg", @grid && "aspect-square", !@grid && "w-fit max-w-full"]}
       >
         <.picture image={image} base={@base} grid={@grid} />

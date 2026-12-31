@@ -1342,11 +1342,22 @@ defmodule LoopyardWeb.PagesTest do
     [_, sha] = Regex.run(~r|/agents/#{agent.id}/artifacts/([0-9a-f]{64})|, render(view))
     reply = ~p"/agents/#{agent.id}/pictures/#{sha}/reply"
 
-    # In a browser the picture leads to the conversation with it in the
-    # message box. Nothing is about a picture until one is opened.
+    # In a browser the picture opens whole over the conversation, at its own
+    # address, with the way back and Reply. Nothing is about a picture
+    # until it is replied to.
+    picture = ~p"/agents/#{agent.id}/pictures/#{sha}"
     refute has_element?(view, "#about")
-    view |> element(~s|#items a[href="#{reply}"]|) |> render_click()
+    view |> element(~s|#items a[href="#{picture}"]|) |> render_click()
+    assert_patch(view, picture)
+    assert has_element?(view, ~s|#detail #look img[src="/agents/#{agent.id}/artifacts/#{sha}"]|)
+    assert has_element?(view, ~s|#detail a[data-look-close][href="/agents/#{agent.id}"]|)
+    assert has_element?(view, "#composer")
+    refute has_element?(view, "#about")
+
+    # Reply puts it in the message box, and the picture over the page is gone.
+    view |> element(~s|#detail a[data-look-reply][href="#{reply}"]|) |> render_click()
     assert_patch(view, reply)
+    refute has_element?(view, "#detail")
 
     # The conversation is still there; the picture is over what is typed,
     # with the way to the file and the way back out.
@@ -1403,19 +1414,16 @@ defmodule LoopyardWeb.PagesTest do
     refute has_element?(other, "#about")
     assert has_element?(other, "#composer")
 
-    # The same in the app, with nothing drawn on the picture: a press leads
-    # to it in the message box, and there a press on it is the app's viewer
-    # (a picture alone, not a link).
+    # In the app a press on a picture is the system viewer's: a picture
+    # alone, not a link, with nothing drawn on it.
     app =
       build_conn()
       |> Loopyard.TestSession.conn()
       |> put_req_header("user-agent", "Mozilla/5.0 LoopyardShell/25")
 
     {:ok, in_app, _html} = live(app, ~p"/agents/#{agent.id}")
-    in_app |> element(~s|#items [id$="-pictures"] a[href="#{reply}"]|) |> render_click()
-    assert_patch(in_app, reply)
-    assert has_element?(in_app, "#about > div > img")
-    refute has_element?(in_app, "#about a img")
+    assert has_element?(in_app, ~s|#items [data-pictures] > img[id$="-#{sha}"][srcset]|)
+    refute has_element?(in_app, "#items [data-pictures] a")
   end
 
   test "a run of steps is one line that opens the turn it is in", %{conn: conn} = ctx do
@@ -1512,9 +1520,10 @@ defmodule LoopyardWeb.PagesTest do
     assert has_element?(direct, ~s(#turn a[href="#{file}"] img))
     refute has_element?(direct, ~s(#turn a[href="#{picture}"]))
 
-    # The picture's own address, in a browser, is the picture.
-    assert {:error, {:redirect, %{to: ^file}}} = live(conn, picture)
-    assert redirected_to(get(conn, picture)) == file
+    # The picture's own address, in a browser, is the conversation with the
+    # picture whole over it.
+    {:ok, whole, _html} = live(conn, picture)
+    assert has_element?(whole, ~s|#detail #look img[src="#{file}"]|)
 
     # The app's pages are marked as such before anything is drawn, so they
     # leave no room for a browser bar.
@@ -1547,10 +1556,10 @@ defmodule LoopyardWeb.PagesTest do
     # browser follows the same link to the picture's page.
     {:ok, looks, _html} = live(app, agent_page)
 
-    # On the agent's page a press on a picture leads to it in the message
-    # box, never to the window of its own.
+    # A picture alone, not a link: Hyperkit opens it, at the largest size
+    # it offers.
     refute has_element?(looks, ~s|#items a[href="#{picture}"]|)
-    assert has_element?(looks, ~s|#items [data-pictures] a[href="#{picture}/reply"] img[srcset]|)
+    assert has_element?(looks, ~s|#items [data-pictures] > img[id$="-#{sha}"][srcset]|)
 
     for item <- ["share", "browser"] do
       assert has_element?(
