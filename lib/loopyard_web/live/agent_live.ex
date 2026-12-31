@@ -56,7 +56,7 @@ defmodule LoopyardWeb.AgentLive do
             # browser opens the picture file, as any web page links an image.
             # On this page it leads to the conversation with the picture in
             # the message box, to reply to it (`reply`).
-            pictures: if(LoopyardWeb.Shell.app?(socket), do: "preview", else: "reply"),
+            pictures: if(LoopyardWeb.Shell.app?(socket), do: "preview-reply", else: "reply"),
             # The app draws the bar and what opens from it.
             app: LoopyardWeb.Shell.app?(socket),
             # The attachment sheet remains opt-in. The model is a toolbar

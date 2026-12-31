@@ -1403,16 +1403,19 @@ defmodule LoopyardWeb.PagesTest do
     refute has_element?(other, "#about")
     assert has_element?(other, "#composer")
 
-    # The app's own viewer has the press on a picture, so the way to reply
-    # is a link of its own beside it.
+    # The same in the app, with nothing drawn on the picture: a press leads
+    # to it in the message box, and there a press on it is the app's viewer
+    # (a picture alone, not a link).
     app =
       build_conn()
       |> Loopyard.TestSession.conn()
       |> put_req_header("user-agent", "Mozilla/5.0 LoopyardShell/25")
 
     {:ok, in_app, _html} = live(app, ~p"/agents/#{agent.id}")
-    assert has_element?(in_app, ~s|#items a[data-picture-reply][href="#{reply}"]|)
-    assert has_element?(in_app, ~s|#items [id$="-pictures"] img[id$="-#{sha}"]|)
+    in_app |> element(~s|#items [id$="-pictures"] a[href="#{reply}"]|) |> render_click()
+    assert_patch(in_app, reply)
+    assert has_element?(in_app, "#about > div > img")
+    refute has_element?(in_app, "#about a img")
   end
 
   test "a run of steps is one line that opens the turn it is in", %{conn: conn} = ctx do
@@ -1544,11 +1547,10 @@ defmodule LoopyardWeb.PagesTest do
     # browser follows the same link to the picture's page.
     {:ok, looks, _html} = live(app, agent_page)
 
-    # A picture alone, not a link: Hyperkit opens it, at the largest size
-    # it offers.
+    # On the agent's page a press on a picture leads to it in the message
+    # box, never to the window of its own.
     refute has_element?(looks, ~s|#items a[href="#{picture}"]|)
-    assert has_element?(looks, ~s|#items [data-pictures] > div > img[id$="-#{sha}"][srcset]|)
-    refute has_element?(looks, ~s|#items [data-pictures] a img|)
+    assert has_element?(looks, ~s|#items [data-pictures] a[href="#{picture}/reply"] img[srcset]|)
 
     for item <- ["share", "browser"] do
       assert has_element?(

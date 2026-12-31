@@ -274,7 +274,6 @@ defmodule LoopyardWeb.Chat do
         base={@base}
         shell={@pictures}
         thumbs
-        reply={false}
       />
     </div>
     <.turn_excerpt
@@ -295,7 +294,11 @@ defmodule LoopyardWeb.Chat do
       base={@base}
       shell={@pictures}
     />
-    <.files files={@item[:files] || []} base={@base} preview={@pictures == "preview"} />
+    <.files
+      files={@item[:files] || []}
+      base={@base}
+      preview={@pictures in ["preview", "preview-reply"]}
+    />
     """
   end
 
@@ -977,7 +980,7 @@ defmodule LoopyardWeb.Chat do
 
     ~H"""
     <.images id={@id} images={@images} base={@base} shell={@pictures} thumbs />
-    <.files files={@others} base={@base} preview={@pictures == "preview"} />
+    <.files files={@others} base={@base} preview={@pictures in ["preview", "preview-reply"]} />
     """
   end
 
@@ -1006,7 +1009,6 @@ defmodule LoopyardWeb.Chat do
   attr :base, :string, required: true
   attr :shell, :string, default: "window"
   attr :thumbs, :boolean, default: false, doc: "squares even for one picture"
-  attr :reply, :boolean, default: true, doc: "the app's pictures have a way to reply to them"
 
   # A picture is drawn from a copy the size the screen needs (`srcset`: the
   # browser asks, `ArtifactController` makes it once), never the original,
@@ -1056,31 +1058,22 @@ defmodule LoopyardWeb.Chat do
       (`window`). In a browser it is a link to the picture file: the
       browser shows an image as it shows any, and Back is back. No viewer
       of our own. --%>
-      <%!-- In the app a press on the picture is the viewer's, so the way to
-      reply to it is its own: Reply, on its corner once it is pointed at,
-      and always there where nothing points (a phone, an iPad). --%>
-      <div
+      <.picture
         :for={image <- @images}
         :if={@shell == "preview"}
-        id={"#{@id}-#{image.sha}-cell"}
-        class={["group relative", if(@grid, do: "aspect-square", else: "w-fit max-w-full")]}
-      >
-        <.picture id={"#{@id}-#{image.sha}"} image={image} base={@base} grid={@grid} full />
-        <.link
-          :if={@reply}
-          patch={"#{@base}/pictures/#{image.sha}/reply"}
-          data-picture-reply
-          class="focus-ring tap-target absolute right-1 top-1 rounded-full bg-neutral-800/90 px-near text-meta font-medium text-white opacity-0 focus-visible:opacity-100 group-hover:opacity-100 [@media(hover:none)]:opacity-100 dark:bg-neutral-200/90 dark:text-neutral-900"
-        >
-          Reply<span class="sr-only"> to this picture</span>
-        </.link>
-      </div>
-      <%!-- On the agent's own page in a browser a picture leads to the
-      conversation with it in the message box (`reply`): seen large there,
-      and what is written is about it. The file itself is a press further. --%>
+        id={"#{@id}-#{image.sha}"}
+        image={image}
+        base={@base}
+        grid={@grid}
+        full
+      />
+      <%!-- On the agent's own page a picture leads to the conversation with
+      it in the message box (`reply`; `preview-reply` in the app): seen
+      large there, and what is written is about it. The file itself (the
+      app's viewer) is a press further. Nothing is drawn on the picture. --%>
       <.link
         :for={image <- @images}
-        :if={@shell == "reply"}
+        :if={@shell in ["reply", "preview-reply"]}
         id={"#{@id}-#{image.sha}"}
         patch={"#{@base}/pictures/#{image.sha}/reply"}
         class={["focus-ring block rounded-lg", @grid && "aspect-square", !@grid && "w-fit max-w-full"]}
