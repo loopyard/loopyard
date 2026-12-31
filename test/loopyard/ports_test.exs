@@ -488,6 +488,31 @@ defmodule Loopyard.PortsTest do
     assert (file |> File.read!() |> Jason.decode!())[key] == entry.listen
   end
 
+  test "a number no browser opens is never given, and one kept is changed",
+       %{agent: agent, proc: proc} = ctx do
+    {_one, port} = echo_server()
+    was = Application.get_env(:loopyard, :ports)
+    # 6665 to 6669 are refused by every browser, as 4190 is.
+    Application.put_env(:loopyard, :ports, 6665..6672)
+    file = Loopyard.path("ports.json")
+
+    on_exit(fn ->
+      if was,
+        do: Application.put_env(:loopyard, :ports, was),
+        else: Application.delete_env(:loopyard, :ports)
+
+      File.rm(file)
+    end)
+
+    key = "#{ctx.machine.id}/#{agent.id}/#{port}"
+    File.write!(file, Jason.encode!(%{key => 6667}))
+
+    assert {:ok, _} = register(proc, port, "web")
+    assert [%{listen: listen}] = Ports.list()
+    assert listen in 6670..6672
+    assert (file |> File.read!() |> Jason.decode!())[key] == listen
+  end
+
   test "Remove port forgets the number kept for it", %{agent: agent, proc: proc} = ctx do
     {_one, port} = echo_server()
     file = Loopyard.path("ports.json")

@@ -53,6 +53,9 @@ config :loopyard, sign_in_on_open: false
 # A wait for a limit goes on the moment it resets, and tries again soon.
 config :loopyard, wait_slack: 0, wait_retry: [300, 300]
 
+# Alerts go to the test that asks for them, never to a sender.
+config :loopyard, alerts_delivery: Loopyard.TestDelivery, alerts_settle_ms: 0
+
 # Allow waits this long after a card appears (`LoopyardWeb.Asking`), so a
 # card that moves under a finger is not allowed by it. Short in tests.
 config :loopyard, asking_hold_ms: 50

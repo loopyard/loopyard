@@ -26,6 +26,11 @@ defmodule LoopyardWeb.AgentLive do
   # "agent" was a third, folded into the first; an old address still lands.
   @views ~w(inference machine)
 
+  defp seen(socket, id) do
+    if person = socket.assigns[:person], do: Loopyard.Alerts.seen(person.id, id)
+    socket
+  end
+
   # The group menu's "New group…": no name a person would type.
   @new_group "__new_group__"
   defp new_group, do: @new_group
@@ -45,6 +50,10 @@ defmodule LoopyardWeb.AgentLive do
           if socket.assigns.live_action == :chat and socket.assigns[:person],
             do: LoopyardWeb.Presence.here(socket.assigns.person.id, id)
         end
+
+        # A page a person went to themselves. The app also loads one ahead,
+        # out of sight, and says when it is used (`Seen`, app.js).
+        if connected?(socket) and not LoopyardWeb.Shell.app?(socket), do: seen(socket, id)
 
         view = Agents.conversation(id)
 
@@ -493,6 +502,15 @@ defmodule LoopyardWeb.AgentLive do
 
   @impl true
   def handle_event("validate", _params, socket), do: {:noreply, socket}
+
+  # The person is here (`Seen`, app.js): what this agent needs is not sent
+  # after them to their phone.
+  def handle_event("seen", _params, socket), do: {:noreply, seen(socket, socket.assigns.id)}
+
+  def handle_event("left", _params, socket) do
+    Loopyard.Alerts.left()
+    {:noreply, socket}
+  end
 
   # Whether this agent's conversation shows every step or each run of steps
   # as one line. The agent's own, so it is kept with it; every page open on
@@ -1355,6 +1373,7 @@ defmodule LoopyardWeb.AgentLive do
       </div>
       <%!-- A window showing a single turn has no composer. --%>
       <:foot :if={not @alone}>
+        <span id="seen" phx-hook="Seen" phx-update="ignore" hidden></span>
         <%!-- A move to another machine, its steps as they happen: over the
         box, where what the agent is doing is looked for. --%>
         <div :if={assigns[:move]} class="chat-column pb-near">

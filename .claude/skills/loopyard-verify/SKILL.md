@@ -234,3 +234,22 @@ for anything that crosses machines. What it cost to learn:
   send text to `Code.eval_string/1`, or the check quietly finds nothing.
 - The command line's `--join` needs https, which a test server has not: the
   script starts each runner as a joined one starts, with its own key.
+
+## Alerts, on a simulator
+
+- Point a private demo at a stand-in sender with the runtime's own flag, no
+  setting needed: `ERL_AFLAGS="-loopyard gateway #{relay=>…,key=>…,shop=>…}"`,
+  binaries written as numbers (`<<104,116,…>>`), since quotes are lost. The
+  stand-in takes `POST /push` and hands the payload to `xcrun simctl push`.
+- `simctl push` never runs LoopyardNotices and refuses a silent push. Have the
+  stand-in open the box with Hyperkit's `SealedNotice.swift`, compiled on the
+  Mac, with the key in the demo's `devices/<id>.json`, and push what it says.
+  The extension itself and a withdrawal need a real phone.
+- Press a banner with an XCUITest driver of its own (a small project whose
+  test opens `ai.loopyard.app` and `com.apple.springboard`). Taps on the
+  dimmed lock screen do nothing; a banner on the home screen takes them.
+- If no app on the simulator is told its notification permission, see
+  Hyperkit's extension skill (`dasd`).
+- An app that adds an entitlement is tried as an update: sign in with the
+  build on main, install the new one over it, and look for the sign-in in
+  the simulator's keychain (`agrp` in `keychain-2-debug.db`).

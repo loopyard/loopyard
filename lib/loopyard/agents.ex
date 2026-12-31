@@ -52,7 +52,10 @@ defmodule Loopyard.Agent do
     arrival_note: nil,
     # Held still while its machine is brought up to date
     # (`Loopyard.Agents.Pause.dump/1`), until it is picked up: nil otherwise.
-    paused: nil
+    paused: nil,
+    # The id of the person who last said something to it: who hears that it
+    # needs someone (`Loopyard.Alerts.Policy.audience/1`).
+    spoke: nil
   ]
 end
 

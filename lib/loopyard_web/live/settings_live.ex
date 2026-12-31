@@ -91,6 +91,13 @@ defmodule LoopyardWeb.SettingsLive do
           detail={@remote}
         />
         <.destination
+          id="settings-alerts"
+          navigate={~p"/alerts"}
+          icon={:bell}
+          label="Alerts"
+          detail={LoopyardWeb.AlertsLive.summary(@person, @device)}
+        />
+        <.destination
           id="settings-permissions"
           navigate={~p"/permissions"}
           icon={:lock}

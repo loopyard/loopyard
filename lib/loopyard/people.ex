@@ -5,7 +5,15 @@ defmodule Loopyard.Person do
   invite and remove people) or `"member"`.
   """
   @derive Jason.Encoder
-  defstruct [:id, :name, :role, :created_at]
+  defstruct [
+    :id,
+    :name,
+    :role,
+    :created_at,
+    # The kinds of alert they turned on or off themselves, `%{kind => bool}`
+    # (`Loopyard.Alerts.Policy`); a kind not here is as its rule has it.
+    alerts: %{}
+  ]
 end
 
 defmodule Loopyard.Device do
@@ -27,6 +35,10 @@ defmodule Loopyard.Device do
     # The Loopyard app's own name for the copy of it on one device, so the
     # app at another address is the same device here, not a second one.
     :install,
+    # Where alerts to it are sent and the key only it opens them with, once
+    # its person let the app show them: `%{"token", "key", "env"}`
+    # (`Loopyard.Alerts.Push`).
+    :push,
     # The app's sessions at its other addresses (one at home, one through
     # the relay), each signed in by its pass: hashes, newest first. Signing
     # in at one address leaves the others signed in.
@@ -96,6 +108,14 @@ defmodule Loopyard.People do
   @doc "Whether `name` could be a new person's: `:ok` or `{:error, text}`."
   def name_free(text) do
     with {:ok, _name} <- name(text, nil), do: :ok
+  end
+
+  @doc "Turn a kind of alert on or off for someone (`Loopyard.Alerts.Policy`)."
+  def choose_alert(id, kind, on?) when is_binary(kind) and is_boolean(on?) do
+    case Store.update(Person, id, &%{&1 | alerts: Map.put(&1.alerts || %{}, kind, on?)}) do
+      nil -> {:error, "There is no such person."}
+      person -> {:ok, changed(person)}
+    end
   end
 
   @doc "Change what a person is called."
@@ -238,6 +258,24 @@ defmodule Loopyard.People do
       do: Store.update(Device, device.id, &%{&1 | last_seen_at: now, last_ip: from})
 
     :ok
+  end
+
+  @doc """
+  Where alerts to a device go from now on (`Loopyard.Alerts.Push.address/1`),
+  or nil for nowhere. An address is one copy of the app: whoever had it
+  before (someone else signed in on that phone) has it no longer.
+  """
+  def push_to(id, address) do
+    if address do
+      for %{push: %{"token" => token}, id: other} <- Store.all(Device),
+          token == address["token"] and other != id,
+          do: Store.update(Device, other, &%{&1 | push: nil})
+    end
+
+    case Store.update(Device, id, &%{&1 | push: address}) do
+      nil -> :error
+      device -> {:ok, changed(device)}
+    end
   end
 
   def rename_device(id, name) do

@@ -97,6 +97,8 @@ defmodule LoopyardWeb.Router do
     get "/hello", HelloController, :ask
     post "/hello", HelloController, :name
     post "/signout", JoinController, :signout
+    # The app saying where alerts to this device go (`Notices`, app.js).
+    post "/alerts/device", AlertsController, :device
     # Where connecting the app used to be its own page.
     # "Open in the app", from whatever page it was pressed on.
     get "/app/here", AppController, :here
@@ -134,6 +136,7 @@ defmodule LoopyardWeb.Router do
       live "/agents/:id/sub-agents", SubAgentsLive, :show
       live "/settings", SettingsLive, :index
       live "/permissions", PermissionsLive, :index
+      live "/alerts", AlertsLive, :index
       live "/remote", RemoteLive, :index
       # What a subscription to remote access gets, and buying one.
       live "/remote/subscription", RemoteSubscriptionLive, :show
